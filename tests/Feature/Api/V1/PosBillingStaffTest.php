@@ -204,7 +204,7 @@ class PosBillingStaffTest extends TestCase
         $login = $this->postJson('/api/v1/auth/staff-login', ['shopCode' => strtolower($code), 'mobile' => '+91'.$row->phone, 'pin' => '4826'])
             ->assertOk()
             ->assertJsonPath('data.user.role', 'staff')
-            ->assertJsonPath('data.user.staff.permissions', ['take_orders']);
+            ->assertJsonPath('data.user.staff.permissions', ['bookings', 'take_orders']);
 
         $this->app['auth']->forgetGuards();
         $staff = $this->withToken($login->json('data.token'));

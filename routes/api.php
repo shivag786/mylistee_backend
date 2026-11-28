@@ -82,6 +82,9 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     Route::get('plans', [PlanController::class, 'index'])->name('plans.index');
     Route::get('businesses', [PublicBusinessController::class, 'index'])->name('businesses.index');
     Route::get('businesses/{slug}', [PublicBusinessController::class, 'show'])->name('businesses.show');
+    // Table booking from home: floor plan + rules, and free tables per time.
+    Route::get('businesses/{slug}/booking', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'show'])->name('businesses.booking');
+    Route::get('businesses/{slug}/booking/availability', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'availability'])->middleware('throttle:60,1')->name('businesses.booking.availability');
     // What a cart costs with the shop's rewards and a coupon — guests too.
     Route::post('orders/quote', [OrderController::class, 'quote'])->name('orders.quote');
     Route::get('businesses/{slug}/reviews', [ReviewController::class, 'index'])->name('businesses.reviews');
@@ -191,6 +194,14 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
 
     // Customer spin + wallet (document/phase/11 §Spinner / Wallet Endpoints)
     Route::middleware(['auth:sanctum', 'active'])->group(function (): void {
+        // Customers: book a table, pay the advance, see and cancel bookings.
+        Route::post('businesses/{slug}/bookings', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'store'])->middleware('throttle:10,1')->name('bookings.store');
+        Route::get('bookings', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'index'])->name('bookings.index');
+        Route::get('bookings/{uuid}', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'showMine'])->name('bookings.show');
+        Route::post('bookings/{uuid}/pay', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'pay'])->middleware('throttle:10,1')->name('bookings.pay');
+        Route::post('bookings/{uuid}/verify', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'verify'])->middleware('throttle:20,1')->name('bookings.verify');
+        Route::post('bookings/{uuid}/cancel', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'cancel'])->name('bookings.cancel');
+
         Route::post('spinner/spin', [SpinnerController::class, 'spin'])
             ->middleware('throttle:30,1')
             ->name('spinner.spin');
@@ -414,6 +425,14 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
 
             // Dining tables (Phase 7.6) — literal `reorder` before {uuid}
             Route::get('tables', [TableController::class, 'index'])->name('tables.index');
+            // Table booking: the shop's rules, floor plan and bookings.
+            Route::get('booking/settings', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'settings'])->name('booking.settings');
+            Route::put('booking/settings', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'updateSettings'])->name('booking.settings.update');
+            Route::get('booking/floor', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'floor'])->name('booking.floor');
+            Route::put('booking/floor', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'saveFloor'])->name('booking.floor.update');
+            Route::get('bookings', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'index'])->name('bookings.index');
+            Route::post('bookings', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'store'])->name('bookings.store');
+            Route::patch('bookings/{uuid}', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'update'])->name('bookings.update');
             Route::post('tables', [TableController::class, 'store'])->name('tables.store');
             Route::patch('tables/reorder', [TableController::class, 'reorder'])->name('tables.reorder');
             Route::put('tables/{uuid}', [TableController::class, 'update'])->name('tables.update');

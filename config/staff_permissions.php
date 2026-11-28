@@ -21,6 +21,8 @@ return [
         'business.products.index',
         'business.combos.index',
         'business.tables.index',
+        'business.booking.floor',
+        'business.booking.settings',
         'business.service-settings.show',
         'business.billing.show',
         'business.attendance.punch',
@@ -29,6 +31,11 @@ return [
     ],
 
     'permissions' => [
+        'bookings' => [
+            'name' => 'Table bookings',
+            'description' => 'See bookings, add phone / walk-in bookings, confirm, decline and seat guests',
+            'routes' => ['business.bookings.*'],
+        ],
         'take_orders' => [
             'name' => 'Take & edit orders',
             'description' => 'Counter orders, add items, change table, accept customer orders',
@@ -92,9 +99,9 @@ return [
     ],
 
     'roles' => [
-        'manager' => ['name' => 'Manager', 'permissions' => ['take_orders', 'settle_bills', 'cancel_orders', 'discount', 'kitchen', 'menu', 'cash', 'reports', 'staff', 'marketing', 'alerts'], 'maxDiscount' => null],
-        'cashier' => ['name' => 'Cashier', 'permissions' => ['take_orders', 'settle_bills', 'discount', 'cash'], 'maxDiscount' => 10],
-        'waiter' => ['name' => 'Waiter / Captain', 'permissions' => ['take_orders'], 'maxDiscount' => 0],
+        'manager' => ['name' => 'Manager', 'permissions' => ['take_orders', 'settle_bills', 'cancel_orders', 'discount', 'kitchen', 'menu', 'cash', 'reports', 'staff', 'marketing', 'alerts', 'bookings'], 'maxDiscount' => null],
+        'cashier' => ['name' => 'Cashier', 'permissions' => ['take_orders', 'settle_bills', 'discount', 'cash', 'bookings'], 'maxDiscount' => 10],
+        'waiter' => ['name' => 'Waiter / Captain', 'permissions' => ['take_orders', 'bookings'], 'maxDiscount' => 0],
         'kitchen' => ['name' => 'Kitchen / Chef', 'permissions' => ['kitchen'], 'maxDiscount' => 0],
         'other' => ['name' => 'Other (helper, cleaner…)', 'permissions' => [], 'maxDiscount' => 0],
     ],

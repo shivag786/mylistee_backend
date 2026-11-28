@@ -17,8 +17,15 @@ class BusinessTable extends Model
 
     protected $fillable = [
         'business_id',
+        'area_id',
         'label',
         'capacity',
+        'shape',
+        'pos_x',
+        'pos_y',
+        'rotation',
+        'tags',
+        'bookable',
         'sort_order',
         'scan_count',
         'status',
@@ -28,6 +35,11 @@ class BusinessTable extends Model
     {
         return [
             'capacity' => 'integer',
+            'pos_x' => 'float',
+            'pos_y' => 'float',
+            'rotation' => 'integer',
+            'tags' => 'array',
+            'bookable' => 'boolean',
             'sort_order' => 'integer',
             'scan_count' => 'integer',
         ];
@@ -46,5 +58,15 @@ class BusinessTable extends Model
     public function business(): BelongsTo
     {
         return $this->belongsTo(Business::class);
+    }
+
+    /**
+     * The area (café floor, rooftop…) it stands in on the floor plan.
+     *
+     * @return BelongsTo<BusinessArea, $this>
+     */
+    public function area(): BelongsTo
+    {
+        return $this->belongsTo(BusinessArea::class, 'area_id');
     }
 }

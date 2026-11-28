@@ -303,6 +303,23 @@ class Business extends Model
         return $this->hasMany(BusinessTable::class)->orderBy('sort_order')->orderBy('id');
     }
 
+    /** Areas of the floor plan (café floor, rooftop, garden…). */
+    public function areas(): HasMany
+    {
+        return $this->hasMany(BusinessArea::class)->orderBy('sort_order')->orderBy('id');
+    }
+
+    public function tableBookings(): HasMany
+    {
+        return $this->hasMany(TableBooking::class);
+    }
+
+    /** The shop's booking rules (defaults until it saves its own). */
+    public function bookingSettings(): BusinessBookingSetting
+    {
+        return BusinessBookingSetting::firstOrNew(['business_id' => $this->id]);
+    }
+
     /** "Rewards & coupons" setup. @return HasOne<ShopRewardSetting, $this> */
     public function rewardSetting(): HasOne
     {

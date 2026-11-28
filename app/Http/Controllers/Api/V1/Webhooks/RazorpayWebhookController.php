@@ -70,6 +70,9 @@ class RazorpayWebhookController extends Controller
                 $result = $this->aiCredits->handleWebhook($payload);
             }
             if ($result === 'not_ours') {
+                $result = app(\App\Services\TableBookingService::class)->handleWebhook($payload);
+            }
+            if ($result === 'not_ours') {
                 $result = $this->payments->handleWebhook($payload);
             }
         } catch (Throwable $e) {

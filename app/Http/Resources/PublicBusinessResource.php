@@ -39,6 +39,11 @@ class PublicBusinessResource extends JsonResource
             'openingTime' => $this->opening_time,
             'closingTime' => $this->closing_time,
             'isOpen' => $this->isOpenNow(),
+            // "Book a table" on the shop page — only on the shop's own page, not in lists.
+            'tableBooking' => $this->when(
+                $request->routeIs('businesses.show'),
+                fn () => $this->resource->bookingSettings()->enabled && $this->resource->areas()->where('active', true)->exists(),
+            ),
             // Temporarily closed by the owner until this time (null = not closed).
             'closedUntil' => $this->isTemporarilyClosed() ? $this->closed_until->toIso8601String() : null,
             'closedNote' => $this->isTemporarilyClosed() ? $this->closed_note : null,

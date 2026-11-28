@@ -25,6 +25,7 @@ class Payment extends Model
         'invoice_id',
         'subscription_id',
         'order_id',
+        'table_booking_id',
         'purpose',
         'created_by',
         'gateway',

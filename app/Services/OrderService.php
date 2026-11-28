@@ -78,6 +78,9 @@ class OrderService
             $until = $business->closed_until->timezone(config('app.business_timezone'))->format('d M, h:i A');
             throw ValidationException::withMessages(['business' => ["{$business->name} is closed until {$until}."]]);
         }
+        if ($business->ordering_approved === false) {
+            throw ValidationException::withMessages(['business' => ["{$business->name} shows its menu on Listee — ordering isn't open here yet. Please order at the shop."]]);
+        }
         if ($business->orders_paused) {
             throw ValidationException::withMessages(['business' => ["{$business->name} is not taking orders right now. Please try again a little later."]]);
         }

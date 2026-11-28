@@ -52,6 +52,7 @@ class AdminBusinessResource extends JsonResource
             'verified' => (bool) $this->verified,
             'featured' => (bool) $this->featured,
             'onlinePayHidden' => (bool) $this->online_pay_hidden,
+            'orderingApproved' => $this->ordering_approved !== false,
             'averageRating' => (float) $this->average_rating,
             'totalReviews' => (int) $this->total_reviews,
             'totalVisits' => (int) $this->total_visits,

@@ -47,6 +47,8 @@ class ConfigController extends Controller
                 'email' => (string) $this->settings->get('supportEmail', 'info@listee.org'),
                 'phone' => (string) $this->settings->get('supportPhone', ''),
             ],
+            // Coins a new customer gets on sign-up (shown on the "get the app" prompt).
+            'welcomeCoins' => (int) config('loyalty.earn.welcome', 50) * max(1, (int) config('loyalty.coin_value', 1)),
             // Play Store pages of the customer and vendor apps ('' = not set).
             'apps' => [
                 'customerPlayStore' => (string) $this->settings->get('playStoreCustomerUrl', ''),

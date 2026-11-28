@@ -215,6 +215,29 @@ class BusinessController extends Controller
         return $this->toggle($request, $uuid, 'online_pay_hidden', 'business.online_pay');
     }
 
+    /** PATCH /admin/businesses/{uuid}/ordering — customers can order on Listee (or menu only). */
+    public function ordering(Request $request, string $uuid): JsonResponse
+    {
+        $response = $this->toggle($request, $uuid, 'ordering_approved', 'business.ordering');
+        $business = Business::where('uuid', $uuid)->with('owner')->first();
+        // Tell the owner the good news.
+        if ($business?->ordering_approved && $business->owner) {
+            try {
+                app(\App\Services\NotificationService::class)->notify(
+                    $business->owner,
+                    \App\Enums\NotificationType::System,
+                    'Ordering is ON for '.$business->name.' 🎉',
+                    'Customers can now order from your menu on Listee. New orders will ring on your phone.',
+                    ['link' => '/business/orders'],
+                );
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
+
+        return $response;
+    }
+
     private function toggle(Request $request, string $uuid, string $column, string $action): JsonResponse
     {
         $business = Business::where('uuid', $uuid)->first();

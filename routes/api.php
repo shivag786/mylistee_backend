@@ -570,6 +570,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::patch('businesses/{uuid}/verify', [AdminBusinessController::class, 'verify'])->name('businesses.verify');
             Route::patch('businesses/{uuid}/feature', [AdminBusinessController::class, 'feature'])->name('businesses.feature');
             Route::patch('businesses/{uuid}/online-pay', [AdminBusinessController::class, 'onlinePay'])->name('businesses.online-pay');
+            Route::patch('businesses/{uuid}/ordering', [AdminBusinessController::class, 'ordering'])->name('businesses.ordering');
 
             // Master category management (Phase 7.1)
             Route::get('categories', [AdminCategoryController::class, 'index'])->name('categories.index');

@@ -49,7 +49,9 @@ class PublicBusinessResource extends JsonResource
             'closedNote' => $this->isTemporarilyClosed() ? $this->closed_note : null,
             // Paused by the owner, or the shop's plan has no online ordering —
             // either way the menu shows as a catalogue.
-            'ordersPaused' => (bool) $this->orders_paused || ! $this->access()->orderingOpen($this->resource),
+            'ordersPaused' => (bool) $this->orders_paused || $this->ordering_approved === false || ! $this->access()->orderingOpen($this->resource),
+            // New shop, menu only: customers see the menu, ordering waits for Listee.
+            'menuOnly' => $this->ordering_approved === false,
             // Arriving by link/QR locks the customer app to this shop (premium).
             'storeMode' => $this->hasActivePersonalLink()
                 || ($this->access()->allows($this->resource, 'store_mode') && (bool) $this->currentPlan()?->hasFeature('store_mode')),

@@ -41,7 +41,7 @@ class BusinessListItemResource extends JsonResource
             // Temporarily closed by the owner until this time (null = not closed).
             'closedUntil' => $this->isTemporarilyClosed() ? $this->closed_until->toIso8601String() : null,
             'closedNote' => $this->isTemporarilyClosed() ? $this->closed_note : null,
-            'ordersPaused' => (bool) $this->orders_paused,
+            'ordersPaused' => (bool) $this->orders_paused || $this->ordering_approved === false,
             // For "Open · till 10 PM" on the card.
             'openingTime' => $this->opening_time,
             'closingTime' => $this->closing_time,

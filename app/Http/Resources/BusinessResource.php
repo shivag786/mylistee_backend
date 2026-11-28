@@ -40,6 +40,8 @@ class BusinessResource extends JsonResource
             'closedUntil' => $this->isTemporarilyClosed() ? $this->closed_until->toIso8601String() : null,
             'closedNote' => $this->isTemporarilyClosed() ? $this->closed_note : null,
             'ordersPaused' => (bool) $this->orders_paused,
+            // Ordering on Listee is switched on by the Listee team (menu-only until then).
+            'orderingApproved' => $this->ordering_approved !== false,
             'storeMode' => $this->hasStoreMode(),
             'phone' => $this->phone,
             'email' => $this->email,

@@ -85,6 +85,10 @@ class PublicBusinessController extends Controller
             return ApiResponse::error('Business not found.', status: 404);
         }
 
+        // Only combos running right now: one outside its start/end window
+        // can't be ordered, so it must not sit on the menu either.
+        $business->setRelation('combos', $business->combos->filter(fn ($c) => $c->isActiveNow())->values());
+
         // Optional auth: resolve the customer from a bearer token if one is
         // present, without requiring it (logged-out visitors still see the page).
         $user = $request->user('sanctum');

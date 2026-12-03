@@ -77,14 +77,25 @@ class KitchenAndCounterTest extends TestCase
         [$owner, $business] = $this->shop();
         $momos = $this->momos($business, 'Veg Momos');
 
-        $this->as($owner)->postJson('/api/v1/business/orders', [
+        $id = $this->as($owner)->postJson('/api/v1/business/orders', [
             'items' => [['type' => 'product', 'id' => $momos->uuid, 'variant' => 'h']],
             'paid' => 'online',
         ])->assertCreated()
-            ->assertJsonPath('data.status', 'paid')
+            // Paying completes the bill: no Complete step left for the shop.
+            ->assertJsonPath('data.status', 'completed')
             ->assertJsonPath('data.paymentMethod', 'online')
             // Paid at the counter, but still to be made.
-            ->assertJsonPath('data.kitchenStatus', 'queued');
+            ->assertJsonPath('data.kitchenStatus', 'queued')
+            ->json('data.id');
+
+        // So it stays on the kitchen screen until it is ready…
+        $this->as($owner)->getJson('/api/v1/business/kitchen')->assertJsonPath('data.orders.0.id', $id);
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$id}/kitchen", ['status' => 'ready'])->assertOk();
+
+        // …and then waits under "ready" for pickup.
+        $kitchen = $this->as($owner)->getJson('/api/v1/business/kitchen')->json('data');
+        $this->assertCount(0, $kitchen['orders']);
+        $this->assertSame($id, $kitchen['ready'][0]['id']);
     }
 
     public function test_the_kitchen_adds_up_what_to_make_across_orders(): void
@@ -148,8 +159,9 @@ class KitchenAndCounterTest extends TestCase
         $this->assertContains('Your order is ready 🍽️', $customer->appNotifications()->pluck('title')->all());
 
         // Handed over: gone from the kitchen entirely.
-        $this->as($owner)->patchJson("/api/v1/business/orders/{$id}/status", ['status' => 'paid'])->assertOk();
-        $this->as($owner)->patchJson("/api/v1/business/orders/{$id}/status", ['status' => 'completed'])->assertOk();
+        $this->travel(2)->minutes();
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$id}/status", ['status' => 'paid'])
+            ->assertOk()->assertJsonPath('data.status', 'completed');
         $this->as($owner)->getJson('/api/v1/business/kitchen')->assertJsonCount(0, 'data.ready');
     }
 

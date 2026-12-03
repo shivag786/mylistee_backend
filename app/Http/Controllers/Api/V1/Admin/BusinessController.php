@@ -227,7 +227,9 @@ class BusinessController extends Controller
                     $business->owner,
                     \App\Enums\NotificationType::System,
                     'Ordering is ON for '.$business->name.' 🎉',
-                    'Customers can now order from your menu on Listee. New orders will ring on your phone.',
+                    $business->orders_paused
+                        ? 'Listee has allowed ordering. Turn on "Online orders" on the Home screen of the app to start taking orders.'
+                        : 'Customers can now order from your menu on Listee. New orders will ring on your phone.',
                     ['link' => '/business/orders'],
                 );
             } catch (\Throwable $e) {

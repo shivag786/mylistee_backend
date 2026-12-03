@@ -253,6 +253,8 @@ class AdminTest extends TestCase
         ]);
         $this->assertFalse($shop->fresh()->ordering_approved);
         $this->assertTrue($shop->fresh()->online_pay_hidden);
+        // The owner's own "Online orders" switch starts off too.
+        $this->assertTrue($shop->fresh()->orders_paused);
 
         $this->getJson('/api/v1/businesses/new-momos')
             ->assertOk()->assertJsonPath('data.business.menuOnly', true)->assertJsonPath('data.business.ordersPaused', true);
@@ -262,7 +264,17 @@ class AdminTest extends TestCase
             ->assertOk()->assertJsonPath('data.orderingApproved', true);
         $this->assertDatabaseHas('notifications', ['user_id' => $owner->id, 'title' => 'Ordering is ON for New Momos 🎉']);
 
-        $this->getJson('/api/v1/businesses/new-momos')->assertOk()->assertJsonPath('data.business.menuOnly', false);
+        $body = \App\Models\Notification::query()->where('user_id', $owner->id)->latest('id')->value('body');
+        $this->assertStringContainsString('Online orders', (string) $body);
+
+        $this->getJson('/api/v1/businesses/new-momos')->assertOk()
+            ->assertJsonPath('data.business.menuOnly', false)
+            ->assertJsonPath('data.business.ordersPaused', true);
+
+        // The owner turns online orders on: now customers can order.
+        $this->app['auth']->forgetGuards();
+        $this->withToken($this->token($owner))->putJson('/api/v1/business/orders-paused', ['paused' => false])->assertOk();
+        $this->getJson('/api/v1/businesses/new-momos')->assertOk()->assertJsonPath('data.business.ordersPaused', false);
     }
 
     public function test_admin_can_change_owner_login_mobile(): void

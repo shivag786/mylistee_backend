@@ -84,4 +84,24 @@ class ComboDurationTest extends TestCase
         ])->assertStatus(422)
             ->assertJsonValidationErrors('items');
     }
+
+    public function test_an_always_on_combo_can_be_ordered_and_only_running_combos_show_on_the_menu(): void
+    {
+        [, $business] = $this->shop();
+        $customer = User::factory()->create(['role' => UserRole::Customer, 'status' => UserStatus::Active]);
+        $always = Combo::factory()->create([
+            'business_id' => $business->id, 'name' => 'Always on', 'starts_at' => null, 'ends_at' => null,
+        ]);
+        Combo::factory()->create(['business_id' => $business->id, 'name' => 'Already over', 'ends_at' => now()->subMinute()]);
+        Combo::factory()->create(['business_id' => $business->id, 'name' => 'Not yet', 'starts_at' => now()->addDay()]);
+
+        $names = collect($this->getJson("/api/v1/businesses/{$business->slug}")->assertOk()->json('data.business.combos'))
+            ->pluck('name')->all();
+        $this->assertSame(['Always on'], $names);
+
+        $this->token($customer)->postJson('/api/v1/orders', [
+            'business' => $business->slug,
+            'items' => [['type' => 'combo', 'id' => $always->uuid, 'quantity' => 1]],
+        ])->assertCreated();
+    }
 }

@@ -589,7 +589,8 @@ class OrderService
      */
     public function setKitchenStatus(Order $order, KitchenStatus $to): Order
     {
-        if (! in_array($order->status, [OrderStatus::Confirmed, OrderStatus::Paid], true)) {
+        $paidInKitchen = $order->status === OrderStatus::Completed && $order->kitchen_status !== null;
+        if (! $paidInKitchen && ! in_array($order->status, [OrderStatus::Confirmed, OrderStatus::Paid], true)) {
             throw ValidationException::withMessages([
                 'status' => ['Only accepted orders are in the kitchen.'],
             ]);
@@ -984,6 +985,11 @@ class OrderService
         $this->mintCoupons($order);
         $earned = $this->rewards->issueAfterPaid($order);
 
+        // Paid is done: the order completes with the payment, so the shop has
+        // no separate "Complete" step and the customer gets one message, not two.
+        // Food still being made stays on the kitchen screen (see KitchenController).
+        $order->update(['status' => OrderStatus::Completed, 'completed_at' => $order->paid_at]);
+
         if ($order->customer) {
             $coins = $order->coins_earned > 0 ? " You earned {$order->coins_earned} coins." : '';
             if ($earned !== []) {
@@ -993,7 +999,7 @@ class OrderService
                 $order->customer,
                 NotificationType::OrderUpdate,
                 'Payment received ✅',
-                "Your order {$order->token} at {$order->business->name} is paid.{$coins}",
+                "Your order {$order->token} at {$order->business->name} is paid. Thank you!{$coins}",
                 ['link' => '/wallet'],
             );
         }
@@ -1171,11 +1177,17 @@ class OrderService
             // AwaitingPayment counts too: it holds its token, and once paid it
             // becomes Placed alongside whatever took the same number meanwhile.
             $exists = $business->orders()
-                ->whereIn('status', array_map(
-                    fn ($s) => $s->value,
-                    [...OrderStatus::active(), OrderStatus::AwaitingPayment],
-                ))
                 ->where('token', $token)
+                ->where(fn ($q) => $q
+                    ->whereIn('status', array_map(
+                        fn ($s) => $s->value,
+                        [...OrderStatus::active(), OrderStatus::AwaitingPayment],
+                    ))
+                    // Paid (so completed) but still being made: the kitchen calls it by token.
+                    ->orWhere(fn ($k) => $k
+                        ->where('status', OrderStatus::Completed->value)
+                        ->whereNotNull('kitchen_status')
+                        ->where('completed_at', '>=', now()->subHours(12))))
                 ->exists();
         } while ($exists);
 

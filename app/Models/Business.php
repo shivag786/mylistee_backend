@@ -92,7 +92,8 @@ class Business extends Model
     protected static function booted(): void
     {
         // A new shop starts menu-only (customers see the menu, ordering waits
-        // for the admin) with Pay online hidden — unless the creator chose.
+        // for the admin) with Pay online hidden and the owner's "Online
+        // orders" switch off — unless the creator chose.
         static::creating(function (Business $b): void {
             $attrs = $b->getAttributes();
             if (! array_key_exists('ordering_approved', $attrs)) {
@@ -100,6 +101,9 @@ class Business extends Model
             }
             if (! array_key_exists('online_pay_hidden', $attrs)) {
                 $b->online_pay_hidden = true;
+            }
+            if (! array_key_exists('orders_paused', $attrs)) {
+                $b->orders_paused = true;
             }
         });
         static::creating(function (Business $business): void {

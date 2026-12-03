@@ -32,6 +32,7 @@ class AiAssistantService
     public const KINDS = [
         'product_description' => 'Dish description',
         'offer_ideas' => 'Offer ideas',
+        'promotion_ideas' => 'Ready offers',
         'push_message' => 'Notification message',
         'combo_ideas' => 'Combo ideas',
         'sales_tips' => 'Sales tips',
@@ -188,6 +189,14 @@ class AiAssistantService
             throw new RuntimeException('The AI did not return suggestions. Please try again.');
         }
 
+        if ($kind === 'promotion_ideas') {
+            $items = $this->readyPromotions($business, $items);
+            if ($items === []) {
+                Log::warning('AI returned no usable offers', ['content' => mb_substr($content, 0, 500)]);
+                throw new RuntimeException('The AI did not return offers. Please try again.');
+            }
+        }
+
         $this->charge($business, $kind);
 
         // Never more ideas than the admin allows in one answer.
@@ -327,6 +336,18 @@ class AiAssistantService
                 .'and a reward value like "20%", "₹50 off" or "Free chai".'.$extra,
                 '{"suggestions":[{"title":"...","description":"...","type":"percentage","rewardValue":"20%"}]}',
             ],
+            'promotion_ideas' => [
+                "Suggest {$n} different discount offers {$shop} can run on its menu to get more orders this week. "
+                .'Use only these types: percentage (x% off), flat (₹x off), happy_hour (x% off every day between two times, '
+                .'for slow hours), bogo (buy X get Y free) and quantity_discount (x% off when buying at least N). '
+                .'Keep discounts sensible for a small shop: 5–30% or a small flat amount. For each give: name (catchy, max 30 '
+                .'characters), type, discountType ("percentage" or "flat"), value (a number: the percent or the rupees; 0 for bogo), '
+                .'buyQty and getQty (bogo only), minQty (quantity_discount only), dailyStart and dailyEnd ("HH:MM", 24-hour, '
+                .'happy_hour only), days (how many days to run it, 1–30), item (the exact name of one menu item it is for, '
+                .'or null for the whole shop) and why (one short line on why it works).'.$extra,
+                '{"suggestions":[{"name":"...","type":"happy_hour","discountType":"percentage","value":15,"buyQty":null,'
+                .'"getQty":null,"minQty":null,"dailyStart":"15:00","dailyEnd":"17:00","days":7,"item":null,"why":"..."}]}',
+            ],
             'push_message' => [
                 "Write {$n} push notifications {$shop} could send to its followers. Title max 40 characters, body max 110 characters, "
                 .'friendly with one emoji at most.'.(filled($input['goal'] ?? null) ? ' Goal: '.$input['goal'].'.' : '').$extra,
@@ -360,6 +381,64 @@ class AiAssistantService
             ],
             default => throw ValidationException::withMessages(['kind' => ['Unknown request.']]),
         };
+    }
+
+    /**
+     * AI offers made safe for the offer form: known types only, numbers in
+     * range, and the item matched to one of the shop's own products.
+     *
+     * @param  list<array<string, mixed>>  $items
+     * @return list<array<string, mixed>>
+     */
+    private function readyPromotions(Business $business, array $items): array
+    {
+        $products = $business->products()->get(['id', 'uuid', 'name']);
+        $time = fn ($v) => is_string($v) && preg_match('/^([01]?\d|2[0-3]):([0-5]\d)$/', trim($v), $m)
+            ? str_pad($m[1], 2, '0', STR_PAD_LEFT).':'.$m[2] : null;
+        $int = fn ($v, int $min, int $max, int $default) => is_numeric($v) ? max($min, min($max, (int) $v)) : $default;
+
+        $out = [];
+        foreach ($items as $s) {
+            $type = (string) ($s['type'] ?? '');
+            if (! in_array($type, ['percentage', 'flat', 'happy_hour', 'bogo', 'quantity_discount'], true)) {
+                continue;
+            }
+            $flat = $type === 'flat' || ($type !== 'percentage' && ($s['discountType'] ?? '') === 'flat');
+            $value = is_numeric($s['value'] ?? null) ? round((float) $s['value'], 2) : 0.0;
+            if ($type !== 'bogo' && ($value <= 0 || (! $flat && $value > 90))) {
+                continue;
+            }
+            $name = trim((string) ($s['name'] ?? $s['title'] ?? ''));
+            if ($name === '') {
+                continue;
+            }
+            $item = trim((string) ($s['item'] ?? ''));
+            $product = $item === '' ? null
+                : $products->first(fn ($p) => mb_strtolower($p->name) === mb_strtolower($item));
+            $start = $time($s['dailyStart'] ?? null);
+            $end = $time($s['dailyEnd'] ?? null);
+            if ($type === 'happy_hour' && ($start === null || $end === null || $start === $end)) {
+                [$start, $end] = ['15:00', '17:00'];
+            }
+
+            $out[] = [
+                'name' => mb_substr($name, 0, 60),
+                'type' => $type,
+                'discountType' => $type === 'bogo' ? null : ($flat ? 'flat' : 'percentage'),
+                'value' => $type === 'bogo' ? null : $value,
+                'buyQty' => $type === 'bogo' ? $int($s['buyQty'] ?? null, 1, 10, 1) : null,
+                'getQty' => $type === 'bogo' ? $int($s['getQty'] ?? null, 1, 10, 1) : null,
+                'minQty' => $type === 'quantity_discount' ? $int($s['minQty'] ?? null, 2, 50, 2) : null,
+                'dailyStart' => $type === 'happy_hour' ? $start : null,
+                'dailyEnd' => $type === 'happy_hour' ? $end : null,
+                'days' => $int($s['days'] ?? null, 1, 30, 7),
+                'productId' => $product?->uuid,
+                'productName' => $product?->name,
+                'why' => mb_substr(trim((string) ($s['why'] ?? $s['description'] ?? '')), 0, 160),
+            ];
+        }
+
+        return $out;
     }
 
     /** "Chai Point, a Cafe in Pune. Best sellers: Masala chai (₹20), …" */

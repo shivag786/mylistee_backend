@@ -119,8 +119,9 @@ class OrderSystemTest extends TestCase
         $this->token($owner)->patchJson("/api/v1/business/orders/{$orderId}/status", ['status' => 'confirmed'])
             ->assertOk()->assertJsonPath('data.status', 'confirmed');
 
+        // Paying completes the order: there is no separate Complete step.
         $this->token($owner)->patchJson("/api/v1/business/orders/{$orderId}/status", ['status' => 'paid'])
-            ->assertOk()->assertJsonPath('data.status', 'paid');
+            ->assertOk()->assertJsonPath('data.status', 'completed');
 
         // Combo coins are credited on payment.
         $this->assertSame(20, app(LoyaltyService::class)->balanceForBusiness($customer, $business));
@@ -138,15 +139,20 @@ class OrderSystemTest extends TestCase
             'items' => [['type' => 'product', 'id' => $product->uuid, 'quantity' => 1]],
         ])->json('data.id');
 
-        foreach (['confirmed', 'paid', 'completed'] as $status) {
+        foreach (['confirmed' => 'confirmed', 'paid' => 'completed'] as $status => $becomes) {
             $this->token($owner)->patchJson("/api/v1/business/orders/{$orderId}/status", ['status' => $status])
-                ->assertOk()->assertJsonPath('data.status', $status);
+                ->assertOk()->assertJsonPath('data.status', $becomes);
         }
 
+        // One message for paying, none for a separate completion.
         $titles = $customer->appNotifications()->pluck('title')->all();
         $this->assertContains('Order accepted 👨‍🍳', $titles);
         $this->assertContains('Payment received ✅', $titles);
-        $this->assertContains('Order completed ✅', $titles);
+        $this->assertNotContains('Order completed ✅', $titles);
+
+        // Completed already: there is nothing left to complete.
+        $this->token($owner)->patchJson("/api/v1/business/orders/{$orderId}/status", ['status' => 'completed'])
+            ->assertStatus(422);
     }
 
     public function test_invalid_transition_is_rejected(): void

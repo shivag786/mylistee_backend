@@ -40,6 +40,7 @@ class BusinessFactory extends Factory
             'verified' => false,
             'ordering_approved' => true,
             'online_pay_hidden' => false,
+            'orders_paused' => false,
             'featured' => false,
         ];
     }

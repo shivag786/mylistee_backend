@@ -25,15 +25,32 @@ class KitchenController extends Controller
     /** How long a ready order stays on the screen when nobody completes it. */
     private const READY_FOR_HOURS = 3;
 
+    /** How long a paid order still being made stays on the screen. */
+    private const PAID_FOR_HOURS = 12;
+
     /** GET /business/kitchen */
     public function index(Request $request): JsonResponse
     {
         $business = $this->business($request);
-        $active = [OrderStatus::Confirmed->value, OrderStatus::Paid->value];
         $with = ['items', 'customer:id,name', 'diningTable:id,label'];
+        // Accepted orders, and orders paid (which completes them) before the
+        // food was ready: paying first must not take a ticket off the screen.
+        // completed_at = paid_at marks a completion by payment, so orders an
+        // owner completed by hand in the past never come back. A ready order
+        // paid after it was ready has been handed over, so it leaves "ready".
+        $active = fn (bool $ready) => fn ($q) => $q
+            ->whereIn('status', [OrderStatus::Confirmed->value, OrderStatus::Paid->value])
+            ->orWhere(function ($paid) use ($ready) {
+                $paid->where('status', OrderStatus::Completed->value)
+                    ->whereColumn('completed_at', 'paid_at')
+                    ->where('paid_at', '>=', now()->subHours(self::PAID_FOR_HOURS));
+                if ($ready) {
+                    $paid->whereColumn('paid_at', '<=', 'ready_at');
+                }
+            });
 
         $cooking = $business->orders()
-            ->whereIn('status', $active)
+            ->where($active(false))
             ->whereIn('kitchen_status', [KitchenStatus::Queued->value, KitchenStatus::Preparing->value])
             ->with($with)
             ->orderBy('confirmed_at')
@@ -42,7 +59,7 @@ class KitchenController extends Controller
             ->get();
 
         $ready = $business->orders()
-            ->whereIn('status', $active)
+            ->where($active(true))
             ->where('kitchen_status', KitchenStatus::Ready->value)
             ->where('ready_at', '>=', now()->subHours(self::READY_FOR_HOURS))
             ->with($with)

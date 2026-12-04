@@ -279,7 +279,7 @@ class DayReportService
      * @param  Collection<int, Order>  $orders
      * @return array{rows: list<array{method: string, label: string, orders: int, amount: float}>, cash: float}
      */
-    private function payments(Collection $orders): array
+    public function payments(Collection $orders): array
     {
         $buckets = [
             'cash' => ['label' => 'Cash', 'orders' => 0, 'amount' => 0.0],

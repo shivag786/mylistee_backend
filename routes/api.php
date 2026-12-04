@@ -425,6 +425,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
 
             // Dining tables (Phase 7.6) — literal `reorder` before {uuid}
             Route::get('tables', [TableController::class, 'index'])->name('tables.index');
+            Route::get('tables/live', [TableController::class, 'live'])->name('tables.live');
             // Table booking: the shop's rules, floor plan and bookings.
             Route::get('booking/settings', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'settings'])->name('booking.settings');
             Route::put('booking/settings', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'updateSettings'])->name('booking.settings.update');
@@ -498,6 +499,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::get('billing', [\App\Http\Controllers\Api\V1\Business\BillingController::class, 'show'])->name('billing.show');
             Route::put('billing', [\App\Http\Controllers\Api\V1\Business\BillingController::class, 'update'])->name('billing.update');
             Route::get('day-report', [\App\Http\Controllers\Api\V1\Business\DayReportController::class, 'show'])->name('day-report');
+            Route::get('sales-report', [\App\Http\Controllers\Api\V1\Business\SalesReportController::class, 'show'])->name('sales-report');
             Route::get('day-close', [\App\Http\Controllers\Api\V1\Business\DayReportController::class, 'index'])->name('day-close.index');
             Route::post('day-close', [\App\Http\Controllers\Api\V1\Business\DayReportController::class, 'close'])->name('day-close.store');
             Route::post('cash-movements', [\App\Http\Controllers\Api\V1\Business\DayReportController::class, 'storeMovement'])->name('cash-movements.store');

@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Api\V1\Business;
 
 use App\Http\Controllers\Api\V1\Business\Concerns\ResolvesBusiness;
 use App\Http\Controllers\Controller;
+use App\Enums\OrderStatus;
 use App\Http\Resources\BusinessTableResource;
 use App\Models\BusinessTable;
+use App\Models\TableBooking;
 use App\Services\TableService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -29,6 +31,98 @@ class TableController extends Controller
         $tables = $business->tables()->with('business:id,slug')->get();
 
         return ApiResponse::success(BusinessTableResource::collection($tables), 'Tables retrieved.');
+    }
+
+    /**
+     * GET /business/tables/live — every table with what is going on at it
+     * right now: free, an open bill (busy), seated or booked guests.
+     */
+    public function live(Request $request): JsonResponse
+    {
+        $business = $this->business($request);
+        $tables = $business->tables()->with('business:id,slug')->get();
+        $areas = $business->areas()->get(['id', 'uuid', 'name', 'kind', 'active']);
+        $areaUuid = $areas->where('active', true)->pluck('uuid', 'id');
+
+        $open = $business->orders()
+            ->whereIn('table_id', $tables->pluck('id'))
+            ->whereIn('status', [OrderStatus::Placed->value, OrderStatus::Confirmed->value])
+            ->where('placed_at', '>=', now()->subHours(12))
+            ->orderBy('placed_at')
+            ->get(['id', 'uuid', 'token', 'table_id', 'total', 'placed_at'])
+            ->groupBy('table_id');
+
+        $tz = (string) config('app.business_timezone', 'Asia/Kolkata');
+        $settings = $business->bookingSettings();
+        $hold = max(5, (int) ($settings->hold_minutes ?: 15));
+        [$dayStart, $dayEnd] = $business->businessDayWindow($business->businessDateOf());
+        $bookings = TableBooking::where('business_id', $business->id)
+            ->whereIn('status', TableBooking::HOLDING)
+            ->where('starts_at', '>=', now()->subHours(12))
+            ->where('starts_at', '<', $dayEnd)
+            ->with('tables:id')
+            ->orderBy('starts_at')
+            ->get()
+            ->filter(fn (TableBooking $b) => $b->status === 'seated' || $b->starts_at->gte(now()->subMinutes($hold)));
+
+        $rows = $tables->map(function (BusinessTable $t) use ($request, $open, $bookings, $areaUuid, $tz) {
+            $live = ['state' => 'free'];
+            $orders = $open->get($t->id);
+            $mine = $bookings->filter(fn (TableBooking $b) => $b->tables->contains('id', $t->id));
+            $seated = $mine->firstWhere('status', 'seated');
+            $next = $mine->first(fn (TableBooking $b) => $b->status !== 'seated');
+
+            if ($t->status !== 'active') {
+                $live = ['state' => 'off'];
+            } elseif ($orders !== null && $orders->isNotEmpty()) {
+                $live = [
+                    'state' => 'busy',
+                    'orders' => $orders->count(),
+                    'orderId' => $orders->last()->uuid,
+                    'token' => $orders->last()->token,
+                    'amount' => round((float) $orders->sum('total'), 2),
+                    'since' => $orders->first()->placed_at?->toIso8601String(),
+                    'bookingId' => $seated?->uuid,
+                    'name' => $seated?->name,
+                ];
+            } elseif ($seated !== null) {
+                $live = [
+                    'state' => 'busy',
+                    'bookingId' => $seated->uuid,
+                    'name' => $seated->name,
+                    'guests' => $seated->guests,
+                    'since' => $seated->starts_at->toIso8601String(),
+                ];
+            } elseif ($next !== null) {
+                $live = [
+                    'state' => 'booked',
+                    'bookingId' => $next->uuid,
+                    'bookingStatus' => $next->status,
+                    'name' => $next->name,
+                    'guests' => $next->guests,
+                    'time' => $next->starts_at->copy()->tz($tz)->format('H:i'),
+                    'startsAt' => $next->starts_at->toIso8601String(),
+                ];
+            }
+
+            return (new BusinessTableResource($t))->toArray($request) + [
+                'areaId' => $areaUuid->get($t->area_id),
+                'live' => $live,
+            ];
+        })->values();
+
+        $today = TableBooking::where('business_id', $business->id)
+            ->where('starts_at', '>=', $dayStart)->where('starts_at', '<', $dayEnd);
+
+        return ApiResponse::success([
+            'areas' => $areas->where('active', true)->map(fn ($a) => ['id' => $a->uuid, 'name' => $a->name, 'kind' => $a->kind])->values(),
+            'tables' => $rows,
+            'bookings' => [
+                'on' => (bool) $settings->enabled,
+                'today' => (clone $today)->whereIn('status', [...TableBooking::HOLDING, 'completed'])->count(),
+                'waiting' => TableBooking::where('business_id', $business->id)->where('status', 'pending')->where('starts_at', '>=', now())->count(),
+            ],
+        ], 'Tables right now.');
     }
 
     /** POST /business/tables */

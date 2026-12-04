@@ -21,6 +21,7 @@ return [
         'business.products.index',
         'business.combos.index',
         'business.tables.index',
+        'business.tables.live',
         'business.booking.floor',
         'business.booking.settings',
         'business.service-settings.show',
@@ -74,7 +75,7 @@ return [
         'reports' => [
             'name' => 'See sales & reports',
             'description' => 'Day-end report, analytics and sales numbers',
-            'routes' => ['business.day-report', 'business.day-close.index', 'business.analytics'],
+            'routes' => ['business.day-report', 'business.day-close.index', 'business.analytics', 'business.sales-report'],
         ],
         'staff' => [
             'name' => 'Manage staff & attendance',

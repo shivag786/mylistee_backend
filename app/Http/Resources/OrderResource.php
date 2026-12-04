@@ -114,6 +114,9 @@ class OrderResource extends JsonResource
             'source' => $this->source ?? 'app',
             'kitchenStatus' => $this->kitchen_status?->value,
             'readyAt' => $this->ready_at?->toIso8601String(),
+            // Added (+) or taken off (-) since the kitchen last marked it ready.
+            'kitchenChanges' => array_values($this->kitchen_changes ?? []),
+            'kitchenUpdatedAt' => $this->kitchen_updated_at?->toIso8601String(),
             'placedAt' => $this->placed_at?->toIso8601String(),
             'confirmedAt' => $this->confirmed_at?->toIso8601String(),
             'paidAt' => $this->paid_at?->toIso8601String(),

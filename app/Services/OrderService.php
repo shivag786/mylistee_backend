@@ -374,6 +374,9 @@ class OrderService
 
             $needs = [];
             $giveBack = [];
+            // What the kitchen must hear about: only once it has the order.
+            $inKitchen = $order->kitchen_status !== null && $order->status === OrderStatus::Confirmed;
+            $kitchenDelta = [];
             foreach ($changes['quantities'] ?? [] as $itemId => $qty) {
                 $line = $order->items->firstWhere('id', (int) $itemId);
                 if ($line === null) {
@@ -399,6 +402,9 @@ class OrderService
                         $giveBack[$productId] = ($giveBack[$productId] ?? 0) + $units * -$delta;
                     }
                 }
+                if ($inKitchen) {
+                    $kitchenDelta[] = ['name' => $line->name, 'addons' => array_values($line->options['addons'] ?? []), 'quantity' => $delta];
+                }
                 $qty === 0 ? $line->delete() : $line->update(['quantity' => $qty]);
                 $itemsChanged = true;
             }
@@ -407,6 +413,9 @@ class OrderService
                 $priced = $this->priceItems($business, $changes['add']);
                 foreach ($priced['lines'] as $line) {
                     $order->items()->create($line);
+                    if ($inKitchen) {
+                        $kitchenDelta[] = ['name' => $line['name'], 'addons' => array_values($line['options']['addons'] ?? []), 'quantity' => (int) $line['quantity']];
+                    }
                 }
                 foreach ($priced['stockNeeds'] as $productId => $units) {
                     $needs[$productId] = ($needs[$productId] ?? 0) + $units;
@@ -447,6 +456,9 @@ class OrderService
 
             if ($itemsChanged || $discountChanged) {
                 $this->reprice($order);
+            }
+            if ($kitchenDelta !== []) {
+                $this->tellKitchen($order, $kitchenDelta);
             }
             $order->save();
 
@@ -582,6 +594,34 @@ class OrderService
     }
 
     /**
+     * Note items added (+) or taken off (-) an order the kitchen already has,
+     * netted per dish with what it has not yet marked ready. Food added to a
+     * ready order sends it back to the kitchen, so its Ready button shows again.
+     *
+     * @param  list<array{name: string, addons: list<string>, quantity: int}>  $delta
+     */
+    private function tellKitchen(Order $order, array $delta): void
+    {
+        $net = [];
+        foreach ([...($order->kitchen_changes ?? []), ...$delta] as $c) {
+            $addons = array_values($c['addons'] ?? []);
+            $key = $c['name'].'|'.implode(',', $addons);
+            $net[$key] ??= ['name' => $c['name'], 'addons' => $addons, 'quantity' => 0];
+            $net[$key]['quantity'] += (int) $c['quantity'];
+        }
+        $net = array_values(array_filter($net, fn (array $c): bool => $c['quantity'] !== 0));
+
+        $order->kitchen_changes = $net === [] ? null : $net;
+        $order->kitchen_updated_at = Carbon::now();
+
+        $added = collect($delta)->contains(fn (array $c): bool => $c['quantity'] > 0);
+        if ($added && $order->kitchen_status === KitchenStatus::Ready) {
+            $order->kitchen_status = KitchenStatus::Preparing;
+            $order->ready_at = null;
+        }
+    }
+
+    /**
      * Move an accepted order through the kitchen: queued → preparing → ready
      * (straight to ready is fine). Ready tells the customer to collect it.
      *
@@ -599,7 +639,8 @@ class OrderService
         $order->update(match ($to) {
             KitchenStatus::Queued => ['kitchen_status' => $to, 'kitchen_started_at' => null, 'ready_at' => null],
             KitchenStatus::Preparing => ['kitchen_status' => $to, 'kitchen_started_at' => $order->kitchen_started_at ?? Carbon::now(), 'ready_at' => null],
-            KitchenStatus::Ready => ['kitchen_status' => $to, 'ready_at' => Carbon::now()],
+            // Ready means every change is made too.
+            KitchenStatus::Ready => ['kitchen_status' => $to, 'ready_at' => Carbon::now(), 'kitchen_changes' => null, 'kitchen_updated_at' => null],
         });
 
         if ($to === KitchenStatus::Ready && $order->customer) {

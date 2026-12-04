@@ -30,6 +30,8 @@ class Order extends Model
         'kitchen_status',
         'kitchen_started_at',
         'ready_at',
+        'kitchen_changes',
+        'kitchen_updated_at',
         'business_id',
         'customer_id',
         'table_id',
@@ -118,6 +120,8 @@ class Order extends Model
             'kitchen_status' => KitchenStatus::class,
             'kitchen_started_at' => 'datetime',
             'ready_at' => 'datetime',
+            'kitchen_changes' => 'array',
+            'kitchen_updated_at' => 'datetime',
             'completed_at' => 'datetime',
             'cancelled_at' => 'datetime',
         ];

@@ -119,4 +119,19 @@ class BusinessController extends Controller
 
         return ApiResponse::success($data, 'Dashboard data.');
     }
+
+    /**
+     * GET /business/dashboard/today — the web dashboard's day: money by way of
+     * payment, every bill, live orders, tables, staff, low stock, khata.
+     * Each part only for someone allowed to see it.
+     */
+    public function today(Request $request, \App\Services\OwnerTodayService $today): JsonResponse
+    {
+        $business = $request->user()->business();
+        if ($business === null) {
+            return ApiResponse::error('No business found for this account.', status: 404);
+        }
+
+        return ApiResponse::success($today->today($business, $request->user()), 'Today.');
+    }
 }

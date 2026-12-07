@@ -286,6 +286,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::get('profile', [BusinessController::class, 'show'])->name('profile.show');
             Route::put('profile', [BusinessController::class, 'update'])->name('profile.update');
             Route::get('dashboard', [BusinessController::class, 'dashboard'])->name('dashboard');
+            // Today at a glance for the web panel: money, bills, staff, stock, khata.
+            Route::get('dashboard/today', [BusinessController::class, 'today'])->name('dashboard.today');
             Route::post('setup/complete', [BusinessController::class, 'completeSetup'])->name('setup.complete');
 
             // Settings → availability: close for a while / reopen / pause orders.

@@ -16,6 +16,7 @@ return [
     'always' => [
         'business.profile.show',
         'business.dashboard',
+        'business.dashboard.today',
         'business.subscription.show',
         'business.product-categories.index',
         'business.products.index',

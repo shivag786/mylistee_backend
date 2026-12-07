@@ -498,6 +498,22 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             // GST billing settings, day-end report, cash drawer, day close.
             Route::get('billing', [\App\Http\Controllers\Api\V1\Business\BillingController::class, 'show'])->name('billing.show');
             Route::put('billing', [\App\Http\Controllers\Api\V1\Business\BillingController::class, 'update'])->name('billing.update');
+
+            // Raw stock: raw materials, recipes, purchases, wastage, counts and usage.
+            Route::prefix('raw-materials')->name('raw-materials.')->controller(\App\Http\Controllers\Api\V1\Business\RawMaterialController::class)->group(function (): void {
+                Route::get('/', 'index')->name('index');
+                Route::post('/', 'store')->name('store');
+                Route::get('report', 'report')->name('report');
+                Route::post('purchases', 'purchase')->name('purchase');
+                Route::get('recipes', 'recipes')->name('recipes');
+                Route::get('recipes/{product}', 'recipe')->name('recipe');
+                Route::put('recipes/{product}', 'saveRecipe')->name('recipe.update');
+                Route::delete('movements/{uuid}', 'undo')->name('movements.undo');
+                Route::put('{uuid}', 'update')->name('update');
+                Route::delete('{uuid}', 'destroy')->name('destroy');
+                Route::get('{uuid}/movements', 'movements')->name('movements');
+                Route::post('{uuid}/movements', 'addMovement')->name('movements.store');
+            });
             Route::get('day-report', [\App\Http\Controllers\Api\V1\Business\DayReportController::class, 'show'])->name('day-report');
             Route::get('sales-report', [\App\Http\Controllers\Api\V1\Business\SalesReportController::class, 'show'])->name('sales-report');
             Route::get('day-close', [\App\Http\Controllers\Api\V1\Business\DayReportController::class, 'index'])->name('day-close.index');

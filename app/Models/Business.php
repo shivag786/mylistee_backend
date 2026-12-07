@@ -267,6 +267,12 @@ class Business extends Model
         return $this->hasMany(Order::class);
     }
 
+    /** What the kitchen buys and uses up, counted by recipe. @return HasMany<RawMaterial, $this> */
+    public function rawMaterials(): HasMany
+    {
+        return $this->hasMany(RawMaterial::class);
+    }
+
     /** @return HasMany<Reward, $this> */
     public function rewards(): HasMany
     {

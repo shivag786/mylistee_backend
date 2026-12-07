@@ -6,8 +6,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * A shop's POS settings: GST billing, the business day, owner alert rules and
- * attendance rules. One row per shop, made on first read with the defaults.
+ * A shop's POS settings: GST billing, the UPI QR on bills, the business day,
+ * owner alert rules and attendance rules. One row per shop, made on first read with the defaults.
  */
 class BusinessPosSetting extends Model
 {
@@ -22,6 +22,10 @@ class BusinessPosSetting extends Model
         'round_off',
         'invoice_prefix',
         'bill_footer',
+        'upi_id',
+        'upi_name',
+        'upi_qr_on_bill',
+        'upi_qr_with_amount',
         'day_start_hour',
         'alert_settings',
         'attendance_settings',
@@ -33,6 +37,8 @@ class BusinessPosSetting extends Model
         'default_tax_rate' => 5,
         'service_charge_percent' => 0,
         'round_off' => true,
+        'upi_qr_on_bill' => false,
+        'upi_qr_with_amount' => true,
         'day_start_hour' => 4,
     ];
 
@@ -44,6 +50,8 @@ class BusinessPosSetting extends Model
             'default_tax_rate' => 'decimal:2',
             'service_charge_percent' => 'decimal:2',
             'round_off' => 'boolean',
+            'upi_qr_on_bill' => 'boolean',
+            'upi_qr_with_amount' => 'boolean',
             'day_start_hour' => 'integer',
             'alert_settings' => 'array',
             'attendance_settings' => 'array',

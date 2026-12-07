@@ -17,6 +17,7 @@ class OrderItem extends Model
         'item_type',
         'name',
         'options',
+        'raw_per_unit',
         'unit_price',
         'tax_rate',
         'taxable_value',
@@ -30,6 +31,7 @@ class OrderItem extends Model
         return [
             'unit_price' => 'decimal:2',
             'options' => 'array',
+            'raw_per_unit' => 'array',
         ];
     }
 

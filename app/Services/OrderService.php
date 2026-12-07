@@ -44,6 +44,7 @@ class OrderService
         private readonly TaxService $tax,
         private readonly OwnerAlertService $ownerAlerts,
         private readonly ModuleUsageService $usage,
+        private readonly RawStockService $raw,
     ) {}
 
     /**
@@ -160,6 +161,8 @@ class OrderService
             foreach (self::withTax($priced['lines'], $bill) as $line) {
                 $order->items()->create($line);
             }
+            // The recipes' raw materials come off the kitchen's stock.
+            $this->raw->takeForOrder($order);
 
             if ($coupon !== null) {
                 $this->rewards->redeem($coupon, $order, $customer, $couponDiscount);
@@ -270,6 +273,8 @@ class OrderService
             foreach (self::withTax($priced['lines'], $bill) as $line) {
                 $order->items()->create($line);
             }
+            // The recipes' raw materials come off the kitchen's stock.
+            $this->raw->takeForOrder($order);
 
             if ($manual['amount'] > 0) {
                 $this->discountAlert($order, $actor);
@@ -374,6 +379,8 @@ class OrderService
 
             $needs = [];
             $giveBack = [];
+            $rawNeeds = [];
+            $rawBack = [];
             // What the kitchen must hear about: only once it has the order.
             $inKitchen = $order->kitchen_status !== null && $order->status === OrderStatus::Confirmed;
             $kitchenDelta = [];
@@ -402,6 +409,13 @@ class OrderService
                         $giveBack[$productId] = ($giveBack[$productId] ?? 0) + $units * -$delta;
                     }
                 }
+                foreach ($line->raw_per_unit ?? [] as $materialId => $perUnit) {
+                    if ($delta > 0) {
+                        $rawNeeds[(int) $materialId] = ($rawNeeds[(int) $materialId] ?? 0) + (float) $perUnit * $delta;
+                    } else {
+                        $rawBack[(int) $materialId] = ($rawBack[(int) $materialId] ?? 0) + (float) $perUnit * -$delta;
+                    }
+                }
                 if ($inKitchen) {
                     $kitchenDelta[] = ['name' => $line->name, 'addons' => array_values($line->options['addons'] ?? []), 'quantity' => $delta];
                 }
@@ -413,6 +427,9 @@ class OrderService
                 $priced = $this->priceItems($business, $changes['add']);
                 foreach ($priced['lines'] as $line) {
                     $order->items()->create($line);
+                    foreach ($line['raw_per_unit'] ?? [] as $materialId => $perUnit) {
+                        $rawNeeds[(int) $materialId] = ($rawNeeds[(int) $materialId] ?? 0) + (float) $perUnit * (int) $line['quantity'];
+                    }
                     if ($inKitchen) {
                         $kitchenDelta[] = ['name' => $line['name'], 'addons' => array_values($line['options']['addons'] ?? []), 'quantity' => (int) $line['quantity']];
                     }
@@ -432,6 +449,7 @@ class OrderService
             }
             $held = array_filter($held, fn ($units) => $units > 0);
             $order->stock_deducted = $held === [] ? null : $held;
+            $this->raw->adjustForOrder($order, $rawNeeds, $rawBack);
 
             // A discount at the counter: set, changed, or taken off (value 0).
             $discountChanged = false;
@@ -780,6 +798,8 @@ class OrderService
         // Coins are a combo perk: the most a customer can spend is the sum of
         // each combo's owner-set "accept up to N coins", times its quantity.
         $comboCoinCap = 0;
+        // Raw materials one unit of each line uses (only at shops counting raw stock).
+        $countsRaw = $this->raw->enabledFor($business);
 
         foreach ($items as $item) {
             $quantity = max(1, (int) ($item['quantity'] ?? 1));
@@ -802,6 +822,7 @@ class OrderService
                 $lines[] = [
                     'combo_id' => $combo->id,
                     'item_type' => 'combo',
+                    'raw_per_unit' => $countsRaw ? ($this->raw->perUnitOfCombo($combo) ?: null) : null,
                     'name' => $combo->name,
                     'unit_price' => $unit,
                     'tax_rate' => $combo->tax_rate !== null ? (float) $combo->tax_rate : null,
@@ -832,6 +853,7 @@ class OrderService
                     'options' => $variant || $addons !== []
                         ? ['variant' => $variantLabel, 'addons' => $addons]
                         : null,
+                    'raw_per_unit' => $countsRaw ? ($this->raw->perUnit($product, $variant ? (string) $variantId : null) ?: null) : null,
                     'unit_price' => $unit,
                     'tax_rate' => $product->tax_rate !== null ? (float) $product->tax_rate : null,
                     'quantity' => $quantity,

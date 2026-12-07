@@ -67,6 +67,11 @@ return [
             'description' => 'Add and change dishes, prices, stock and combos',
             'routes' => ['business.products.*', 'business.product-categories.*', 'business.combos.*', 'business.menu-scan.*'],
         ],
+        'inventory' => [
+            'name' => 'Raw stock & recipes',
+            'description' => 'Add purchases, wastage and stock counts, and set dish recipes',
+            'routes' => ['business.raw-materials.*'],
+        ],
         'cash' => [
             'name' => 'Cash drawer & day close',
             'description' => 'Cash in / out of the drawer and the end-of-day cash count',
@@ -100,7 +105,7 @@ return [
     ],
 
     'roles' => [
-        'manager' => ['name' => 'Manager', 'permissions' => ['take_orders', 'settle_bills', 'cancel_orders', 'discount', 'kitchen', 'menu', 'cash', 'reports', 'staff', 'marketing', 'alerts', 'bookings'], 'maxDiscount' => null],
+        'manager' => ['name' => 'Manager', 'permissions' => ['take_orders', 'settle_bills', 'cancel_orders', 'discount', 'kitchen', 'menu', 'inventory', 'cash', 'reports', 'staff', 'marketing', 'alerts', 'bookings'], 'maxDiscount' => null],
         'cashier' => ['name' => 'Cashier', 'permissions' => ['take_orders', 'settle_bills', 'discount', 'cash', 'bookings'], 'maxDiscount' => 10],
         'waiter' => ['name' => 'Waiter / Captain', 'permissions' => ['take_orders', 'bookings'], 'maxDiscount' => 0],
         'kitchen' => ['name' => 'Kitchen / Chef', 'permissions' => ['kitchen'], 'maxDiscount' => 0],

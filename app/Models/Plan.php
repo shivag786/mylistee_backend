@@ -163,7 +163,7 @@ class Plan extends Model
     }
 
     /** Modules that came after plans were first set up; on until a plan says otherwise. */
-    public const LATER_MODULES = ['billing', 'staff', 'attendance'];
+    public const LATER_MODULES = ['billing', 'staff', 'attendance', 'inventory'];
 
     /**
      * When one period of this plan, starting at $from, ends: the admin's days or

@@ -38,6 +38,7 @@ return [
     // plan's module entry, per `feeUnit` (ModuleUsageService records the units).
     'billing' => ['name' => 'GST billing & day close', 'description' => 'GST bills with invoice numbers, day-end report and cash count', 'group' => 'Run your shop', 'paths' => ['billing', 'day-report', 'day-close', 'cash-movements'], 'feeUnit' => 'order'],
     'staff' => ['name' => 'Staff & roles', 'description' => 'Staff sign in with their own PIN and only see what you allow', 'group' => 'Run your shop', 'paths' => ['staff'], 'feeUnit' => 'staff_month'],
+    'inventory' => ['name' => 'Raw stock & recipes', 'description' => 'Raw materials used by each dish, purchases, wastage and food cost', 'group' => 'Run your shop', 'paths' => ['raw-materials']],
     'attendance' => ['name' => 'Staff attendance', 'description' => 'Selfie check in/out, late alerts and a monthly summary', 'group' => 'Run your shop', 'paths' => ['attendance'], 'feeUnit' => 'staff_month'],
     'store_mode' => ['name' => 'Store mode', 'description' => 'Link / QR visitors stay inside this shop', 'group' => 'Get seen', 'paths' => []],
 ];

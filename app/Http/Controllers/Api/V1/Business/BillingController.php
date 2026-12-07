@@ -15,8 +15,9 @@ use Illuminate\Validation\Rule;
 
 /**
  * GST billing settings: GSTIN and legal name for the bill, tax-inclusive or
- * not, the default GST rate, a service charge, round-off, the invoice prefix
- * and the business day's start hour. Staff can read them (the bill printer
+ * not, the default GST rate, a service charge, round-off, the invoice prefix,
+ * the shop's UPI ID for a pay-by-UPI QR on unpaid bills, and the business
+ * day's start hour. Staff can read them (the bill printer
  * needs them); only the owner changes them.
  */
 class BillingController extends Controller
@@ -47,12 +48,32 @@ class BillingController extends Controller
             'roundOff' => ['sometimes', 'boolean'],
             'invoicePrefix' => ['nullable', 'string', 'max:5', 'regex:/^[A-Za-z0-9]*$/'],
             'billFooter' => ['nullable', 'string', 'max:200'],
+            // name@bank, as UPI apps show it under the shop's QR.
+            'upiId' => ['nullable', 'string', 'max:100', 'regex:/^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9.-]{1,64}$/'],
+            'upiName' => ['nullable', 'string', 'max:60'],
+            'upiQrOnBill' => ['sometimes', 'boolean'],
+            'upiQrWithAmount' => ['sometimes', 'boolean'],
             'dayStartHour' => ['sometimes', 'integer', 'min:0', 'max:8'],
         ], [
             'gstin.regex' => 'Enter a valid 15-character GSTIN, e.g. 08ABCDE1234F1Z5.',
             'fssai.regex' => 'FSSAI licence number is 14 digits.',
             'invoicePrefix.regex' => 'Use letters and numbers only.',
+            'upiId.regex' => 'Enter a UPI ID like shopname@okaxis.',
         ]);
+        if (array_key_exists('upiId', $data) && $data['upiId'] !== null) {
+            $data['upiId'] = strtolower(trim($data['upiId']));
+        }
+        if (array_key_exists('upiName', $data)) {
+            $name = trim(preg_replace('/\s+/', ' ', (string) $data['upiName']));
+            $data['upiName'] = $name === '' ? null : $name;
+        }
+
+        $settings = $business->posSettings();
+        $upiId = array_key_exists('upiId', $data) ? $data['upiId'] : $settings->upi_id;
+        $qrOn = $data['upiQrOnBill'] ?? $settings->upi_qr_on_bill;
+        if ($qrOn && $upiId === null) {
+            return ApiResponse::error('Add your UPI ID to print the QR on bills.', ['upiId' => ['Add your UPI ID to print the QR on bills.']], 422);
+        }
 
         if (! empty($data['gstEnabled']) && empty($data['gstin'] ?? $business->gst)) {
             return ApiResponse::error('Add your GSTIN to charge GST.', ['gstin' => ['Add your GSTIN to charge GST.']], 422);
@@ -67,6 +88,7 @@ class BillingController extends Controller
             'pricesIncludeTax' => 'prices_include_tax', 'defaultTaxRate' => 'default_tax_rate',
             'serviceChargePercent' => 'service_charge_percent', 'roundOff' => 'round_off',
             'invoicePrefix' => 'invoice_prefix', 'billFooter' => 'bill_footer', 'dayStartHour' => 'day_start_hour',
+            'upiId' => 'upi_id', 'upiName' => 'upi_name', 'upiQrOnBill' => 'upi_qr_on_bill', 'upiQrWithAmount' => 'upi_qr_with_amount',
         ];
         $fields = [];
         foreach ($map as $key => $column) {
@@ -99,6 +121,11 @@ class BillingController extends Controller
             'roundOff' => $s->round_off,
             'invoicePrefix' => $s->invoice_prefix,
             'billFooter' => $s->bill_footer,
+            'upiId' => $s->upi_id,
+            'upiName' => $s->upi_name,
+            // Bills that are not paid yet carry a QR the customer scans to pay by UPI.
+            'upiQrOnBill' => $s->upi_qr_on_bill && $s->upi_id !== null,
+            'upiQrWithAmount' => $s->upi_qr_with_amount,
             'dayStartHour' => $s->day_start_hour,
             // Restaurant service (SAC) code printed on GST bills.
             'sac' => '996331',

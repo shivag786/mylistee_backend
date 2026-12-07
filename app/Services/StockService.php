@@ -103,11 +103,14 @@ class StockService
     }
 
     /**
-     * Put back what a cancelled order took. Safe to call twice: the order's
-     * record is cleared after the first time.
+     * Put back what a cancelled order took — its counted products and the
+     * raw materials of its recipes. Safe to call twice: the order's records
+     * are cleared after the first time.
      */
     public function restore(Order $order): void
     {
+        app(RawStockService::class)->restore($order);
+
         $taken = $order->stock_deducted ?? [];
         if ($taken === []) {
             return;

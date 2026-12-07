@@ -75,6 +75,12 @@ class Product extends Model
         return $this->belongsTo(Business::class);
     }
 
+    /** Raw materials one plate uses (per size where sizes differ). @return HasMany<RecipeItem, $this> */
+    public function recipeItems(): HasMany
+    {
+        return $this->hasMany(RecipeItem::class);
+    }
+
     /** @return BelongsTo<ProductCategory, $this> */
     public function category(): BelongsTo
     {

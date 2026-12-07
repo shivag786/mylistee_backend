@@ -22,6 +22,8 @@ class OrderItemResource extends JsonResource
             'itemType' => $this->item_type,
             // Add-ons picked with the item ("Extra cheese"); the size is in the name.
             'addons' => $this->options['addons'] ?? [],
+            // The kitchen's note on this dish ("less spicy").
+            'note' => $this->note,
             'unitPrice' => (float) $this->unit_price,
             'quantity' => (int) $this->quantity,
             'lineTotal' => $this->lineTotal(),

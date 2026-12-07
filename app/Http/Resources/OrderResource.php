@@ -37,7 +37,13 @@ class OrderResource extends JsonResource
             'serviceType' => $serviceType->value,
             'serviceLabel' => $this->serviceLabel(),
             'paymentMethod' => $paymentMethod?->value,
-            'paymentLabel' => $paymentMethod?->label(),
+            'paymentLabel' => $this->paymentLabel($paymentMethod),
+            // A bill paid in parts: [{method, label, amount}], biggest first.
+            'paymentSplit' => $this->payment_split ? array_map(fn ($p) => [
+                'method' => $p['method'],
+                'label' => PaymentMethod::tryFrom((string) $p['method'])?->label() ?? $p['method'],
+                'amount' => (float) $p['amount'],
+            ], $this->payment_split) : null,
             'tableLabel' => $this->diningTable?->label,
             'serviceAddress' => $this->service_address,
             'deliveryPhone' => $this->delivery_phone,
@@ -126,9 +132,24 @@ class OrderResource extends JsonResource
                 'createdBy' => $this->created_by ? $this->creator?->name : null,
                 'cancelledAt' => $this->cancelled_at?->toIso8601String(),
                 'cancelReason' => $this->cancel_reason,
+                'mergedInto' => $this->merged_into_id ? \App\Models\Order::whereKey($this->merged_into_id)->value('token') : null,
             ]),
             'createdAt' => $this->created_at?->toIso8601String(),
         ];
+    }
+
+    /** "Cash", or "Cash ₹300 + UPI ₹200" for a bill paid in parts. */
+    private function paymentLabel(?PaymentMethod $method): ?string
+    {
+        if (! $this->payment_split) {
+            return $method?->label();
+        }
+
+        return collect($this->payment_split)->map(function ($p) {
+            $amount = rtrim(rtrim(number_format((float) $p['amount'], 2, '.', ''), '0'), '.');
+
+            return (PaymentMethod::tryFrom((string) $p['method'])?->label() ?? $p['method']).' ₹'.$amount;
+        })->join(' + ');
     }
 
     /** @return array<string, mixed> */

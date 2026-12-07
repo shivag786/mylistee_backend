@@ -45,6 +45,7 @@ class OrderService
         private readonly OwnerAlertService $ownerAlerts,
         private readonly ModuleUsageService $usage,
         private readonly RawStockService $raw,
+        private readonly KhataService $khata,
     ) {}
 
     /**
@@ -209,6 +210,7 @@ class OrderService
         ?string $customerPhone = null,
         ?string $couponCode = null,
         ?array $discount = null,
+        ?array $payments = null,
     ): Order {
         if ($items === []) {
             throw ValidationException::withMessages(['items' => ['Add at least one item.']]);
@@ -218,7 +220,15 @@ class OrderService
         $deliveryFee = $serviceType === ServiceType::Delivery ? $business->deliveryFee() : 0.0;
         $phone = $this->counterPhone($customerPhone);
         $customer = $this->customerByPhone($phone);
+        $onKhata = $paidWith === PaymentMethod::Credit
+            || collect($payments ?? [])->contains(fn ($p) => ($p['method'] ?? null) === PaymentMethod::Credit->value);
+        if ($onKhata && $phone === null) {
+            throw ValidationException::withMessages(['customerPhone' => ['Khata needs the customer\'s mobile number.']]);
+        }
 
+        // The order and its payment stand or fall together: a payment that
+        // doesn't add up must not leave an unpaid order behind.
+        return DB::transaction(function () use ($business, $actor, $items, $serviceType, $table, $serviceAddress, $deliveryFee, $note, $customerLabel, $phone, $customer, $couponCode, $discount, $paidWith, $payments): Order {
         $order = DB::transaction(function () use ($business, $actor, $items, $serviceType, $table, $serviceAddress, $deliveryFee, $note, $customerLabel, $phone, $customer, $couponCode, $discount): Order {
             $priced = $this->priceItems($business, $items);
             $subtotal = $priced['subtotal'];
@@ -291,11 +301,12 @@ class OrderService
             return $order;
         });
 
-        if ($paidWith !== null) {
-            $order = $this->transition($order, OrderStatus::Paid, $actor, $paidWith);
+        if ($paidWith !== null || ! empty($payments)) {
+            $order = $this->transition($order, OrderStatus::Paid, $actor, $paidWith, null, $payments);
         }
 
         return $order->load('items');
+        });
     }
 
     /**
@@ -417,7 +428,7 @@ class OrderService
                     }
                 }
                 if ($inKitchen) {
-                    $kitchenDelta[] = ['name' => $line->name, 'addons' => array_values($line->options['addons'] ?? []), 'quantity' => $delta];
+                    $kitchenDelta[] = ['name' => $line->name, 'addons' => array_values($line->options['addons'] ?? []), 'note' => $line->note, 'quantity' => $delta];
                 }
                 $qty === 0 ? $line->delete() : $line->update(['quantity' => $qty]);
                 $itemsChanged = true;
@@ -431,7 +442,7 @@ class OrderService
                         $rawNeeds[(int) $materialId] = ($rawNeeds[(int) $materialId] ?? 0) + (float) $perUnit * (int) $line['quantity'];
                     }
                     if ($inKitchen) {
-                        $kitchenDelta[] = ['name' => $line['name'], 'addons' => array_values($line['options']['addons'] ?? []), 'quantity' => (int) $line['quantity']];
+                        $kitchenDelta[] = ['name' => $line['name'], 'addons' => array_values($line['options']['addons'] ?? []), 'note' => $line['note'] ?? null, 'quantity' => (int) $line['quantity']];
                     }
                 }
                 foreach ($priced['stockNeeds'] as $productId => $units) {
@@ -514,6 +525,220 @@ class OrderService
         }
 
         return $order->fresh(['items', 'diningTable']);
+    }
+
+    /**
+     * Two bills become one (tables joined, one bill at the end): every line of
+     * [from] moves to [into] with the stock it took, and [from] closes as
+     * merged. Food the kitchen still owes for [from] stays on its list.
+     *
+     * @throws ValidationException
+     */
+    public function merge(Order $from, Order $into, User $actor): Order
+    {
+        if ($from->id === $into->id) {
+            throw ValidationException::withMessages(['into' => ['Pick another bill to merge into.']]);
+        }
+
+        $merged = DB::transaction(function () use ($from, $into): Order {
+            /** @var Order $from */
+            $from = Order::whereKey($from->id)->lockForUpdate()->with('items')->firstOrFail();
+            /** @var Order $into */
+            $into = Order::whereKey($into->id)->lockForUpdate()->with('items', 'business')->firstOrFail();
+            foreach ([$from, $into] as $o) {
+                if ($o->status !== OrderStatus::Confirmed) {
+                    throw ValidationException::withMessages(['order' => ["Order {$o->token} is not an open bill. Only accepted, unpaid bills can be merged."]]);
+                }
+            }
+            if ($from->isPaidOnline() || (float) $from->online_amount > 0 || (int) $from->coins_used > 0 || $from->coupon_id !== null) {
+                throw ValidationException::withMessages(['order' => ["Order {$from->token} has an online payment, coins or a coupon, so it is settled on its own."]]);
+            }
+            if ($from->customer_id !== null && $into->customer_id !== null && $from->customer_id !== $into->customer_id) {
+                throw ValidationException::withMessages(['order' => ['These are two app customers\' orders, so they stay separate.']]);
+            }
+
+            // What the kitchen still has to make for [from] follows its dishes.
+            $fromPending = $from->kitchen_status !== null && $from->kitchen_status !== KitchenStatus::Ready;
+            if ($fromPending && $into->kitchen_status === KitchenStatus::Ready) {
+                $this->tellKitchen($into, $from->items->map(fn ($l) => [
+                    'name' => $l->name, 'addons' => array_values($l->options['addons'] ?? []), 'note' => $l->note, 'quantity' => (int) $l->quantity,
+                ])->all());
+            } elseif ($fromPending && $into->kitchen_status !== null) {
+                $into->kitchen_status = $into->kitchen_status === KitchenStatus::Queued || $from->kitchen_status === KitchenStatus::Queued
+                    ? KitchenStatus::Queued : KitchenStatus::Preparing;
+                $into->kitchen_started_at ??= $from->kitchen_started_at;
+                $changes = [...($into->kitchen_changes ?? []), ...($from->kitchen_changes ?? [])];
+                $into->kitchen_changes = $changes === [] ? null : $changes;
+            }
+
+            \App\Models\OrderItem::where('order_id', $from->id)->update(['order_id' => $into->id]);
+
+            $held = $into->stock_deducted ?? [];
+            foreach ($from->stock_deducted ?? [] as $productId => $units) {
+                $held[$productId] = ($held[$productId] ?? 0) + (int) $units;
+            }
+            $into->stock_deducted = $held === [] ? null : $held;
+            $raw = [];
+            foreach ([$into->raw_deducted ?? [], $from->raw_deducted ?? []] as $map) {
+                foreach ($map as $id => $qty) {
+                    $raw[(int) $id] = round(($raw[(int) $id] ?? 0) + (float) $qty, 4);
+                }
+            }
+            $into->raw_deducted = $raw === [] ? null : $raw;
+
+            $into->customer_id ??= $from->customer_id;
+            $into->customer_label ??= $from->customer_label;
+            if ($into->service_type !== ServiceType::Delivery) {
+                $into->delivery_phone ??= $from->delivery_phone;
+            }
+            $note = trim(implode(' · ', array_filter([$into->note, $from->note])));
+            $into->note = $note === '' ? null : mb_substr($note, 0, 300);
+
+            $this->reprice($into);
+            $into->save();
+
+            $from->forceFill([
+                'status' => OrderStatus::Cancelled,
+                'cancelled_at' => Carbon::now(),
+                'cancel_reason' => "Merged into order {$into->token}",
+                'merged_into_id' => $into->id,
+                'kitchen_status' => null,
+                'kitchen_changes' => null,
+                'stock_deducted' => null,
+                'raw_deducted' => null,
+            ])->save();
+
+            return $into;
+        });
+
+        return $merged->fresh(['items', 'diningTable']);
+    }
+
+    /**
+     * Part of a bill moves to a new bill at the same table, so people can pay
+     * apart. [quantities] = order line id => how many of it move.
+     *
+     * @param  array<int|string, int>  $quantities
+     * @return array{0: Order, 1: Order} the bill as left, and the new one
+     *
+     * @throws ValidationException
+     */
+    public function split(Order $order, array $quantities, User $actor): array
+    {
+        return DB::transaction(function () use ($order, $quantities, $actor): array {
+            /** @var Order $order */
+            $order = Order::whereKey($order->id)->lockForUpdate()->with('items', 'business')->firstOrFail();
+            if ($order->status !== OrderStatus::Confirmed) {
+                throw ValidationException::withMessages(['order' => ['Only an accepted, unpaid bill can be split.']]);
+            }
+            if ($order->isPaidOnline() || (float) $order->online_amount > 0 || (int) $order->coins_used > 0) {
+                throw ValidationException::withMessages(['order' => ['This bill has an online payment or coins, so it can\'t be split.']]);
+            }
+
+            $moving = [];
+            foreach ($quantities as $lineId => $qty) {
+                $qty = (int) $qty;
+                if ($qty <= 0) {
+                    continue;
+                }
+                $line = $order->items->firstWhere('id', (int) $lineId);
+                if ($line === null) {
+                    throw ValidationException::withMessages(['items' => ['An item in this split is not on the bill.']]);
+                }
+                $moving[] = [$line, min($qty, (int) $line->quantity)];
+            }
+            if ($moving === []) {
+                throw ValidationException::withMessages(['items' => ['Pick the items for the new bill.']]);
+            }
+            $left = (int) $order->items->sum('quantity') - array_sum(array_column($moving, 1));
+            if ($left <= 0) {
+                throw ValidationException::withMessages(['items' => ['Leave at least one item on this bill.']]);
+            }
+
+            $business = $order->business;
+            $percent = $order->manual_discount_percent;
+            $new = Order::create([
+                'token' => $this->uniqueToken($business),
+                'serial' => Order::nextSerialFor($business->id),
+                'business_id' => $business->id,
+                'source' => 'counter',
+                'table_id' => $order->table_id,
+                'status' => OrderStatus::Confirmed,
+                'kitchen_status' => $order->kitchen_status,
+                'kitchen_started_at' => $order->kitchen_started_at,
+                'ready_at' => $order->ready_at,
+                'payment_choice' => OrderPaymentService::CHOICE_COD,
+                'online_amount' => 0,
+                'convenience_fee' => 0,
+                'service_type' => $order->service_type,
+                'subtotal' => 0,
+                'bill_discount' => 0,
+                'coupon_discount' => 0,
+                'coins_used' => 0,
+                'coin_discount' => 0,
+                'total' => 0,
+                'delivery_fee' => 0,
+                'coins_earned' => 0,
+                'tax_mode' => $order->tax_mode,
+                'note' => "Split from order {$order->token}",
+                'placed_at' => $order->placed_at ?? Carbon::now(),
+                'confirmed_at' => Carbon::now(),
+                // The waiter who took the order still served this part.
+                'created_by' => $order->created_by ?? $actor->id,
+                'manual_discount' => 0,
+                'manual_discount_percent' => $percent,
+                'discount_reason' => $percent !== null ? $order->discount_reason : null,
+                'discount_by' => $percent !== null ? $order->discount_by : null,
+            ]);
+
+            $held = $order->stock_deducted ?? [];
+            $newHeld = [];
+            $raw = [];
+            foreach ($order->raw_deducted ?? [] as $id => $qty) {
+                $raw[(int) $id] = (float) $qty;
+            }
+            $newRaw = [];
+            foreach ($moving as [$line, $qty]) {
+                foreach ($this->unitsOf($line) as $productId => $units) {
+                    $move = min($units * $qty, (int) ($held[$productId] ?? 0));
+                    if ($move > 0) {
+                        $held[$productId] -= $move;
+                        $newHeld[$productId] = ($newHeld[$productId] ?? 0) + $move;
+                    }
+                }
+                foreach ($line->raw_per_unit ?? [] as $id => $perUnit) {
+                    $move = min((float) $perUnit * $qty, $raw[(int) $id] ?? 0.0);
+                    if ($move > 0) {
+                        $raw[(int) $id] = round($raw[(int) $id] - $move, 4);
+                        $newRaw[(int) $id] = round(($newRaw[(int) $id] ?? 0) + $move, 4);
+                    }
+                }
+                if ($qty === (int) $line->quantity) {
+                    $line->update(['order_id' => $new->id]);
+                } else {
+                    $copy = $line->replicate();
+                    $copy->order_id = $new->id;
+                    $copy->quantity = $qty;
+                    $copy->save();
+                    $line->update(['quantity' => (int) $line->quantity - $qty]);
+                }
+            }
+
+            $held = array_filter($held, fn ($u) => $u > 0);
+            $raw = array_filter($raw, fn ($q) => $q > 0);
+            $order->stock_deducted = $held === [] ? null : $held;
+            $order->raw_deducted = $raw === [] ? null : $raw;
+            $this->reprice($order);
+            $order->save();
+
+            $new->stock_deducted = $newHeld === [] ? null : $newHeld;
+            $new->raw_deducted = $newRaw === [] ? null : $newRaw;
+            $new->setRelation('business', $business);
+            $this->reprice($new);
+            $new->save();
+
+            return [$order->fresh(['items', 'diningTable']), $new->fresh(['items', 'diningTable'])];
+        });
     }
 
     /**
@@ -616,15 +841,16 @@ class OrderService
      * netted per dish with what it has not yet marked ready. Food added to a
      * ready order sends it back to the kitchen, so its Ready button shows again.
      *
-     * @param  list<array{name: string, addons: list<string>, quantity: int}>  $delta
+     * @param  list<array{name: string, addons: list<string>, note?: ?string, quantity: int}>  $delta
      */
     private function tellKitchen(Order $order, array $delta): void
     {
         $net = [];
         foreach ([...($order->kitchen_changes ?? []), ...$delta] as $c) {
             $addons = array_values($c['addons'] ?? []);
-            $key = $c['name'].'|'.implode(',', $addons);
-            $net[$key] ??= ['name' => $c['name'], 'addons' => $addons, 'quantity' => 0];
+            $note = $c['note'] ?? null;
+            $key = $c['name'].'|'.implode(',', $addons).'|'.$note;
+            $net[$key] ??= ['name' => $c['name'], 'addons' => $addons, 'note' => $note, 'quantity' => 0];
             $net[$key]['quantity'] += (int) $c['quantity'];
         }
         $net = array_values(array_filter($net, fn (array $c): bool => $c['quantity'] !== 0));
@@ -645,7 +871,7 @@ class OrderService
      *
      * @throws ValidationException
      */
-    public function setKitchenStatus(Order $order, KitchenStatus $to): Order
+    public function setKitchenStatus(Order $order, KitchenStatus $to, ?User $actor = null): Order
     {
         $paidInKitchen = $order->status === OrderStatus::Completed && $order->kitchen_status !== null;
         if (! $paidInKitchen && ! in_array($order->status, [OrderStatus::Confirmed, OrderStatus::Paid], true)) {
@@ -672,8 +898,41 @@ class OrderService
             );
             $this->whatsapp->order('order_ready', $order);
         }
+        if ($to === KitchenStatus::Ready) {
+            $this->tellWaiter($order, $actor);
+        }
 
         return $order->fresh('items');
+    }
+
+    /**
+     * Food is ready: the staff member who took the order hears it on their
+     * phone, so they can serve it. Not the person who marked it ready, and not
+     * the owner (who sees every order anyway).
+     */
+    private function tellWaiter(Order $order, ?User $actor): void
+    {
+        if ($order->created_by === null || $order->created_by === $actor?->id) {
+            return;
+        }
+        $waiter = User::find($order->created_by);
+        if ($waiter === null || ! $waiter->isStaff() || ! $waiter->isActive()) {
+            return;
+        }
+        $order->loadMissing(['diningTable', 'items']);
+        $where = $order->diningTable ? "Table {$order->diningTable->label}" : $order->serviceLabel();
+        $dishes = $order->items->take(4)->map(fn ($i) => "{$i->quantity}× {$i->name}")->join(', ');
+        if ($order->items->count() > 4) {
+            $dishes .= '…';
+        }
+
+        $this->notifications->notify(
+            $waiter,
+            NotificationType::OrderUpdate,
+            "🍽️ Food ready · {$where}",
+            "Order {$order->token}".($order->serial ? " (No. {$order->serial})" : '')." is ready to serve. {$dishes}",
+            ['link' => '/business/orders', 'tag' => "ready-{$order->uuid}", 'kind' => 'ready', 'orderId' => (string) $order->uuid],
+        );
     }
 
     /**
@@ -822,6 +1081,7 @@ class OrderService
                 $lines[] = [
                     'combo_id' => $combo->id,
                     'item_type' => 'combo',
+                    'note' => self::itemNote($item['note'] ?? null),
                     'raw_per_unit' => $countsRaw ? ($this->raw->perUnitOfCombo($combo) ?: null) : null,
                     'name' => $combo->name,
                     'unit_price' => $unit,
@@ -849,6 +1109,7 @@ class OrderService
                 $lines[] = [
                     'product_id' => $product->id,
                     'item_type' => 'product',
+                    'note' => self::itemNote($item['note'] ?? null),
                     'name' => $variantLabel ? "{$product->name} ({$variantLabel})" : $product->name,
                     'options' => $variant || $addons !== []
                         ? ['variant' => $variantLabel, 'addons' => $addons]
@@ -949,7 +1210,10 @@ class OrderService
      *
      * @throws ValidationException
      */
-    public function transition(Order $order, OrderStatus $to, User $actor, ?PaymentMethod $paymentMethod = null, ?string $reason = null): Order
+    /**
+     * @param  list<array{method: string, amount?: float|int|string|null}>|null  $payments  a bill paid in parts
+     */
+    public function transition(Order $order, OrderStatus $to, User $actor, ?PaymentMethod $paymentMethod = null, ?string $reason = null, ?array $payments = null): Order
     {
         $allowed = match ($order->status) {
             OrderStatus::Placed => [OrderStatus::Confirmed, OrderStatus::Cancelled],
@@ -964,10 +1228,10 @@ class OrderService
             ]);
         }
 
-        return DB::transaction(function () use ($order, $to, $actor, $paymentMethod, $reason): Order {
+        return DB::transaction(function () use ($order, $to, $actor, $paymentMethod, $reason, $payments): Order {
             match ($to) {
                 OrderStatus::Confirmed => $this->markConfirmed($order),
-                OrderStatus::Paid => $this->markPaid($order, $actor, $paymentMethod),
+                OrderStatus::Paid => $this->markPaid($order, $actor, $paymentMethod, $payments),
                 OrderStatus::Completed => $this->markCompleted($order),
                 OrderStatus::Cancelled => $this->markCancelled($order, $actor, $reason),
                 default => null,
@@ -1015,21 +1279,23 @@ class OrderService
         }
     }
 
-    private function markPaid(Order $order, User $actor, ?PaymentMethod $paymentMethod = null): void
+    /** @param  list<array<string, mixed>>|null  $payments */
+    private function markPaid(Order $order, User $actor, ?PaymentMethod $paymentMethod = null, ?array $payments = null): void
     {
+        [$method, $split, $onKhata] = $this->settle($order, $paymentMethod, $payments);
         $order->update([
             'status' => OrderStatus::Paid,
             'paid_at' => Carbon::now(),
             'paid_by' => $actor->id,
-            // Default to cash when the owner didn't specify -- the common counter
-            // case. An order already paid online in full had nothing collected at
-            // the counter, so it defaults to online instead.
-            'payment_method' => $paymentMethod
-                ?? ($order->isPaidOnline() && $order->amountDue() <= 0 ? PaymentMethod::Online : PaymentMethod::Cod),
+            'payment_method' => $method,
+            'payment_split' => $split,
         ]);
 
         // The bill's invoice number; a shop billing GST per bill pays per bill.
         $this->tax->assignInvoiceNumber($order);
+        if ($onKhata > 0) {
+            $this->khata->creditOrder($order, $onKhata, $actor);
+        }
         if ($order->tax_mode !== null) {
             $this->usage->record($order->business, 'billing', $order->uuid);
         }
@@ -1066,6 +1332,70 @@ class OrderService
                 ['link' => '/wallet'],
             );
         }
+    }
+
+    /**
+     * How the counter part of a bill was paid: one way, or split between
+     * cash / UPI / card / khata. A part without an amount takes what is left.
+     * Defaults to cash -- the common counter case -- and an order already paid
+     * online in full had nothing collected at the counter, so it is online.
+     *
+     * @param  list<array<string, mixed>>|null  $payments
+     * @return array{0: PaymentMethod, 1: list<array{method: string, amount: float}>|null, 2: float}
+     *
+     * @throws ValidationException
+     */
+    private function settle(Order $order, ?PaymentMethod $single, ?array $payments): array
+    {
+        $due = $order->amountDue();
+        if (empty($payments) || $due <= 0) {
+            $method = $single ?? ($order->isPaidOnline() && $due <= 0 ? PaymentMethod::Online : PaymentMethod::Cod);
+
+            return [$method, null, $method === PaymentMethod::Credit ? $due : 0.0];
+        }
+
+        $parts = [];
+        $rest = null;
+        foreach ($payments as $p) {
+            $method = PaymentMethod::tryFrom((string) ($p['method'] ?? ''));
+            if ($method === null) {
+                throw ValidationException::withMessages(['payments' => ['Pick how each part was paid.']]);
+            }
+            $amount = $p['amount'] ?? null;
+            if ($amount === null || $amount === '') {
+                if ($rest !== null) {
+                    throw ValidationException::withMessages(['payments' => ['Only one part can be "the rest".']]);
+                }
+                $rest = $method->value;
+
+                continue;
+            }
+            $amount = round((float) $amount, 2);
+            if ($amount <= 0) {
+                continue;
+            }
+            $parts[$method->value] = round(($parts[$method->value] ?? 0) + $amount, 2);
+        }
+
+        $sum = round(array_sum($parts), 2);
+        if ($rest !== null) {
+            $left = round($due - $sum, 2);
+            if ($left <= 0) {
+                throw ValidationException::withMessages(['payments' => ["The parts already cover the bill of Rs {$due}."]]);
+            }
+            $parts[$rest] = round(($parts[$rest] ?? 0) + $left, 2);
+            $sum = $due;
+        }
+        if ($parts === [] || abs($sum - $due) > 0.01) {
+            throw ValidationException::withMessages(['payments' => ["The parts add up to Rs {$sum}, but the bill is Rs {$due}."]]);
+        }
+
+        arsort($parts);
+        $split = count($parts) > 1
+            ? array_map(fn ($m, $a) => ['method' => $m, 'amount' => (float) $a], array_keys($parts), array_values($parts))
+            : null;
+
+        return [PaymentMethod::from((string) array_key_first($parts)), $split, (float) ($parts[PaymentMethod::Credit->value] ?? 0)];
     }
 
     private function markCancelled(Order $order, ?User $actor = null, ?string $reason = null): void
@@ -1233,6 +1563,14 @@ class OrderService
     }
 
     /** A short numeric token unique among the business's active orders. */
+    /** A dish's note for the kitchen ("less spicy"), tidied; null when empty. */
+    private static function itemNote(mixed $note): ?string
+    {
+        $note = trim(preg_replace('/\s+/', ' ', (string) $note) ?? '');
+
+        return $note === '' ? null : mb_substr($note, 0, 120);
+    }
+
     private function uniqueToken(Business $business): string
     {
         do {

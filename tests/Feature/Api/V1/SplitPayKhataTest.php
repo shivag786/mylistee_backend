@@ -1,0 +1,279 @@
+<?php
+
+namespace Tests\Feature\Api\V1;
+
+use App\Models\Business;
+use App\Models\BusinessStaff;
+use App\Models\KhataEntry;
+use App\Models\Order;
+use App\Models\Product;
+use App\Models\User;
+use Database\Seeders\PlanSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Tests\TestCase;
+
+/**
+ * POS, Dec 2026: a bill paid in parts (cash + UPI, part on khata), the khata
+ * book, a note per dish for the kitchen, joining and splitting bills, and the
+ * waiter who took an order hearing that its food is ready.
+ */
+class SplitPayKhataTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(PlanSeeder::class);
+        Carbon::setTestNow(Carbon::parse('2026-12-08 14:00:00', 'Asia/Kolkata'));
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    private function as(User $user): static
+    {
+        $this->app['auth']->forgetGuards();
+
+        return $this->withToken($user->createToken('api')->plainTextToken);
+    }
+
+    /** @return array{0: User, 1: Business, 2: Product, 3: Product} */
+    private function shop(): array
+    {
+        $owner = User::factory()->businessOwner()->create(['name' => 'Owner']);
+        $business = Business::factory()->create(['owner_id' => $owner->id, 'kitchen_enabled' => true]);
+        $paneer = Product::factory()->create(['business_id' => $business->id, 'name' => 'Paneer Tikka', 'selling_price' => 100, 'stock_qty' => null]);
+        $dosa = Product::factory()->create(['business_id' => $business->id, 'name' => 'Masala Dosa', 'selling_price' => 80, 'stock_qty' => null]);
+
+        return [$owner, $business, $paneer, $dosa];
+    }
+
+    /** @return array{0: User, 1: BusinessStaff} */
+    private function staff(User $owner, string $role): array
+    {
+        $phone = '98'.random_int(10000000, 99999999);
+        $this->as($owner)->postJson('/api/v1/business/staff', [
+            'name' => ucfirst($role).' Ravi', 'phone' => $phone, 'pin' => '4826', 'role' => $role,
+        ])->assertCreated();
+        $row = BusinessStaff::where('phone', $phone)->firstOrFail();
+
+        return [$row->user, $row];
+    }
+
+    private function table(User $owner, string $label): string
+    {
+        $this->as($owner)->putJson('/api/v1/business/service-settings', ['modes' => ['pickup', 'dine_in'], 'defaultMode' => 'dine_in'])->assertOk();
+
+        return $this->as($owner)->postJson('/api/v1/business/tables', ['label' => $label])->assertCreated()->json('data.id');
+    }
+
+    private function order(User $by, array $items, array $extra = [])
+    {
+        return $this->as($by)->postJson('/api/v1/business/orders', ['items' => $items] + $extra);
+    }
+
+    // ---- Split payment -------------------------------------------------
+
+    public function test_a_bill_can_be_paid_part_cash_part_upi(): void
+    {
+        [$owner, , $paneer] = $this->shop();
+
+        $res = $this->order($owner, [['type' => 'product', 'id' => $paneer->uuid, 'quantity' => 5]], [
+            'payments' => [['method' => 'cod', 'amount' => 150], ['method' => 'upi']],
+        ])->assertCreated()
+            ->assertJsonPath('data.status', 'completed')
+            ->assertJsonPath('data.paymentMethod', 'upi')
+            ->assertJsonPath('data.paymentLabel', 'UPI ₹350 + Cash ₹150')
+            ->assertJsonPath('data.paymentSplit.0.amount', 350)
+            ->assertJsonPath('data.paymentSplit.1.method', 'cod');
+
+        $report = $this->as($owner)->getJson('/api/v1/business/day-report')->assertOk();
+        $pay = collect($report->json('data.payments'))->keyBy('method');
+        $this->assertEquals(150, $pay['cash']['amount']);
+        $this->assertEquals(350, $pay['upi']['amount']);
+        $this->assertEquals(150, $report->json('data.cash.sales'));
+
+        // Marking an open bill paid later works the same way.
+        $id = $this->order($owner, [['type' => 'product', 'id' => $paneer->uuid, 'quantity' => 2]])->json('data.id');
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$id}/status", [
+            'status' => 'paid', 'payments' => [['method' => 'card', 'amount' => 120], ['method' => 'cod', 'amount' => 80]],
+        ])->assertOk()->assertJsonPath('data.paymentLabel', 'Card ₹120 + Cash ₹80');
+    }
+
+    public function test_parts_that_do_not_add_up_leave_no_order_behind(): void
+    {
+        [$owner, $business, $paneer] = $this->shop();
+
+        $this->order($owner, [['type' => 'product', 'id' => $paneer->uuid, 'quantity' => 2]], [
+            'payments' => [['method' => 'cod', 'amount' => 100], ['method' => 'upi', 'amount' => 50]],
+        ])->assertStatus(422)->assertJsonValidationErrors('payments');
+
+        $this->assertSame(0, Order::where('business_id', $business->id)->count());
+    }
+
+    // ---- Khata ---------------------------------------------------------
+
+    public function test_part_of_a_bill_goes_on_khata_and_is_paid_back_later(): void
+    {
+        [$owner, $business, $paneer] = $this->shop();
+        $item = [['type' => 'product', 'id' => $paneer->uuid, 'quantity' => 3]];
+
+        // Khata needs to know whose khata.
+        $this->order($owner, $item, ['payments' => [['method' => 'cod', 'amount' => 100], ['method' => 'credit']]])
+            ->assertStatus(422)->assertJsonValidationErrors('customerPhone');
+
+        $this->order($owner, $item, [
+            'customerName' => 'Sharma ji', 'customerPhone' => '9876543210',
+            'payments' => [['method' => 'cod', 'amount' => 100], ['method' => 'credit']],
+        ])->assertCreated()->assertJsonPath('data.paymentLabel', 'Khata ₹200 + Cash ₹100');
+
+        $this->as($owner)->getJson('/api/v1/business/khata')->assertOk()
+            ->assertJsonPath('data.totalDue', 200)
+            ->assertJsonPath('data.customers.0.name', 'Sharma ji')
+            ->assertJsonPath('data.customers.0.balance', 200);
+
+        // A whole bill on khata, marked paid later with the mobile given then.
+        $id = $this->order($owner, [['type' => 'product', 'id' => $paneer->uuid, 'quantity' => 1]])->json('data.id');
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$id}/status", [
+            'status' => 'paid', 'payment_method' => 'credit', 'customerPhone' => '9876543210',
+        ])->assertOk()->assertJsonPath('data.paymentLabel', 'Khata');
+        $this->as($owner)->getJson('/api/v1/business/khata/9876543210')->assertOk()->assertJsonPath('data.balance', 300);
+
+        // Not more than they owe.
+        $this->as($owner)->postJson('/api/v1/business/khata/9876543210', ['type' => 'payment', 'amount' => 500, 'method' => 'cod'])
+            ->assertStatus(422);
+        // Cash paid back lands in today's drawer.
+        $this->as($owner)->postJson('/api/v1/business/khata/9876543210', ['type' => 'payment', 'amount' => 120, 'method' => 'cod'])
+            ->assertCreated()->assertJsonPath('data.balance', 180);
+        $report = $this->as($owner)->getJson('/api/v1/business/day-report')->json('data');
+        $this->assertEquals(120, $report['cash']['in']);
+        $this->assertEquals(200 + 100, collect($report['payments'])->firstWhere('method', 'credit')['amount']);
+
+        // A line added by hand can be taken back (and its cash with it); a bill's can't.
+        $ledger = $this->as($owner)->getJson('/api/v1/business/khata/9876543210')->json('data');
+        $payment = collect($ledger['entries'])->firstWhere('type', 'payment');
+        $credit = collect($ledger['entries'])->firstWhere('type', 'credit');
+        $this->as($owner)->deleteJson("/api/v1/business/khata/entries/{$credit['id']}")->assertStatus(422);
+        $this->as($owner)->deleteJson("/api/v1/business/khata/entries/{$payment['id']}")->assertOk()->assertJsonPath('data.balance', 300);
+        $this->assertEquals(0, $this->as($owner)->getJson('/api/v1/business/day-report')->json('data.cash.in'));
+
+        // A waiter can't open the khata; a cashier can.
+        [$waiter] = $this->staff($owner, 'waiter');
+        $this->as($waiter)->getJson('/api/v1/business/khata')->assertForbidden();
+        [$cashier] = $this->staff($owner, 'cashier');
+        $this->as($cashier)->getJson('/api/v1/business/khata')->assertOk();
+        $this->assertSame(2, KhataEntry::where('business_id', $business->id)->where('type', 'credit')->count());
+    }
+
+    // ---- Dish notes ------------------------------------------------------
+
+    public function test_a_dish_carries_its_note_to_the_kitchen(): void
+    {
+        [$owner, , $paneer, $dosa] = $this->shop();
+
+        $res = $this->order($owner, [
+            ['type' => 'product', 'id' => $paneer->uuid, 'quantity' => 1, 'note' => '  less   spicy '],
+            ['type' => 'product', 'id' => $paneer->uuid, 'quantity' => 1, 'note' => 'Jain'],
+        ])->assertCreated()
+            ->assertJsonPath('data.items.0.note', 'less spicy')
+            ->assertJsonPath('data.items.1.note', 'Jain');
+
+        $id = $res->json('data.id');
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$id}", [
+            'add' => [['type' => 'product', 'id' => $dosa->uuid, 'quantity' => 1, 'note' => 'no onion']],
+        ])->assertOk()
+            ->assertJsonPath('data.items.2.note', 'no onion')
+            ->assertJsonPath('data.kitchenChanges.0.note', 'no onion');
+    }
+
+    // ---- Merge and split -----------------------------------------------
+
+    public function test_two_tables_bills_merge_into_one(): void
+    {
+        [$owner, $business, $paneer, $dosa] = $this->shop();
+        $t1 = $this->table($owner, 'T1');
+        $t2 = $this->table($owner, 'T2');
+        $a = $this->order($owner, [['type' => 'product', 'id' => $paneer->uuid, 'quantity' => 2]], ['serviceType' => 'dine_in', 'table' => $t1])->json('data.id');
+        $b = $this->order($owner, [['type' => 'product', 'id' => $dosa->uuid, 'quantity' => 1]], ['serviceType' => 'dine_in', 'table' => $t2])->json('data.id');
+
+        $this->as($owner)->postJson("/api/v1/business/orders/{$b}/merge", ['into' => $b])->assertStatus(422);
+        $this->as($owner)->postJson("/api/v1/business/orders/{$b}/merge", ['into' => $a])->assertOk()
+            ->assertJsonPath('data.total', 280)
+            ->assertJsonPath('data.tableLabel', 'T1')
+            ->assertJsonCount(2, 'data.items');
+
+        $merged = Order::where('uuid', $b)->first();
+        $this->assertSame('cancelled', $merged->status->value);
+        $this->assertNotNull($merged->merged_into_id);
+        $this->as($owner)->getJson('/api/v1/business/orders?status=cancelled')->assertJsonPath('data.0.mergedInto', Order::where('uuid', $a)->value('token'));
+
+        // The kitchen has one card, and the day report shows no cancellation.
+        $kitchen = $this->as($owner)->getJson('/api/v1/business/kitchen')->json('data');
+        $this->assertCount(1, $kitchen['orders']);
+        $this->as($owner)->getJson('/api/v1/business/day-report')->assertJsonPath('data.cancelled.orders', 0);
+
+        // A merged bill can't be paid or merged again.
+        $this->as($owner)->postJson("/api/v1/business/orders/{$b}/merge", ['into' => $a])->assertStatus(422);
+    }
+
+    public function test_a_bill_splits_so_two_people_pay_apart(): void
+    {
+        [$owner, $business, $paneer, $dosa] = $this->shop();
+        $t1 = $this->table($owner, 'T1');
+        [$waiter] = $this->staff($owner, 'waiter');
+        $res = $this->order($waiter, [
+            ['type' => 'product', 'id' => $paneer->uuid, 'quantity' => 3],
+            ['type' => 'product', 'id' => $dosa->uuid, 'quantity' => 1],
+        ], ['serviceType' => 'dine_in', 'table' => $t1])->assertCreated();
+        $id = $res->json('data.id');
+        $paneerLine = $res->json('data.items.0.id');
+        $dosaLine = $res->json('data.items.1.id');
+
+        // Everything can't leave.
+        $this->as($owner)->postJson("/api/v1/business/orders/{$id}/split", ['items' => [$paneerLine => 3, $dosaLine => 1]])->assertStatus(422);
+
+        $split = $this->as($owner)->postJson("/api/v1/business/orders/{$id}/split", ['items' => [$paneerLine => 1, $dosaLine => 1]])->assertOk()->json('data');
+        $this->assertEquals(200, $split['order']['total']);
+        $this->assertEquals(180, $split['newOrder']['total']);
+        $this->assertSame('T1', $split['newOrder']['tableLabel']);
+        // The waiter still owns both parts.
+        $this->assertSame('Waiter Ravi', $split['newOrder']['createdBy']);
+
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$split['newOrder']['id']}/status", ['status' => 'paid', 'payment_method' => 'upi'])->assertOk();
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$id}/status", ['status' => 'paid'])->assertOk();
+        $this->as($owner)->getJson('/api/v1/business/day-report')->assertJsonPath('data.sales.total', 380);
+    }
+
+    // ---- Waiter hears food is ready ------------------------------------
+
+    public function test_the_waiter_who_took_the_order_hears_it_is_ready(): void
+    {
+        [$owner, $business, $paneer] = $this->shop();
+        $table = $this->table($owner, '4');
+        [$waiter] = $this->staff($owner, 'waiter');
+        [$chef] = $this->staff($owner, 'kitchen');
+
+        $id = $this->order($waiter, [['type' => 'product', 'id' => $paneer->uuid, 'quantity' => 2]], ['serviceType' => 'dine_in', 'table' => $table])
+            ->assertCreated()->assertJsonPath('data.createdBy', 'Waiter Ravi')->json('data.id');
+
+        $this->as($chef)->patchJson("/api/v1/business/orders/{$id}/kitchen", ['status' => 'ready'])->assertOk();
+
+        $note = $waiter->appNotifications()->latest('id')->first();
+        $this->assertNotNull($note);
+        $this->assertSame('🍽️ Food ready · Table 4', $note->title);
+        $this->assertSame('ready', $note->data['kind']);
+        // Only the waiter: not the chef who pressed Ready, not the owner.
+        $this->assertSame(0, $chef->appNotifications()->where('title', 'like', '%Food ready%')->count());
+        $this->assertSame(0, $owner->appNotifications()->where('title', 'like', '%Food ready%')->count());
+
+        // The owner's own counter bill pings nobody.
+        $own = $this->order($owner, [['type' => 'product', 'id' => $paneer->uuid, 'quantity' => 1]])->json('data.id');
+        $this->as($chef)->patchJson("/api/v1/business/orders/{$own}/kitchen", ['status' => 'ready'])->assertOk();
+        $this->assertSame(1, $waiter->appNotifications()->where('title', 'like', '%Food ready%')->count());
+    }
+}

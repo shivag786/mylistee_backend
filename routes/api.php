@@ -412,6 +412,14 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::patch('orders/{uuid}', [OwnerOrderController::class, 'update'])->name('orders.update');
             // Kitchen screen: queued -> preparing -> ready, and the shop's switch.
             Route::patch('orders/{uuid}/kitchen', [OwnerOrderController::class, 'kitchen'])->name('orders.kitchen');
+            // Tables joined: one bill takes another's items. Split: some items to a new bill.
+            Route::post('orders/{uuid}/merge', [OwnerOrderController::class, 'merge'])->name('orders.merge');
+            Route::post('orders/{uuid}/split', [OwnerOrderController::class, 'split'])->name('orders.split');
+            // Khata (udhaar book) — literal `entries` before {phone}.
+            Route::get('khata', [\App\Http\Controllers\Api\V1\Business\KhataController::class, 'index'])->name('khata.index');
+            Route::delete('khata/entries/{uuid}', [\App\Http\Controllers\Api\V1\Business\KhataController::class, 'destroy'])->name('khata.destroy');
+            Route::get('khata/{phone}', [\App\Http\Controllers\Api\V1\Business\KhataController::class, 'show'])->name('khata.show');
+            Route::post('khata/{phone}', [\App\Http\Controllers\Api\V1\Business\KhataController::class, 'store'])->name('khata.store');
             Route::get('kitchen', [\App\Http\Controllers\Api\V1\Business\KitchenController::class, 'index'])->name('kitchen.index');
             Route::put('kitchen', [\App\Http\Controllers\Api\V1\Business\KitchenController::class, 'setting'])->name('kitchen.setting');
             // Ring this phone with a sample new-order alert.

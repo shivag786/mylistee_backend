@@ -129,6 +129,7 @@ class OrderController extends Controller
             'items.*.variant' => ['nullable', 'string', 'max:16'],
             'items.*.addons' => ['nullable', 'array', 'max:20'],
             'items.*.addons.*' => ['string', 'max:16'],
+            'items.*.note' => ['nullable', 'string', 'max:120'],
             'serviceType' => ['nullable', Rule::in(ServiceType::values())],
             'customerPhone' => ['nullable', 'string', 'max:20'],
             'couponCode' => ['nullable', 'string', 'max:40'],
@@ -159,12 +160,15 @@ class OrderController extends Controller
             'items.*.variant' => ['nullable', 'string', 'max:16'],
             'items.*.addons' => ['nullable', 'array', 'max:20'],
             'items.*.addons.*' => ['string', 'max:16'],
+            'items.*.note' => ['nullable', 'string', 'max:120'],
             'serviceType' => ['nullable', Rule::in(ServiceType::values())],
             'table' => ['nullable', 'string'],
             'serviceAddress' => ['nullable', 'string', 'max:500'],
             'note' => ['nullable', 'string', 'max:300'],
             'customerName' => ['nullable', 'string', 'max:80'],
             'paid' => ['nullable', Rule::in(PaymentMethod::values())],
+            // Paid in parts: [{method, amount}], one part may leave out the amount ("the rest").
+            ...self::paymentRules(),
             'customerPhone' => ['nullable', 'string', 'regex:/^(\+?91)?[6-9]\d{9}$/'],
             'couponCode' => ['nullable', 'string', 'max:40'],
             // A discount at the counter: percent or a fixed amount, with why.
@@ -175,7 +179,7 @@ class OrderController extends Controller
         ], [
             'customerPhone.regex' => 'Enter a valid 10-digit mobile number.',
         ]);
-        if (isset($validated['paid']) && ! $request->user()->canAtShop('settle_bills')) {
+        if ((isset($validated['paid']) || ! empty($validated['payments'])) && ! $request->user()->canAtShop('settle_bills')) {
             return ApiResponse::error('You are not allowed to collect payment. Please ask the owner.', status: 403);
         }
 
@@ -192,6 +196,7 @@ class OrderController extends Controller
             $validated['customerPhone'] ?? null,
             $validated['couponCode'] ?? null,
             $validated['discount'] ?? null,
+            $validated['payments'] ?? null,
         );
 
         return ApiResponse::success(
@@ -224,6 +229,7 @@ class OrderController extends Controller
             'add.*.variant' => ['nullable', 'string', 'max:16'],
             'add.*.addons' => ['nullable', 'array', 'max:20'],
             'add.*.addons.*' => ['string', 'max:16'],
+            'add.*.note' => ['nullable', 'string', 'max:120'],
             // Set (or, with value 0 / null, remove) a counter discount.
             'discount' => ['sometimes', 'nullable', 'array'],
             'discount.type' => ['required_with:discount.value', Rule::in(['percent', 'amount'])],
@@ -256,7 +262,7 @@ class OrderController extends Controller
             'status' => ['required', Rule::enum(KitchenStatus::class)],
         ]);
 
-        $order = $this->orders->setKitchenStatus($order, KitchenStatus::from($validated['status']));
+        $order = $this->orders->setKitchenStatus($order, KitchenStatus::from($validated['status']), $request->user());
 
         return ApiResponse::success(
             new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name'])),
@@ -280,6 +286,13 @@ class OrderController extends Controller
             'payment_method' => ['nullable', Rule::in(PaymentMethod::values())],
             // Why it was cancelled — the owner sees it in the alert.
             'reason' => ['nullable', 'string', 'max:160'],
+            // Paid in parts (cash + UPI, part on khata...).
+            ...self::paymentRules(),
+            // Who owes it, when a part goes on khata and the order has no mobile yet.
+            'customerPhone' => ['nullable', 'string', 'regex:/^(\+?91)?[6-9]\d{9}$/'],
+            'customerName' => ['nullable', 'string', 'max:80'],
+        ], [
+            'customerPhone.regex' => 'Enter a valid 10-digit mobile number.',
         ]);
 
         // Staff: accepting needs "take orders", payment "collect payment",
@@ -297,11 +310,82 @@ class OrderController extends Controller
             ? PaymentMethod::from($validated['payment_method'])
             : null;
 
-        $order = $this->orders->transition($order, OrderStatus::from($validated['status']), $request->user(), $paymentMethod, $validated['reason'] ?? null);
+        // A bill going on khata needs to know whose khata.
+        if ($validated['status'] === 'paid' && ! empty($validated['customerPhone'])) {
+            $phone = \App\Services\KhataService::phone($validated['customerPhone']);
+            $fill = [];
+            if ($order->delivery_phone === null && $phone !== null) {
+                $fill['delivery_phone'] = $phone;
+            }
+            if ($order->customer_label === null && ! empty($validated['customerName'])) {
+                $fill['customer_label'] = trim($validated['customerName']);
+            }
+            if ($fill !== []) {
+                $order->update($fill);
+            }
+        }
+
+        $order = $this->orders->transition($order, OrderStatus::from($validated['status']), $request->user(), $paymentMethod, $validated['reason'] ?? null, $validated['payments'] ?? null);
 
         return ApiResponse::success(
             new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name'])),
             'Order updated.',
         );
+    }
+
+    /**
+     * POST /business/orders/{uuid}/merge {into} — this bill's items join
+     * another open bill (tables joined); this one closes as merged.
+     */
+    public function merge(Request $request, string $uuid): JsonResponse
+    {
+        $business = $this->business($request);
+        $data = $request->validate(['into' => ['required', 'string', 'max:64']]);
+        $from = $business->orders()->where('uuid', $uuid)->first();
+        $into = $business->orders()->where('uuid', $data['into'])->first();
+        if ($from === null || $into === null) {
+            return ApiResponse::error('Order not found.', status: 404);
+        }
+
+        $order = $this->orders->merge($from, $into, $request->user());
+
+        return ApiResponse::success(
+            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name'])),
+            "Merged into order #{$order->token}.",
+        );
+    }
+
+    /**
+     * POST /business/orders/{uuid}/split {items: {orderItemId: qty}} — those
+     * items move to a new bill at the same table, to be paid apart.
+     */
+    public function split(Request $request, string $uuid): JsonResponse
+    {
+        $order = $this->business($request)->orders()->where('uuid', $uuid)->first();
+        if ($order === null) {
+            return ApiResponse::error('Order not found.', status: 404);
+        }
+        $data = $request->validate([
+            'items' => ['required', 'array', 'min:1', 'max:100'],
+            'items.*' => ['integer', 'min:0', 'max:99'],
+        ]);
+
+        [$left, $new] = $this->orders->split($order, $data['items'], $request->user());
+        $with = ['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name'];
+
+        return ApiResponse::success([
+            'order' => new OrderResource($left->load($with)),
+            'newOrder' => new OrderResource($new->load($with)),
+        ], "New bill #{$new->token} made.");
+    }
+
+    /** @return array<string, mixed> */
+    private static function paymentRules(): array
+    {
+        return [
+            'payments' => ['nullable', 'array', 'max:6'],
+            'payments.*.method' => ['required', Rule::in(PaymentMethod::values())],
+            'payments.*.amount' => ['nullable', 'numeric', 'min:0', 'max:9999999'],
+        ];
     }
 }

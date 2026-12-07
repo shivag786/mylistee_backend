@@ -17,6 +17,7 @@ class OrderItem extends Model
         'item_type',
         'name',
         'options',
+        'note',
         'raw_per_unit',
         'unit_price',
         'tax_rate',

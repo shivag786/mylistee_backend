@@ -40,12 +40,12 @@ return [
         'take_orders' => [
             'name' => 'Take & edit orders',
             'description' => 'Counter orders, add items, change table, accept customer orders',
-            'routes' => ['business.orders.index', 'business.orders.store', 'business.orders.quote', 'business.orders.update', 'business.orders.status', 'business.walk-ins', 'business.token.lookup', 'business.kitchen.index'],
+            'routes' => ['business.orders.index', 'business.orders.store', 'business.orders.quote', 'business.orders.update', 'business.orders.status', 'business.orders.merge', 'business.orders.split', 'business.walk-ins', 'business.token.lookup', 'business.kitchen.index'],
         ],
         'settle_bills' => [
             'name' => 'Collect payment',
-            'description' => 'Mark bills paid (cash / UPI / card) and complete orders',
-            'routes' => ['business.orders.index', 'business.orders.status'],
+            'description' => 'Mark bills paid (cash / UPI / card / split), merge or split bills, and keep the khata (udhaar)',
+            'routes' => ['business.orders.index', 'business.orders.status', 'business.orders.merge', 'business.orders.split', 'business.khata.*'],
         ],
         'cancel_orders' => [
             'name' => 'Cancel orders & remove items',

@@ -14,6 +14,8 @@ enum PaymentMethod: string
     // Counter split for the day-end cash count: UPI and card apart from cash.
     case Upi = 'upi';
     case Card = 'card';
+    // Put on the customer's khata (udhaar): owed, not collected.
+    case Credit = 'credit';
 
     public function label(): string
     {
@@ -22,6 +24,7 @@ enum PaymentMethod: string
             self::Online => 'Online',
             self::Upi => 'UPI',
             self::Card => 'Card',
+            self::Credit => 'Khata',
         };
     }
 

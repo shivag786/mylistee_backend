@@ -42,6 +42,8 @@ class DayReportService
             ->get();
         $cancelled = $business->orders()
             ->where('status', OrderStatus::Cancelled->value)
+            // A bill merged into another was not lost: its money is on that bill.
+            ->whereNull('merged_into_id')
             ->where('cancelled_at', '>=', $from)->where('cancelled_at', '<', $to)
             ->get();
         $open = $business->orders()
@@ -285,6 +287,8 @@ class DayReportService
             'cash' => ['label' => 'Cash', 'orders' => 0, 'amount' => 0.0],
             'upi' => ['label' => 'UPI', 'orders' => 0, 'amount' => 0.0],
             'card' => ['label' => 'Card', 'orders' => 0, 'amount' => 0.0],
+            // Sold, but not collected: on the customer's khata.
+            'credit' => ['label' => 'Khata (udhaar)', 'orders' => 0, 'amount' => 0.0],
             'online' => ['label' => 'Other online', 'orders' => 0, 'amount' => 0.0],
             'app' => ['label' => 'Paid in app', 'orders' => 0, 'amount' => 0.0],
         ];
@@ -297,15 +301,17 @@ class DayReportService
                 $buckets['app']['amount'] += $gateway;
             }
             if ($counter > 0) {
-                $method = $order->payment_method instanceof PaymentMethod ? $order->payment_method->value : (string) ($order->payment_method ?? 'cod');
-                $key = match ($method) {
-                    'upi' => 'upi',
-                    'card' => 'card',
-                    'online' => 'online',
-                    default => 'cash',
-                };
-                $buckets[$key]['orders']++;
-                $buckets[$key]['amount'] += $counter;
+                foreach (self::counterParts($order, $counter) as $method => $amount) {
+                    $key = match ($method) {
+                        'upi' => 'upi',
+                        'card' => 'card',
+                        'credit' => 'credit',
+                        'online' => 'online',
+                        default => 'cash',
+                    };
+                    $buckets[$key]['orders']++;
+                    $buckets[$key]['amount'] += $amount;
+                }
             }
         }
 
@@ -317,6 +323,27 @@ class DayReportService
         }
 
         return ['rows' => $rows, 'cash' => round($buckets['cash']['amount'], 2)];
+    }
+
+    /**
+     * What a paid order's counter part was paid with: method => amount. A bill
+     * paid in parts gives each part; otherwise it all went one way.
+     *
+     * @return array<string, float>
+     */
+    public static function counterParts(Order $order, float $counter): array
+    {
+        if (! empty($order->payment_split)) {
+            $parts = [];
+            foreach ($order->payment_split as $p) {
+                $parts[(string) $p['method']] = ($parts[(string) $p['method']] ?? 0) + (float) $p['amount'];
+            }
+
+            return $parts;
+        }
+        $method = $order->payment_method instanceof PaymentMethod ? $order->payment_method->value : (string) ($order->payment_method ?? 'cod');
+
+        return [$method === '' ? 'cod' : $method => $counter];
     }
 
     /** @return array<string, mixed> */
@@ -369,10 +396,8 @@ class DayReportService
             if ($row($o->paid_by) !== null) {
                 $rows[$o->paid_by]['collected']++;
                 $rows[$o->paid_by]['collectedAmount'] += (float) $o->total;
-                $method = $o->payment_method instanceof PaymentMethod ? $o->payment_method->value : $o->payment_method;
-                if ($method === null || $method === 'cod') {
-                    $rows[$o->paid_by]['cash'] += (float) $o->total - ($o->isPaidOnline() ? (float) $o->online_amount : 0.0);
-                }
+                $counter = (float) $o->total - ($o->isPaidOnline() ? (float) $o->online_amount : 0.0);
+                $rows[$o->paid_by]['cash'] += self::counterParts($o, $counter)['cod'] ?? 0.0;
             }
             if ($row($o->discount_by) !== null) {
                 $rows[$o->discount_by]['discount'] += (float) $o->manual_discount;

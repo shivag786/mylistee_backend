@@ -38,6 +38,7 @@ class Order extends Model
         'status',
         'service_type',
         'payment_method',
+        'payment_split',
         'payment_choice',
         'online_amount',
         'convenience_fee',
@@ -84,6 +85,7 @@ class Order extends Model
         'discount_by',
         'cancelled_by',
         'cancel_reason',
+        'merged_into_id',
     ];
 
     protected function casts(): array
@@ -92,6 +94,7 @@ class Order extends Model
             'status' => OrderStatus::class,
             'service_type' => ServiceType::class,
             'payment_method' => PaymentMethod::class,
+            'payment_split' => 'array',
             'online_amount' => 'decimal:2',
             'convenience_fee' => 'decimal:2',
             'platform_fee' => 'decimal:2',

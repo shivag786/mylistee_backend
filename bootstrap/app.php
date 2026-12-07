@@ -1,6 +1,7 @@
 <?php
 
 use App\Support\ApiResponse;
+use App\Support\DatabaseOutage;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -76,6 +77,13 @@ return Application::configure(basePath: dirname(__DIR__))
                     message: $e->getMessage() ?: 'Request could not be completed.',
                     status: $e->getStatusCode(),
                 ),
+                // The database is briefly unreachable (shared MySQL restarting).
+                // 503 tells the clients to keep the session and retry; a 500
+                // here used to log people out when they refreshed.
+                DatabaseOutage::is($e) => ApiResponse::error(
+                    message: 'Listee is busy for a moment. Please try again in a few seconds.',
+                    status: 503,
+                )->header('Retry-After', '5'),
                 default => ApiResponse::error(
                     message: config('app.debug') ? $e->getMessage() : 'Something went wrong. Please try again.',
                     status: 500,

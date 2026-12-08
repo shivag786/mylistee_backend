@@ -44,6 +44,11 @@ class PublicBusinessResource extends JsonResource
                 $request->routeIs('businesses.show'),
                 fn () => $this->resource->bookingSettings()->enabled && $this->resource->areas()->where('active', true)->exists(),
             ),
+            // "Design your own cake" on the shop page — only on the shop's own page.
+            'customCakes' => $this->when(
+                $request->routeIs('businesses.show'),
+                fn () => $this->resource->customCakesAvailable() && $this->resource->cakeSettings()->enabled,
+            ),
             // Temporarily closed by the owner until this time (null = not closed).
             'closedUntil' => $this->isTemporarilyClosed() ? $this->closed_until->toIso8601String() : null,
             'closedNote' => $this->isTemporarilyClosed() ? $this->closed_note : null,

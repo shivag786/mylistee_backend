@@ -30,5 +30,6 @@ return [
     'whatsapp' => ['name' => 'WhatsApp offers', 'description' => 'Ready-made WhatsApp offer templates sent to customers (monthly messages set per plan)'],
     'billing' => ['name' => 'GST billing & day close', 'description' => 'GST bills, invoice numbers, day-end report and cash count'],
     'staff' => ['name' => 'Staff & roles', 'description' => 'Staff logins with permissions, and alerts on what they do'],
+    'custom_cakes' => ['name' => 'Custom cakes', 'description' => 'Customers design a cake; the shop sets rates, designs and makes it (also switch it per category in Categories)'],
     'attendance' => ['name' => 'Staff attendance', 'description' => 'Selfie + GPS or shop-tablet check in/out, late alerts, monthly summary'],
 ];

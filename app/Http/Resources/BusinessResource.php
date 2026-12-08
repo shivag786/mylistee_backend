@@ -56,6 +56,12 @@ class BusinessResource extends JsonResource
             // Which vendor-app tools apply (kitchen screen for food & bakery).
             'businessType' => $this->businessType()->value,
             'kitchenEnabled' => $this->usesKitchen(),
+            // Custom cakes: the admin allows it for this shop's category; the
+            // owner switches taking orders on.
+            'customCakes' => [
+                'available' => $this->customCakesAvailable(),
+                'enabled' => $this->customCakesAvailable() && (bool) $this->cakeSettings()->enabled,
+            ],
             // Can customers pay this shop online right now? Plan allows it, the
             // gateway is connected and the admin has not hidden it. The owner
             // panel shows "you get online ₹x" only when this is true.

@@ -84,6 +84,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     Route::get('businesses/{slug}', [PublicBusinessController::class, 'show'])->name('businesses.show');
     // Table booking from home: floor plan + rules, and free tables per time.
     Route::get('businesses/{slug}/booking', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'show'])->name('businesses.booking');
+    // Custom cakes: the shop's options, designs and open days.
+    Route::get('businesses/{slug}/cakes', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'show'])->name('businesses.cakes');
     Route::get('businesses/{slug}/booking/availability', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'availability'])->middleware('throttle:60,1')->name('businesses.booking.availability');
     // What a cart costs with the shop's rewards and a coupon — guests too.
     Route::post('orders/quote', [OrderController::class, 'quote'])->name('orders.quote');
@@ -201,6 +203,16 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
         Route::post('bookings/{uuid}/pay', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'pay'])->middleware('throttle:10,1')->name('bookings.pay');
         Route::post('bookings/{uuid}/verify', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'verify'])->middleware('throttle:20,1')->name('bookings.verify');
         Route::post('bookings/{uuid}/cancel', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'cancel'])->name('bookings.cancel');
+
+        // Customers: custom cake orders.
+        Route::post('businesses/{slug}/cake-orders', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'store'])->middleware('throttle:12,1')->name('cake-orders.store');
+        Route::get('cake-orders', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'index'])->name('cake-orders.index');
+        Route::get('cake-orders/{uuid}', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'showMine'])->name('cake-orders.show');
+        Route::post('cake-orders/{uuid}/pay', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'pay'])->middleware('throttle:10,1')->name('cake-orders.pay');
+        Route::post('cake-orders/{uuid}/verify', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'verify'])->middleware('throttle:20,1')->name('cake-orders.verify');
+        Route::post('cake-orders/{uuid}/confirm', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'confirm'])->name('cake-orders.confirm');
+        Route::post('cake-orders/{uuid}/cancel', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'cancel'])->name('cake-orders.cancel');
+        Route::post('cake-orders/{uuid}/react', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'react'])->middleware('throttle:10,1')->name('cake-orders.react');
 
         Route::post('spinner/spin', [SpinnerController::class, 'spin'])
             ->middleware('throttle:30,1')
@@ -444,6 +456,17 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::get('bookings', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'index'])->name('bookings.index');
             Route::post('bookings', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'store'])->name('bookings.store');
             Route::patch('bookings/{uuid}', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'update'])->name('bookings.update');
+            // Custom cakes: rates and rules, design gallery, cake orders.
+            Route::get('cakes/settings', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'settings'])->name('cakes.settings');
+            Route::put('cakes/settings', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'updateSettings'])->name('cakes.settings.update');
+            Route::get('cakes/designs', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'designs'])->name('cakes.designs');
+            Route::post('cakes/designs', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'storeDesign'])->name('cakes.designs.store');
+            Route::post('cakes/designs/{uuid}', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'updateDesign'])->name('cakes.designs.update');
+            Route::delete('cakes/designs/{uuid}', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'destroyDesign'])->name('cakes.designs.destroy');
+            Route::get('cake-orders', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'index'])->name('cake-orders.index');
+            Route::get('cake-orders/{uuid}', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'show'])->name('cake-orders.show');
+            Route::patch('cake-orders/{uuid}', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'update'])->name('cake-orders.update');
+            Route::post('cake-orders/{uuid}/photo', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'photo'])->name('cake-orders.photo');
             Route::post('tables', [TableController::class, 'store'])->name('tables.store');
             Route::patch('tables/reorder', [TableController::class, 'reorder'])->name('tables.reorder');
             Route::put('tables/{uuid}', [TableController::class, 'update'])->name('tables.update');

@@ -43,6 +43,31 @@ class ImageStorageService
     }
 
     /**
+     * Store a photo at a set size plus a small thumbnail for lists, both WebP
+     * (custom-cake photos: ~1280 px for the detail view, ~400 px for cards).
+     * Falls back to the plain file, used for both, when it can't be encoded.
+     *
+     * @return array{path: string, thumb: string}
+     */
+    public function storeWithThumb(UploadedFile $file, string $directory, int $maxEdge = 1280, int $thumbEdge = 400): array
+    {
+        $mime = (string) $file->getMimeType();
+        $full = $this->toWebp($file->getRealPath(), $mime, $maxEdge, 80);
+        $thumb = $full !== null ? $this->toWebp($file->getRealPath(), $mime, $thumbEdge, 72) : null;
+        if ($full === null || $thumb === null) {
+            $path = $file->store($directory, 'public');
+
+            return ['path' => $path, 'thumb' => $path];
+        }
+
+        $base = trim($directory, '/').'/'.Str::random(40);
+        Storage::disk('public')->put($base.'.webp', $full);
+        Storage::disk('public')->put($base.'_t.webp', $thumb);
+
+        return ['path' => $base.'.webp', 'thumb' => $base.'_t.webp'];
+    }
+
+    /**
      * Re-optimize an image already on the public disk (used by the backfill
      * command). Returns the new .webp path, or the original path if it couldn't
      * be optimized. The old file is removed when a new one is written.
@@ -84,7 +109,7 @@ class ImageStorageService
      * Resize (if needed) and encode an image file to WebP. Returns the WebP
      * binary, or null when the file can't/shouldn't be optimized.
      */
-    private function toWebp(?string $absolutePath, string $mime): ?string
+    private function toWebp(?string $absolutePath, string $mime, ?int $maxEdge = null, int $quality = self::QUALITY): ?string
     {
         if ($absolutePath === null
             || ! is_file($absolutePath)
@@ -105,20 +130,40 @@ class ImageStorageService
 
         try {
             $image = $this->applyExifOrientation($image, $absolutePath, $mime);
-            $image = $this->resizeIfWide($image);
+            $image = $maxEdge !== null ? $this->fitInside($image, $maxEdge) : $this->resizeIfWide($image);
 
             imagepalettetotruecolor($image);
             imagealphablending($image, false);
             imagesavealpha($image, true);
 
             ob_start();
-            $ok = imagewebp($image, null, self::QUALITY);
+            $ok = imagewebp($image, null, $quality);
             $binary = ob_get_clean();
 
             return $ok && $binary !== false && $binary !== '' ? $binary : null;
         } finally {
             imagedestroy($image);
         }
+    }
+
+    /** Scale down so the longest edge is at most $edge px, keeping aspect ratio and alpha. */
+    private function fitInside(\GdImage $image, int $edge): \GdImage
+    {
+        $width = imagesx($image);
+        $height = imagesy($image);
+        $scale = $edge / max($width, $height);
+        if ($scale >= 1) {
+            return $image;
+        }
+        $w = max(1, (int) round($width * $scale));
+        $h = max(1, (int) round($height * $scale));
+        $dst = imagecreatetruecolor($w, $h);
+        imagealphablending($dst, false);
+        imagesavealpha($dst, true);
+        imagecopyresampled($dst, $image, 0, 0, 0, 0, $w, $h, $width, $height);
+        imagedestroy($image);
+
+        return $dst;
     }
 
     /** Scale down to MAX_WIDTH if wider, preserving aspect ratio and alpha. */

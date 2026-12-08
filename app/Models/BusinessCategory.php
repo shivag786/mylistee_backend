@@ -26,6 +26,7 @@ class BusinessCategory extends Model
         'show_on_homepage',
         'show_in_search',
         'business_type',
+        'custom_cakes',
     ];
 
     protected function casts(): array
@@ -34,6 +35,7 @@ class BusinessCategory extends Model
             'show_on_homepage' => 'boolean',
             'show_in_search' => 'boolean',
             'business_type' => BusinessType::class,
+            'custom_cakes' => 'boolean',
         ];
     }
 

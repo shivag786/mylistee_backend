@@ -114,7 +114,8 @@ class OwnerAlertService
                     $alert->title,
                     $alert->body,
                     array_filter([
-                        'link' => '/business/alerts',
+                        // An alert may point at its own page (a cake order opens Cake orders).
+                        'link' => is_string($alert->data['link'] ?? null) ? $alert->data['link'] : '/business/alerts',
                         'tag' => 'alert-'.$alert->uuid,
                         'alertType' => $alert->type,
                         'urgent' => $alert->severity === 'danger' ? '1' : null,

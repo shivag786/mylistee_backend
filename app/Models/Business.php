@@ -343,6 +343,35 @@ class Business extends Model
         return BusinessBookingSetting::firstOrNew(['business_id' => $this->id]);
     }
 
+    /** Custom cake orders customers sent this shop. */
+    public function cakeOrders(): HasMany
+    {
+        return $this->hasMany(CakeOrder::class);
+    }
+
+    /** The shop's cake design gallery. */
+    public function cakeDesigns(): HasMany
+    {
+        return $this->hasMany(CakeDesign::class)->orderBy('sort_order')->orderByDesc('id');
+    }
+
+    /** The shop's custom-cake rules and rates (defaults until it saves its own). */
+    public function cakeSettings(): BusinessCakeSetting
+    {
+        return BusinessCakeSetting::firstOrNew(['business_id' => $this->id]);
+    }
+
+    /**
+     * Whether this shop gets the custom-cakes module at all: the admin's switch
+     * for its category (on for every category to start) and the global owner
+     * menu switch. The owner still turns cake orders on for customers.
+     */
+    public function customCakesAvailable(): bool
+    {
+        return $this->category?->custom_cakes !== false
+            && FeatureFlag::isEnabled('owner_custom_cakes', true);
+    }
+
     /** "Rewards & coupons" setup. @return HasOne<ShopRewardSetting, $this> */
     public function rewardSetting(): HasOne
     {

@@ -125,8 +125,11 @@ class CategoryService
      * Flip a category's homepage / search visibility without touching its other
      * fields (used by the inline admin toggles). Null leaves a flag unchanged.
      */
-    public function setVisibility(BusinessCategory $category, ?bool $homepage, ?bool $search): BusinessCategory
+    public function setVisibility(BusinessCategory $category, ?bool $homepage, ?bool $search, ?bool $customCakes = null): BusinessCategory
     {
+        if ($customCakes !== null) {
+            $category->custom_cakes = $customCakes;
+        }
         if ($homepage !== null) {
             $category->show_on_homepage = $homepage;
         }

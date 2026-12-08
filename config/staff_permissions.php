@@ -38,6 +38,11 @@ return [
             'description' => 'See bookings, add phone / walk-in bookings, confirm, decline and seat guests',
             'routes' => ['business.bookings.*'],
         ],
+        'cakes' => [
+            'name' => 'Custom cakes',
+            'description' => 'See cake orders, accept them, mark making / ready and hand over',
+            'routes' => ['business.cake-orders.*', 'business.cakes.settings', 'business.cakes.designs'],
+        ],
         'take_orders' => [
             'name' => 'Take & edit orders',
             'description' => 'Counter orders, add items, change table, accept customer orders',
@@ -106,10 +111,10 @@ return [
     ],
 
     'roles' => [
-        'manager' => ['name' => 'Manager', 'permissions' => ['take_orders', 'settle_bills', 'cancel_orders', 'discount', 'kitchen', 'menu', 'inventory', 'cash', 'reports', 'staff', 'marketing', 'alerts', 'bookings'], 'maxDiscount' => null],
-        'cashier' => ['name' => 'Cashier', 'permissions' => ['take_orders', 'settle_bills', 'discount', 'cash', 'bookings'], 'maxDiscount' => 10],
+        'manager' => ['name' => 'Manager', 'permissions' => ['take_orders', 'settle_bills', 'cancel_orders', 'discount', 'kitchen', 'menu', 'inventory', 'cash', 'reports', 'staff', 'marketing', 'alerts', 'bookings', 'cakes'], 'maxDiscount' => null],
+        'cashier' => ['name' => 'Cashier', 'permissions' => ['take_orders', 'settle_bills', 'discount', 'cash', 'bookings', 'cakes'], 'maxDiscount' => 10],
         'waiter' => ['name' => 'Waiter / Captain', 'permissions' => ['take_orders', 'bookings'], 'maxDiscount' => 0],
-        'kitchen' => ['name' => 'Kitchen / Chef', 'permissions' => ['kitchen'], 'maxDiscount' => 0],
+        'kitchen' => ['name' => 'Kitchen / Chef', 'permissions' => ['kitchen', 'cakes'], 'maxDiscount' => 0],
         'other' => ['name' => 'Other (helper, cleaner…)', 'permissions' => [], 'maxDiscount' => 0],
     ],
 ];

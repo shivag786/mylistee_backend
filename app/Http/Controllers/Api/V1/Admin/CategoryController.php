@@ -82,12 +82,14 @@ class CategoryController extends Controller
         $validated = $request->validate([
             'show_on_homepage' => ['nullable', 'boolean'],
             'show_in_search' => ['nullable', 'boolean'],
+            'custom_cakes' => ['nullable', 'boolean'],
         ]);
 
         $category = $this->categories->setVisibility(
             $category,
             array_key_exists('show_on_homepage', $validated) ? (bool) $validated['show_on_homepage'] : null,
             array_key_exists('show_in_search', $validated) ? (bool) $validated['show_in_search'] : null,
+            array_key_exists('custom_cakes', $validated) ? (bool) $validated['custom_cakes'] : null,
         );
         $this->audit->log($request->user(), 'category.visibility', $category, "Updated visibility for {$category->name}");
 
@@ -145,6 +147,7 @@ class CategoryController extends Controller
             'show_on_homepage' => ['nullable', 'boolean'],
             'show_in_search' => ['nullable', 'boolean'],
             'business_type' => ['nullable', Rule::in(\App\Enums\BusinessType::values())],
+            'custom_cakes' => ['nullable', 'boolean'],
             'image' => ['nullable', 'image', 'max:4096'],
         ]);
     }

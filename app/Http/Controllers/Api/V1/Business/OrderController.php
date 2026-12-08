@@ -38,6 +38,14 @@ class OrderController extends Controller
         $request->validate([
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
+            // Filters for the web Orders page ("cash today", "dine-in", a token…).
+            'payment' => ['nullable', Rule::in(['cash', 'upi', 'card', 'credit', 'online', 'unpaid'])],
+            'service' => ['nullable', Rule::in(ServiceType::values())],
+            'source' => ['nullable', Rule::in(['counter', 'customer'])],
+            'q' => ['nullable', 'string', 'max:40'],
+            'sort' => ['nullable', Rule::in(['newest', 'oldest'])],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'perPage' => ['nullable', 'integer', 'min:5', 'max:100'],
         ]);
         $zone = config('app.business_timezone', 'Asia/Kolkata');
         $from = $request->filled('from') ? Carbon::parse($request->string('from')->value(), $zone)->startOfDay()->utc() : null;
@@ -58,11 +66,47 @@ class OrderController extends Controller
             )
             ->when($from, fn ($q, $from) => $q->where('created_at', '>=', $from))
             ->when($to, fn ($q, $to) => $q->where('created_at', '<=', $to))
-            ->latest('id');
+            ->when($request->string('payment')->value(), function ($q, string $pay) {
+                if ($pay === 'unpaid') {
+                    return $q->whereNull('payment_method')->whereNull('payment_split');
+                }
+                $method = $pay === 'cash' ? PaymentMethod::Cod->value : $pay;
+
+                // Paid that way outright, or as one part of a split bill.
+                return $q->where(fn ($w) => $w->where('payment_method', $method)
+                    ->orWhere('payment_split', 'like', '%"'.$method.'"%'));
+            })
+            ->when($request->string('service')->value(), fn ($q, $s) => $q->where('service_type', $s))
+            ->when($request->string('source')->value(), fn ($q, $s) => $s === 'counter'
+                ? $q->where('source', 'counter')
+                : $q->where(fn ($w) => $w->where('source', '!=', 'counter')->orWhereNull('source')))
+            ->when($request->string('q')->trim()->value(), function ($q, string $term) {
+                $like = '%'.str_replace(['%', '_'], ['\%', '\_'], $term).'%';
+
+                return $q->where(fn ($w) => $w->where('token', 'like', $like)
+                    ->orWhere('customer_label', 'like', $like)
+                    ->orWhere('serial', ctype_digit($term) ? (int) $term : -1)
+                    ->orWhereHas('diningTable', fn ($t) => $t->where('label', 'like', $like))
+                    ->orWhereHas('customer', fn ($c) => $c->where('name', 'like', $like)));
+            });
+        // First come, first served for the live queue; newest first otherwise.
+        $request->string('sort')->value() === 'oldest' ? $query->oldest('id') : $query->latest('id');
 
         // Default view = active orders (needs attention) unless a status is given.
         if (! $request->filled('status') && ! $request->filled('since')) {
             $query->whereIn('status', array_map(fn ($s) => $s->value, OrderStatus::active()));
+        }
+
+        // Page by page for history, so a busy month never loads at once.
+        if ($request->filled('page')) {
+            $page = $query->paginate((int) $request->integer('perPage', 30));
+
+            return ApiResponse::success(OrderResource::collection($page->items()), 'Orders retrieved.', meta: [
+                'currentPage' => $page->currentPage(),
+                'lastPage' => $page->lastPage(),
+                'perPage' => $page->perPage(),
+                'total' => $page->total(),
+            ]);
         }
 
         // A chosen date range can hold a busy month of orders.

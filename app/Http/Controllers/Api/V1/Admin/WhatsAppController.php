@@ -6,10 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppTemplate;
 use App\Services\AuditService;
-use App\Services\WhatsApp\InteraktClient;
+use App\Services\WhatsApp\MetaCloudClient;
 use App\Services\WhatsApp\WhatsAppSender;
 use App\Services\WhatsApp\WhatsAppSettings;
 use App\Services\WhatsApp\WhatsAppTemplateService;
+use App\Services\WhatsApp\WhatsAppWalletService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -17,16 +18,18 @@ use Illuminate\Validation\Rule;
 use RuntimeException;
 
 /**
- * Admin → WhatsApp: connect Interakt, make and sync templates, choose which
- * template each automatic message uses, and see every message sent.
+ * Admin → WhatsApp: connect Meta's WhatsApp Cloud API, keep the message wallet,
+ * set the money rules, make and sync templates, choose which template each
+ * automatic message uses, and see every message sent with its cost.
  */
 class WhatsAppController extends Controller
 {
     public function __construct(
         private readonly WhatsAppSettings $settings,
         private readonly WhatsAppTemplateService $templates,
-        private readonly InteraktClient $client,
+        private readonly MetaCloudClient $client,
         private readonly WhatsAppSender $sender,
+        private readonly WhatsAppWalletService $wallet,
         private readonly AuditService $audit,
     ) {}
 
@@ -41,16 +44,31 @@ class WhatsAppController extends Controller
     {
         $data = $request->validate([
             'enabled' => ['sometimes', 'boolean'],
-            'apiKey' => ['nullable', 'string', 'max:500'],
-            'clearApiKey' => ['sometimes', 'boolean'],
-            'webhookSecret' => ['nullable', 'string', 'max:255'],
+            'autoMessages' => ['sometimes', 'boolean'],
+            'skipAppUsers' => ['sometimes', 'boolean'],
+            'token' => ['nullable', 'string', 'max:1000'],
+            'clearToken' => ['sometimes', 'boolean'],
+            'appSecret' => ['nullable', 'string', 'max:255'],
+            'verifyToken' => ['sometimes', 'string', 'min:8', 'max:100', 'regex:/^[A-Za-z0-9_\-]+$/'],
+            'phoneNumberId' => ['sometimes', 'nullable', 'regex:/^\d{5,30}$/'],
+            'wabaId' => ['sometimes', 'nullable', 'regex:/^\d{5,30}$/'],
+            'appId' => ['sometimes', 'nullable', 'regex:/^\d{5,30}$/'],
             'countryCode' => ['sometimes', 'string', 'regex:/^\+\d{1,4}$/'],
             'events' => ['sometimes', 'array'],
             'events.*' => ['nullable', 'string', Rule::exists('whatsapp_templates', 'uuid')],
+            'rates' => ['sometimes', 'array'],
+            'rates.*' => ['numeric', 'min:0', 'max:100'],
+            'gstPercent' => ['sometimes', 'numeric', 'min:0', 'max:50'],
+            'minBalance' => ['sometimes', 'numeric', 'min:0', 'max:100000'],
+            'lowBalanceAlert' => ['sometimes', 'numeric', 'min:0', 'max:100000'],
+            'dailyLimit' => ['sometimes', 'integer', 'min:0', 'max:100000'],
+            'shopDailyLimit' => ['sometimes', 'integer', 'min:0', 'max:100000'],
         ]);
 
-        if (! empty($data['enabled']) && ! filled($data['apiKey'] ?? null) && ! $this->settings->masked()['apiKeySet']) {
-            return ApiResponse::error('Add the Interakt API key before switching WhatsApp on.', status: 422);
+        $connected = (filled($data['token'] ?? null) || $this->settings->masked()['tokenSet'])
+            && filled($data['phoneNumberId'] ?? $this->settings->phoneNumberId());
+        if (! empty($data['enabled']) && ! $connected) {
+            return ApiResponse::error('Add the Meta access token and the Phone number ID before switching WhatsApp on.', status: 422);
         }
 
         $this->settings->update($data);
@@ -59,19 +77,69 @@ class WhatsAppController extends Controller
         return ApiResponse::success($this->state(), 'WhatsApp settings saved.');
     }
 
-    /** POST /admin/whatsapp/test-connection — does Interakt accept the key? */
+    /** POST /admin/whatsapp/test-connection — does Meta accept the token, and how is the number doing? */
     public function testConnection(): JsonResponse
     {
         try {
-            $count = count($this->client->templates());
+            $phone = $this->client->phoneInfo();
         } catch (RuntimeException $e) {
             return ApiResponse::error($e->getMessage(), status: 422);
         }
 
-        return ApiResponse::success(['templates' => $count], "Connected to Interakt — {$count} templates on the account.");
+        $info = [
+            'number' => $phone['display_phone_number'] ?? null,
+            'name' => $phone['verified_name'] ?? null,
+            'nameStatus' => $phone['name_status'] ?? null,
+            'quality' => $phone['quality_rating'] ?? null,
+            'limitTier' => $phone['messaging_limit_tier'] ?? null,
+        ];
+
+        return ApiResponse::success($info, 'Connected to WhatsApp'.($info['number'] ? " — {$info['number']}" : '').'.');
     }
 
-    /** POST /admin/whatsapp/sync — pull templates and their approval status from Interakt. */
+    /** POST /admin/whatsapp/subscribe — let the webhook receive this account's events. */
+    public function subscribe(Request $request): JsonResponse
+    {
+        try {
+            $this->client->subscribeApp();
+        } catch (RuntimeException $e) {
+            return ApiResponse::error($e->getMessage(), status: 422);
+        }
+        $this->audit->log($request->user(), 'whatsapp.subscribe', null, 'Subscribed the Meta app to the WhatsApp account');
+
+        return ApiResponse::success(null, 'Webhook events switched on for this WhatsApp account.');
+    }
+
+    /**
+     * POST /admin/whatsapp/wallet — record money added at Meta, or set the
+     * balance to what Meta's Billing shows.
+     */
+    public function wallet(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'action' => ['required', Rule::in(['add', 'set'])],
+            'amount' => ['required', 'numeric', 'min:0', 'max:1000000'],
+            'note' => ['nullable', 'string', 'max:200'],
+        ]);
+        $amount = round((float) $data['amount'], 2);
+
+        if ($data['action'] === 'add') {
+            if ($amount <= 0) {
+                return ApiResponse::error('Enter the amount you added at Meta.', status: 422);
+            }
+            $this->wallet->add($amount, 'topup', $data['note'] ?? null, $request->user());
+            $this->audit->log($request->user(), 'whatsapp.wallet.topup', null, 'Added ₹'.number_format($amount, 2).' to the WhatsApp wallet');
+            $message = '₹'.number_format($amount, 2).' added to the WhatsApp wallet.';
+        } else {
+            $this->wallet->setBalance($amount, $request->user());
+            $this->audit->log($request->user(), 'whatsapp.wallet.set', null, 'Set the WhatsApp wallet to ₹'.number_format($amount, 2));
+            $message = 'WhatsApp wallet set to ₹'.number_format($amount, 2).'.';
+        }
+
+        return ApiResponse::success($this->state(), $message);
+    }
+
+    /** POST /admin/whatsapp/sync — pull templates and their approval status from Meta. */
     public function sync(Request $request): JsonResponse
     {
         try {
@@ -87,6 +155,11 @@ class WhatsAppController extends Controller
     /** POST /admin/whatsapp/templates — submit a new template for approval. */
     public function storeTemplate(Request $request): JsonResponse
     {
+        // A login-code template's words and button come from Meta: only its name matters.
+        if ($request->input('category') === 'AUTHENTICATION') {
+            $request->replace($request->only(['name', 'displayName', 'language', 'category']));
+        }
+
         // Sent as multipart when there is a header image: nested fields come as JSON.
         foreach (['bodyVars', 'buttons', 'headerVar'] as $key) {
             if (is_string($request->input($key))) {
@@ -97,13 +170,13 @@ class WhatsAppController extends Controller
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100'],
             'displayName' => ['nullable', 'string', 'max:120'],
-            'language' => ['sometimes', Rule::in(array_keys(InteraktClient::LANGUAGES))],
-            'category' => ['required', Rule::in(['MARKETING', 'UTILITY'])],
+            'language' => ['sometimes', Rule::in(array_keys(MetaCloudClient::LANGUAGES))],
+            'category' => ['required', Rule::in(['MARKETING', 'UTILITY', 'AUTHENTICATION'])],
             'headerFormat' => ['nullable', Rule::in(['TEXT', 'IMAGE'])],
             'header' => ['nullable', 'required_if:headerFormat,TEXT', 'string', 'max:60'],
             'headerVar' => ['nullable', 'array'],
             'image' => ['nullable', 'required_if:headerFormat,IMAGE', 'image', 'mimes:jpg,jpeg,png', 'max:5120'],
-            'body' => ['required', 'string', 'max:1024'],
+            'body' => ['required_unless:category,AUTHENTICATION', 'nullable', 'string', 'max:1024'],
             'bodyVars' => ['nullable', 'array', 'max:20'],
             'bodyVars.*.source' => ['required', Rule::in(array_keys(WhatsAppTemplateService::SOURCES))],
             'bodyVars.*.label' => ['nullable', 'string', 'max:40'],
@@ -150,7 +223,7 @@ class WhatsAppController extends Controller
         return ApiResponse::success($this->templates->present($template), 'Template saved.');
     }
 
-    /** DELETE /admin/whatsapp/templates/{uuid} — remove from Listee (it stays in Interakt). */
+    /** DELETE /admin/whatsapp/templates/{uuid} — remove from Listee (it stays on the WhatsApp account). */
     public function destroyTemplate(Request $request, string $uuid): JsonResponse
     {
         $template = WhatsAppTemplate::query()->where('uuid', $uuid)->firstOrFail();
@@ -212,6 +285,9 @@ class WhatsAppController extends Controller
                 'error' => $m->error,
                 'template' => $m->template?->display_name ?: $m->template?->name,
                 'business' => $m->business?->name,
+                'category' => $m->category,
+                'cost' => round((float) $m->cost, 2),
+                'billable' => $m->billable,
                 'createdAt' => $m->created_at?->toIso8601String(),
                 'updatedAt' => $m->updated_at?->toIso8601String(),
             ])->all(),
@@ -233,13 +309,14 @@ class WhatsAppController extends Controller
 
         return [
             'settings' => $this->settings->masked(),
-            'webhookUrl' => url('/api/v1/webhooks/interakt'),
+            'webhookUrl' => url('/api/v1/webhooks/whatsapp'),
+            'wallet' => $this->wallet->summary(),
             'templates' => WhatsAppTemplate::query()->orderByRaw("status = 'APPROVED' desc")->latest('id')->get()
                 ->map(fn (WhatsAppTemplate $t) => $this->templates->present($t))->all(),
             'events' => collect(WhatsAppSettings::EVENTS)->map(fn ($e, $key) => ['key' => $key] + $e)->values()->all(),
             'sources' => collect(WhatsAppTemplateService::SOURCES)->map(fn ($s, $key) => ['key' => $key] + $s)->values()->all(),
             'presets' => WhatsAppTemplateService::PRESETS,
-            'languages' => InteraktClient::LANGUAGES,
+            'languages' => MetaCloudClient::LANGUAGES,
             'month' => [
                 'sent' => (int) $counts->only(['sent', 'delivered', 'read'])->sum(),
                 'delivered' => (int) $counts->only(['delivered', 'read'])->sum(),

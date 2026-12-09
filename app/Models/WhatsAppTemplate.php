@@ -7,8 +7,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 
 /**
- * A WhatsApp message template on the platform's Interakt account. Made in the
- * admin panel (and submitted for Meta's approval) or synced from Interakt.
+ * A WhatsApp message template on the platform's WhatsApp Business account.
+ * Made in the admin panel (and submitted for Meta's approval) or synced from Meta.
  * Only an APPROVED template can be sent. See {@see \App\Services\WhatsApp\WhatsAppTemplateService}.
  */
 class WhatsAppTemplate extends Model

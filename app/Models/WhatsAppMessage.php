@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Str;
 
-/** One WhatsApp message sent through Interakt, and how far it got. */
+/** One WhatsApp message sent through Meta, how far it got and what it cost (₹). */
 class WhatsAppMessage extends Model
 {
     protected $table = 'whatsapp_messages';
@@ -20,7 +20,20 @@ class WhatsAppMessage extends Model
         'status',
         'error',
         'interakt_message_id',
+        'wamid',
+        'category',
+        'billable',
+        'cost',
+        'ref',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'billable' => 'boolean',
+            'cost' => 'float',
+        ];
+    }
 
     protected static function booted(): void
     {

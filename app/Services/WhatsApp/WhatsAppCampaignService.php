@@ -24,8 +24,8 @@ use Illuminate\Validation\ValidationException;
  *
  * Every message costs money and a WhatsApp number that spams gets blocked, so
  * the guard rails are tighter than for push: the plan's monthly message count,
- * one send a day, quiet hours, a few offers per number per month, and nobody
- * who replied STOP.
+ * one send a day, quiet hours, a few offers per number per month, nobody
+ * who replied STOP — and never more than Listee's WhatsApp wallet can pay for.
  */
 class WhatsAppCampaignService
 {
@@ -44,6 +44,7 @@ class WhatsAppCampaignService
         private readonly WhatsAppSender $sender,
         private readonly ShopPushService $push,
         private readonly PlanAccessService $access,
+        private readonly WhatsAppWalletService $wallet,
     ) {}
 
     /** @return array<string, mixed> everything the owner's WhatsApp screen needs */
@@ -122,7 +123,7 @@ class WhatsAppCampaignService
             $values[$field['key']] = mb_substr(preg_replace('/\s+/', ' ', $value), 0, 200);
         }
 
-        $cap = $limit === null ? PHP_INT_MAX : $limit - $used;
+        $cap = min($limit === null ? PHP_INT_MAX : $limit - $used, $this->wallet->messagesLeft('marketing'));
         $take = min($cap, max(1, (int) ($data['limit'] ?? PHP_INT_MAX)));
         $capped = $this->capped($business)->flip();
         $recipients = $this->recipients($business, $data['audience'])
@@ -193,6 +194,9 @@ class WhatsAppCampaignService
     {
         if (! $this->settings->active()) {
             return 'WhatsApp offers are not switched on yet.';
+        }
+        if ($this->wallet->messagesLeft('marketing') < 1) {
+            return 'WhatsApp offers are paused for now. Please try again later.';
         }
         if (! $this->access->allows($business, 'whatsapp')) {
             return 'Your plan does not include WhatsApp offers. Upgrade to send them.';

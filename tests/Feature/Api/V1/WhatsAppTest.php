@@ -5,7 +5,7 @@ namespace Tests\Feature\Api\V1;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\Business;
-use App\Models\Order;
+use App\Models\DeviceToken;
 use App\Models\Plan;
 use App\Models\Product;
 use App\Models\Setting;
@@ -13,21 +13,30 @@ use App\Models\ShopCustomer;
 use App\Models\User;
 use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppTemplate;
+use App\Services\WhatsApp\WhatsAppSender;
 use App\Services\WhatsApp\WhatsAppSettings;
+use App\Services\WhatsApp\WhatsAppWalletService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 /**
- * WhatsApp through Interakt: the admin connects the account, makes and syncs
- * templates, maps automatic messages; orders and forgot-PIN send through it;
- * shops send ready-made offers within their plan; the webhook keeps statuses.
+ * WhatsApp straight through Meta's Cloud API: the admin connects the number,
+ * keeps the message wallet and its money rules, makes and syncs templates and
+ * maps automatic messages; orders and forgot-PIN send through it; shops send
+ * ready-made offers within their plan and the wallet; Meta's webhook keeps
+ * statuses and real costs.
  */
 class WhatsAppTest extends TestCase
 {
     use RefreshDatabase;
+
+    private const SECRET = 'meta-app-secret';
 
     protected function setUp(): void
     {
@@ -55,9 +64,20 @@ class WhatsAppTest extends TestCase
         return User::factory()->admin()->create();
     }
 
-    private function connect(array $events = []): void
+    /** Connected, switched on, automatic messages on, ₹500 in the wallet. */
+    private function connect(array $events = [], array $extra = []): void
     {
-        app(WhatsAppSettings::class)->update(['enabled' => true, 'apiKey' => 'secret-key', 'webhookSecret' => 'hook-secret', 'events' => $events]);
+        app(WhatsAppSettings::class)->update($extra + [
+            'enabled' => true,
+            'autoMessages' => true,
+            'token' => 'meta-token',
+            'appSecret' => self::SECRET,
+            'phoneNumberId' => '1383430401525653',
+            'wabaId' => '1080452131420166',
+            'appId' => '1660845965369167',
+            'events' => $events,
+        ]);
+        app(WhatsAppWalletService::class)->add(500, 'topup', null, null);
     }
 
     private function template(array $attrs = []): WhatsAppTemplate
@@ -74,44 +94,80 @@ class WhatsAppTest extends TestCase
 
     private function fakeSend(): void
     {
-        Http::fake(['api.interakt.ai/v1/public/message/' => Http::response(['result' => true, 'id' => 'msg-1'])]);
+        Http::fake(['graph.facebook.com/*/messages' => fn () => Http::response(['messages' => [['id' => 'wamid.'.Str::random(12)]]])]);
     }
 
     /** @return list<array<string, mixed>> bodies of the send calls */
     private function sends(): array
     {
-        return Http::recorded(fn (HttpRequest $r) => str_ends_with($r->url(), '/message/'))
+        return Http::recorded(fn (HttpRequest $r) => str_ends_with($r->url(), '/messages'))
             ->map(fn ($pair) => $pair[0]->data())->values()->all();
     }
 
-    public function test_the_api_key_is_stored_encrypted_and_never_returned(): void
+    /** @return list<string> the body values of one sent template */
+    private function bodyValues(array $send): array
+    {
+        $body = collect($send['template']['components'] ?? [])->firstWhere('type', 'body');
+
+        return array_column($body['parameters'] ?? [], 'text');
+    }
+
+    private function webhook(array $value, string $field = 'messages', ?string $secret = self::SECRET): TestResponse
+    {
+        $raw = json_encode(['object' => 'whatsapp_business_account', 'entry' => [['id' => '1080452131420166', 'changes' => [['field' => $field, 'value' => $value]]]]]);
+
+        return $this->call('POST', '/api/v1/webhooks/whatsapp', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.hash_hmac('sha256', $raw, (string) $secret),
+        ], $raw);
+    }
+
+    public function test_the_token_is_stored_encrypted_and_never_returned(): void
     {
         $admin = $this->admin();
 
         $this->token($admin)->putJson('/api/v1/admin/whatsapp', ['enabled' => true])
             ->assertStatus(422);
 
-        $this->token($admin)->putJson('/api/v1/admin/whatsapp', ['apiKey' => 'secret-key', 'enabled' => true])
-            ->assertOk()
-            ->assertJsonPath('data.settings.apiKeySet', true)
+        $this->token($admin)->putJson('/api/v1/admin/whatsapp', [
+            'token' => 'meta-token', 'appSecret' => self::SECRET, 'phoneNumberId' => '1383430401525653', 'enabled' => true,
+        ])->assertOk()
+            ->assertJsonPath('data.settings.tokenSet', true)
+            ->assertJsonPath('data.settings.appSecretSet', true)
             ->assertJsonPath('data.settings.enabled', true)
-            ->assertJsonMissing(['apiKey' => 'secret-key']);
+            ->assertJsonPath('data.settings.autoMessages', false)
+            ->assertJsonPath('data.webhookUrl', url('/api/v1/webhooks/whatsapp'))
+            ->assertJsonMissing(['token' => 'meta-token']);
 
-        $stored = Setting::where('key', 'whatsapp')->value('value');
-        $this->assertStringNotContainsString('secret-key', json_encode($stored));
+        $stored = json_encode(Setting::where('key', 'whatsapp')->value('value'));
+        $this->assertStringNotContainsString('meta-token', $stored);
+        $this->assertStringNotContainsString(self::SECRET, $stored);
 
-        // Saving the switch alone keeps the key.
+        // Saving a switch alone keeps the token.
         $this->token($admin)->putJson('/api/v1/admin/whatsapp', ['enabled' => false])->assertOk();
-        $this->assertSame('secret-key', app(WhatsAppSettings::class)->apiKey());
+        $this->assertSame('meta-token', app(WhatsAppSettings::class)->token());
     }
 
-    public function test_a_preset_is_submitted_to_interakt_for_approval(): void
+    public function test_test_connection_reads_the_number_from_meta(): void
     {
         $this->connect();
-        Http::fake(['api.interakt.ai/v1/public/track/templates/' => Http::response([
-            'result' => true,
-            'data' => ['id' => 'tpl-1', 'name' => 'listee_shop_discount', 'language' => 'en', 'category' => 'MARKETING', 'approval_status' => 'WAITING', 'wa_template_id' => '999'],
+        Http::fake(['graph.facebook.com/*' => Http::response([
+            'display_phone_number' => '+91 79997 86319', 'verified_name' => 'Listee', 'quality_rating' => 'GREEN', 'messaging_limit_tier' => 'TIER_1K',
         ])]);
+
+        $this->token($this->admin())->postJson('/api/v1/admin/whatsapp/test-connection')
+            ->assertOk()
+            ->assertJsonPath('data.name', 'Listee')
+            ->assertJsonPath('data.quality', 'GREEN');
+
+        Http::assertSent(fn (HttpRequest $r) => $r->hasHeader('Authorization', 'Bearer meta-token')
+            && str_contains($r->url(), '/v25.0/1383430401525653'));
+    }
+
+    public function test_a_preset_is_submitted_to_meta_for_approval(): void
+    {
+        $this->connect();
+        Http::fake(['graph.facebook.com/*/message_templates' => Http::response(['id' => '999', 'status' => 'PENDING', 'category' => 'MARKETING'])]);
 
         $this->token($this->admin())->postJson('/api/v1/admin/whatsapp/templates', [
             'name' => 'listee_shop_discount',
@@ -126,18 +182,40 @@ class WhatsAppTest extends TestCase
             'buttons' => [['type' => 'URL', 'text' => 'Order now', 'url' => 'https://listee.org/b/{{1}}', 'var' => ['source' => 'shop_slug']]],
             'forShops' => true,
         ])->assertCreated()
-            ->assertJsonPath('data.status', 'WAITING')
+            ->assertJsonPath('data.status', 'PENDING')
             ->assertJsonPath('data.forShops', true);
 
         Http::assertSent(function (HttpRequest $r) {
-            return $r->hasHeader('Authorization', 'Basic secret-key')
-                && $r['category'] === 'Marketing'
-                && $r['language'] === 'English'
-                && $r['body_text'] === ['Priya', '15% off', 'Sharma Sweets']
-                && $r['button_type'] === 'Call To Action'
-                && $r['button_text'] === 'https://listee.org/b/sharma-sweets';
+            $parts = collect($r['components'])->keyBy('type');
+
+            return str_ends_with($r->url(), '/1080452131420166/message_templates')
+                && $r['category'] === 'MARKETING'
+                && $r['language'] === 'en'
+                && $parts['BODY']['example']['body_text'] === [['Priya', '15% off', 'Sharma Sweets']]
+                && $parts['FOOTER']['text'] === 'Reply STOP to stop offers'
+                && $parts['BUTTONS']['buttons'][0]['example'] === ['https://listee.org/b/sharma-sweets'];
         });
-        $this->assertSame('tpl-1', WhatsAppTemplate::first()->interakt_id);
+        $this->assertSame('999', WhatsAppTemplate::first()->wa_template_id);
+    }
+
+    public function test_a_login_code_template_lets_meta_write_the_words(): void
+    {
+        $this->connect();
+        Http::fake(['graph.facebook.com/*/message_templates' => Http::response(['id' => '321', 'status' => 'APPROVED', 'category' => 'AUTHENTICATION'])]);
+
+        $this->token($this->admin())->postJson('/api/v1/admin/whatsapp/templates', [
+            'name' => 'listee_login_code',
+            'category' => 'AUTHENTICATION',
+            'body' => 'ignored',
+            'buttons' => [['type' => 'OTP', 'text' => 'Copy code']],
+        ])->assertCreated();
+
+        Http::assertSent(fn (HttpRequest $r) => $r['category'] === 'AUTHENTICATION'
+            && $r['components'][0] === ['type' => 'BODY', 'add_security_recommendation' => true]
+            && $r['components'][2]['buttons'][0]['otp_type'] === 'COPY_CODE');
+        $template = WhatsAppTemplate::firstOrFail();
+        $this->assertSame([['source' => 'otp_code']], $template->variables['body']);
+        $this->assertSame(['source' => 'otp_code'], $template->variables['buttons']['0']);
     }
 
     public function test_placeholders_must_be_numbered_and_each_given_a_value(): void
@@ -155,30 +233,30 @@ class WhatsAppTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_sync_brings_in_otp_templates_already_mapped_to_the_code(): void
+    public function test_sync_brings_in_templates_made_at_meta(): void
     {
         $this->connect();
-        Http::fake(['api.interakt.ai/v1/public/track/organization/templates*' => Http::response([
-            'count' => 1,
-            'has_next' => false,
-            'results' => ['templates' => [[
-                'id' => 'auth-1',
-                'name' => 'itk_auth_one_tap',
+        Http::fake(['graph.facebook.com/*' => Http::response([
+            'data' => [[
+                'id' => '555',
+                'name' => 'otp_login',
                 'language' => 'en',
                 'category' => 'AUTHENTICATION',
-                'body' => '*{{1}}* is your verification code.',
-                'buttons' => '"[{\"type\": \"OTP\", \"otp_type\": \"COPY_CODE\", \"text\": \"Copy code\"}]"',
-                'approval_status' => 'APPROVED',
-                'wa_template_id' => '555',
-            ]]],
+                'status' => 'APPROVED',
+                'components' => [
+                    ['type' => 'BODY', 'text' => '*{{1}}* is your verification code.'],
+                    ['type' => 'BUTTONS', 'buttons' => [['type' => 'URL', 'text' => 'Copy code', 'url' => 'https://www.whatsapp.com/otp/code/?otp_type=COPY_CODE&code=otp{{1}}']]],
+                ],
+            ]],
         ])]);
 
         $this->token($this->admin())->postJson('/api/v1/admin/whatsapp/sync')
             ->assertOk()
             ->assertJsonPath('data.sync.added', 1);
 
-        $template = WhatsAppTemplate::where('name', 'itk_auth_one_tap')->firstOrFail();
+        $template = WhatsAppTemplate::where('name', 'otp_login')->firstOrFail();
         $this->assertSame('APPROVED', $template->status);
+        $this->assertSame('555', $template->wa_template_id);
         $this->assertSame([['source' => 'otp_code']], $template->variables['body']);
         $this->assertSame(['source' => 'otp_code'], $template->variables['buttons']['0']);
     }
@@ -186,14 +264,15 @@ class WhatsAppTest extends TestCase
     public function test_forgot_pin_sends_a_code_on_whatsapp_and_resets_the_pin(): void
     {
         $otp = $this->template([
-            'name' => 'itk_auth_one_tap',
+            'name' => 'listee_login_code',
             'category' => 'AUTHENTICATION',
-            'body' => '*{{1}}* is your verification code.',
+            'body' => '{{1}} is your verification code.',
             'variables' => ['header' => null, 'body' => [['source' => 'otp_code']], 'buttons' => ['0' => ['source' => 'otp_code']]],
         ]);
         $user = User::factory()->create(['role' => UserRole::Customer, 'status' => UserStatus::Active, 'phone' => '9876543210', 'pin' => '2580']);
         $this->getJson('/api/v1/config')->assertJsonPath('data.auth.whatsappOtp', false);
-        $this->connect(['otp' => $otp->uuid]);
+        // The login code works even with automatic order messages off.
+        $this->connect(['otp' => $otp->uuid], ['autoMessages' => false]);
         $this->fakeSend();
 
         $this->getJson('/api/v1/config')->assertJsonPath('data.auth.whatsappOtp', true);
@@ -201,10 +280,13 @@ class WhatsAppTest extends TestCase
 
         $sent = $this->sends();
         $this->assertCount(1, $sent);
-        $this->assertSame('9876543210', $sent[0]['phoneNumber']);
-        $code = $sent[0]['template']['bodyValues'][0];
+        $this->assertSame('919876543210', $sent[0]['to']);
+        $code = $this->bodyValues($sent[0])[0];
         $this->assertMatchesRegularExpression('/^\d{6}$/', $code);
-        $this->assertSame(['0' => [$code]], $sent[0]['template']['buttonValues']);
+        $button = collect($sent[0]['template']['components'])->firstWhere('type', 'button');
+        $this->assertSame(['type' => 'button', 'sub_type' => 'url', 'index' => '0', 'parameters' => [['type' => 'text', 'text' => $code]]], $button);
+        // ₹0.145 + 18% GST
+        $this->assertEqualsWithDelta(0.1711, WhatsAppMessage::first()->cost, 0.0001);
 
         $this->postJson('/api/v1/auth/pin/reset', ['mobile' => '9876543210', 'code' => '000000', 'pin' => '7391'])
             ->assertStatus(422);
@@ -227,13 +309,28 @@ class WhatsAppTest extends TestCase
         $this->assertSame([], $this->sends());
     }
 
-    public function test_orders_message_both_the_shop_and_the_customer(): void
+    /** @return array{0: User, 1: Business, 2: Product, 3: User} */
+    private function shopAndCustomer(): array
     {
         $owner = User::factory()->businessOwner()->create();
         $business = Business::factory()->create(['owner_id' => $owner->id, 'name' => 'Sharma Sweets', 'whatsapp' => '9000000001']);
         $product = Product::factory()->create(['business_id' => $business->id, 'selling_price' => 120]);
         $customer = User::factory()->create(['role' => UserRole::Customer, 'status' => UserStatus::Active, 'name' => 'Priya', 'phone' => '9000000002']);
 
+        return [$owner, $business, $product, $customer];
+    }
+
+    private function placeOrder(User $customer, Business $business, Product $product): array
+    {
+        return $this->token($customer)->postJson('/api/v1/orders', [
+            'business' => $business->slug,
+            'items' => [['type' => 'product', 'id' => $product->uuid, 'quantity' => 2]],
+        ])->assertCreated()->json('data');
+    }
+
+    public function test_orders_message_both_the_shop_and_the_customer_once(): void
+    {
+        [$owner, $business, $product, $customer] = $this->shopAndCustomer();
         $toShop = $this->template([
             'name' => 'listee_new_order_shop',
             'body' => 'New order {{1}}: {{2}} · {{3}} from {{4}}.',
@@ -243,42 +340,128 @@ class WhatsAppTest extends TestCase
         $this->connect(['order_placed_owner' => $toShop->uuid, 'order_accepted' => $accepted->uuid]);
         $this->fakeSend();
 
-        $order = $this->token($customer)->postJson('/api/v1/orders', [
-            'business' => $business->slug,
-            'items' => [['type' => 'product', 'id' => $product->uuid, 'quantity' => 2]],
-        ])->assertCreated()->json('data');
+        $order = $this->placeOrder($customer, $business, $product);
 
         $sent = $this->sends();
         $this->assertCount(1, $sent);
-        $this->assertSame('9000000001', $sent[0]['phoneNumber']);
-        $this->assertSame([$order['token'], '₹240', '2 items', 'Priya'], $sent[0]['template']['bodyValues']);
+        $this->assertSame('919000000001', $sent[0]['to']);
+        $this->assertSame([$order['token'], '₹240', '2 items', 'Priya'], $this->bodyValues($sent[0]));
 
         $this->token($owner)->patchJson("/api/v1/business/orders/{$order['id']}/status", ['status' => 'confirmed'])->assertOk();
 
-        // (After-response jobs of earlier test requests re-run on later ones, so
-        // look for the customer's message rather than counting.)
-        $toCustomer = collect($this->sends())->firstWhere('phoneNumber', '9000000002');
-        $this->assertNotNull($toCustomer);
-        $this->assertSame('listee_order_accepted', $toCustomer['template']['name']);
-        $this->assertSame(['Priya', 'Sharma Sweets', $order['token']], $toCustomer['template']['bodyValues']);
+        $toCustomer = collect($this->sends())->where('to', '919000000002')->values();
+        // After-response jobs of earlier requests run again on later ones in
+        // tests; the order ref still lets each message out only once.
+        $this->assertCount(1, $toCustomer);
+        $this->assertSame('listee_order_accepted', $toCustomer[0]['template']['name']);
+        $this->assertSame(['Priya', 'Sharma Sweets', $order['token']], $this->bodyValues($toCustomer[0]));
         $this->assertSame(0, WhatsAppMessage::where('status', 'failed')->count());
+        $this->assertSame(2, WhatsAppMessage::count());
+    }
+
+    public function test_people_with_the_app_get_a_free_push_instead(): void
+    {
+        [$owner, $business, $product, $customer] = $this->shopAndCustomer();
+        DeviceToken::create(['user_id' => $owner->id, 'token' => 'fcm-owner', 'platform' => 'android', 'last_used_at' => now()]);
+        $toShop = $this->template(['name' => 'listee_new_order_shop']);
+        $this->connect(['order_placed_owner' => $toShop->uuid]);
+        $this->fakeSend();
+
+        $this->placeOrder($customer, $business, $product);
+        $this->assertSame([], $this->sends());
+
+        // With the saving off, they get WhatsApp too.
+        app(WhatsAppSettings::class)->update(['skipAppUsers' => false]);
+        $this->placeOrder($customer, $business, $product);
+        $this->assertCount(1, $this->sends());
+    }
+
+    public function test_nothing_is_sent_while_automatic_messages_are_off(): void
+    {
+        [, $business, $product, $customer] = $this->shopAndCustomer();
+        $toShop = $this->template(['name' => 'listee_new_order_shop']);
+        $this->connect(['order_placed_owner' => $toShop->uuid], ['autoMessages' => false]);
+        Http::fake();
+
+        $this->placeOrder($customer, $business, $product);
+
+        Http::assertNothingSent();
+        $this->assertSame(0, WhatsAppMessage::count());
     }
 
     public function test_nothing_is_sent_while_whatsapp_is_off_or_no_template_is_set(): void
     {
-        $owner = User::factory()->businessOwner()->create();
-        $business = Business::factory()->create(['owner_id' => $owner->id, 'whatsapp' => '9000000001']);
-        $product = Product::factory()->create(['business_id' => $business->id]);
-        $customer = User::factory()->create(['role' => UserRole::Customer, 'status' => UserStatus::Active]);
+        [, $business, $product, $customer] = $this->shopAndCustomer();
         Http::fake();
 
-        $this->token($customer)->postJson('/api/v1/orders', [
-            'business' => $business->slug,
-            'items' => [['type' => 'product', 'id' => $product->uuid, 'quantity' => 1]],
-        ])->assertCreated();
+        $this->placeOrder($customer, $business, $product);
 
         Http::assertNothingSent();
         $this->assertSame(0, WhatsAppMessage::count());
+    }
+
+    public function test_the_wallet_tracks_top_ups_and_costs(): void
+    {
+        $admin = $this->admin();
+        $this->connect(); // ₹500
+
+        $this->token($admin)->postJson('/api/v1/admin/whatsapp/wallet', ['action' => 'add', 'amount' => 250, 'note' => 'UPI to Meta'])
+            ->assertOk()
+            ->assertJsonPath('data.wallet.balance', 750)
+            ->assertJsonPath('data.wallet.entries.0.note', 'UPI to Meta');
+
+        WhatsAppMessage::create(['purpose' => 'test', 'phone' => '9111111111', 'status' => 'delivered', 'category' => 'marketing', 'cost' => 1.2862]);
+
+        $state = $this->token($admin)->getJson('/api/v1/admin/whatsapp')->assertOk()->json('data.wallet');
+        $this->assertSame(748.71, $state['balance']);
+        // (₹748.71 − ₹20 kept back) ÷ ₹1.2862 a marketing message
+        $this->assertSame(566, $state['messagesLeft']['marketing']);
+        $this->assertSame(4258, $state['messagesLeft']['utility']);
+        $this->assertSame(1, $state['today']['paid']);
+
+        // Set to what Meta's Billing shows.
+        $this->token($admin)->postJson('/api/v1/admin/whatsapp/wallet', ['action' => 'set', 'amount' => 100])
+            ->assertOk()
+            ->assertJsonPath('data.wallet.balance', 100);
+    }
+
+    public function test_a_paid_message_waits_when_the_wallet_is_low_but_a_free_one_goes(): void
+    {
+        $owner = User::factory()->businessOwner()->create();
+        $business = Business::factory()->create(['owner_id' => $owner->id]);
+        $template = $this->template();
+        $this->connect();
+        app(WhatsAppWalletService::class)->setBalance(20.10, null); // minimum ₹20
+        $this->fakeSend();
+        $sender = app(WhatsAppSender::class);
+
+        $message = $sender->send($template, '9111111111', 'order_accepted', businessId: $business->id);
+        $this->assertSame('failed', $message->status);
+        $this->assertStringContainsString('wallet is low', $message->error);
+
+        // They wrote to us an hour ago: utility messages are free for 24 hours.
+        DB::table('whatsapp_contacts')->insert(['phone' => '9111111111', 'last_inbound_at' => now()->subHour(), 'created_at' => now(), 'updated_at' => now()]);
+        $message = $sender->send($template, '9111111111', 'order_accepted', businessId: $business->id);
+        $this->assertSame('sent', $message->status);
+        $this->assertSame(0.0, $message->cost);
+    }
+
+    public function test_daily_limits_hold_back_paid_messages(): void
+    {
+        $owner = User::factory()->businessOwner()->create();
+        $business = Business::factory()->create(['owner_id' => $owner->id]);
+        $template = $this->template();
+        $this->connect([], ['shopDailyLimit' => 2]);
+        $this->fakeSend();
+        $sender = app(WhatsAppSender::class);
+
+        foreach (['9111111111', '9222222222', '9333333333'] as $phone) {
+            $last = $sender->send($template, $phone, 'order_accepted', businessId: $business->id);
+        }
+
+        $this->assertCount(2, $this->sends());
+        $this->assertSame('failed', $last->status);
+        $this->assertStringContainsString("shop's WhatsApp limit", $last->error);
     }
 
     private function offerShop(?int $perMonth): array
@@ -327,13 +510,24 @@ class WhatsAppTest extends TestCase
 
         $sent = $this->sends();
         $this->assertCount(2, $sent);
-        $this->assertSame(['C2', '20% off', 'Sharma Sweets'], $sent[0]['template']['bodyValues']);
-        $this->assertSame(['0' => [$business->slug]], $sent[0]['template']['buttonValues']);
+        $this->assertSame(['C2', '20% off', 'Sharma Sweets'], $this->bodyValues($sent[0]));
+        $button = collect($sent[0]['template']['components'])->firstWhere('type', 'button');
+        $this->assertSame($business->slug, $button['parameters'][0]['text']);
 
         // Quota used up; and only one send a day anyway.
         $this->token($owner)->getJson('/api/v1/business/whatsapp')
             ->assertJsonPath('data.quota.remaining', 0)
             ->assertJsonPath('data.blockedReason', 'All 2 WhatsApp messages your plan allows this month are used.');
+    }
+
+    public function test_offers_pause_when_the_wallet_cannot_pay(): void
+    {
+        [$owner] = $this->offerShop(null);
+        $this->connect();
+        app(WhatsAppWalletService::class)->setBalance(20, null);
+
+        $this->token($owner)->getJson('/api/v1/business/whatsapp')
+            ->assertJsonPath('data.blockedReason', 'WhatsApp offers are paused for now. Please try again later.');
     }
 
     public function test_a_plan_without_whatsapp_cannot_send(): void
@@ -355,39 +549,60 @@ class WhatsAppTest extends TestCase
         ShopCustomer::create(['business_id' => $business->id, 'phone' => '9111111111', 'name' => 'A', 'source' => 'manual']);
         ShopCustomer::create(['business_id' => $business->id, 'phone' => '9222222222', 'name' => 'B', 'source' => 'manual']);
 
-        $this->webhook(['type' => 'message_received', 'data' => ['customer' => ['channel_phone_number' => '919111111111'], 'message' => ['message' => 'Stop']]])
-            ->assertOk();
+        $this->webhook([
+            'contacts' => [['wa_id' => '919111111111', 'profile' => ['name' => 'A']]],
+            'messages' => [['from' => '919111111111', 'id' => 'wamid.in1', 'type' => 'text', 'text' => ['body' => 'Stop']]],
+        ])->assertOk();
+
+        // Writing to us also opens their free 24-hour window.
+        $this->assertTrue(app(WhatsAppSender::class)->windowOpen('9111111111'));
 
         $this->token($owner)->postJson('/api/v1/business/whatsapp', [
             'template' => $offer->uuid, 'audience' => 'book', 'values' => ['body.1' => '10% off'],
         ])->assertCreated()->assertJsonPath('data.recipients', 1);
-        $this->assertSame('9222222222', $this->sends()[0]['phoneNumber']);
+        $this->assertSame('919222222222', $this->sends()[0]['to']);
     }
 
-    private function webhook(array $payload, ?string $secret = 'hook-secret'): \Illuminate\Testing\TestResponse
+    public function test_meta_checks_the_webhook_url_with_the_verify_token(): void
     {
-        $raw = json_encode($payload);
+        $this->connect([], ['verifyToken' => 'listee_verify_123']);
 
-        return $this->call('POST', '/api/v1/webhooks/interakt', [], [], [], [
-            'CONTENT_TYPE' => 'application/json',
-            'HTTP_INTERAKT_SIGNATURE' => 'sha256='.hash_hmac('sha256', $raw, (string) $secret),
-        ], $raw);
+        $this->get('/api/v1/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=42')->assertForbidden();
+        $this->get('/api/v1/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=listee_verify_123&hub.challenge=42')
+            ->assertOk()
+            ->assertSeeText('42');
     }
 
-    public function test_the_webhook_needs_a_valid_signature_and_updates_statuses(): void
+    public function test_the_webhook_needs_a_valid_signature_and_keeps_statuses_and_costs(): void
     {
         $this->connect();
-        $template = $this->template(['status' => 'WAITING', 'wa_template_id' => '777']);
-        $message = WhatsAppMessage::create(['template_id' => $template->id, 'purpose' => 'test', 'phone' => '9111111111', 'status' => 'sent', 'interakt_message_id' => 'm-1']);
+        $template = $this->template(['status' => 'PENDING', 'wa_template_id' => '777']);
+        $read = WhatsAppMessage::create(['template_id' => $template->id, 'purpose' => 'test', 'phone' => '9111111111', 'status' => 'sent', 'wamid' => 'wamid.1', 'category' => 'utility', 'cost' => 0.1711]);
+        $free = WhatsAppMessage::create(['template_id' => $template->id, 'purpose' => 'test', 'phone' => '9222222222', 'status' => 'sent', 'wamid' => 'wamid.2', 'category' => 'utility', 'cost' => 0.1711]);
+        $failed = WhatsAppMessage::create(['template_id' => $template->id, 'purpose' => 'test', 'phone' => '9333333333', 'status' => 'sent', 'wamid' => 'wamid.3', 'category' => 'marketing', 'cost' => 1.2862]);
 
-        $this->webhook(['type' => 'message_api_read', 'data' => ['message' => ['id' => 'm-1']]], 'wrong')->assertStatus(401);
+        $status = fn (string $id, string $state, array $extra = []) => ['statuses' => [['id' => $id, 'status' => $state, 'recipient_id' => '91'] + $extra]];
 
-        $this->webhook(['type' => 'message_api_read', 'data' => ['message' => ['id' => 'm-1']]])->assertOk();
+        $this->webhook($status('wamid.1', 'read'), secret: 'wrong')->assertStatus(401);
+
+        $this->webhook($status('wamid.1', 'read', ['pricing' => ['billable' => true, 'category' => 'marketing', 'pricing_model' => 'PMP']]))->assertOk();
         // A late "delivered" never moves it back.
-        $this->webhook(['type' => 'message_api_delivered', 'data' => ['message' => ['id' => 'm-1']]])->assertOk();
-        $this->assertSame('read', $message->fresh()->status);
+        $this->webhook($status('wamid.1', 'delivered'))->assertOk();
+        $this->assertSame('read', $read->fresh()->status);
+        // Meta billed it as marketing: the cost follows Meta.
+        $this->assertEqualsWithDelta(1.2862, $read->fresh()->cost, 0.0001);
+        $this->assertSame('marketing', $read->fresh()->category);
 
-        $this->webhook(['type' => 'message_template_status_update', 'data' => ['event' => 'REJECTED', 'message_template_id' => 777, 'reason' => 'INVALID_FORMAT']])->assertOk();
+        // Inside the customer service window Meta doesn't bill it.
+        $this->webhook($status('wamid.2', 'delivered', ['pricing' => ['billable' => false, 'category' => 'service', 'type' => 'free_customer_service']]))->assertOk();
+        $this->assertSame(0.0, $free->fresh()->cost);
+
+        // Not delivered: no charge.
+        $this->webhook($status('wamid.3', 'failed', ['errors' => [['code' => 131026, 'title' => 'Message undeliverable']]]))->assertOk();
+        $this->assertSame('failed', $failed->fresh()->status);
+        $this->assertSame(0.0, $failed->fresh()->cost);
+
+        $this->webhook(['event' => 'REJECTED', 'message_template_id' => 777, 'message_template_name' => 'listee_order_accepted', 'message_template_language' => 'en', 'reason' => 'INVALID_FORMAT'], 'message_template_status_update')->assertOk();
         $this->assertSame('REJECTED', $template->fresh()->status);
         $this->assertSame('INVALID_FORMAT', $template->fresh()->rejection_reason);
     }

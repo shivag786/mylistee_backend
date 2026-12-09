@@ -12,21 +12,28 @@ use Illuminate\Support\Facades\Storage;
 use Throwable;
 
 /**
- * Sends one approved template to one number and logs it. Never throws: a
- * failed WhatsApp must not break an order or a login — the failure is kept on
- * the message row for the admin's Messages list.
+ * Sends one approved template to one number through Meta and logs it, with
+ * its cost. Never throws: a failed WhatsApp must not break an order or a
+ * login — the reason is kept on the message row for the admin's Messages list.
+ *
+ * Money rules, checked before anything goes out:
+ *  - a utility message to someone who wrote to us in the last 24 hours is free;
+ *  - a paid message needs the wallet above the admin's minimum and stays
+ *    inside the daily limits (WhatsAppWalletService::blockedReason).
  */
 class WhatsAppSender
 {
     public function __construct(
-        private readonly InteraktClient $client,
+        private readonly MetaCloudClient $client,
         private readonly WhatsAppSettings $settings,
         private readonly WhatsAppTemplateService $templates,
+        private readonly WhatsAppWalletService $wallet,
     ) {}
 
     /**
      * @param  array<string, string|null>  $context  see WhatsAppTemplateService::SOURCES
      * @param  array<string, string>  $typed  owner-typed values
+     * @param  string|null  $ref  the same ref is never sent twice (e.g. order:{uuid}:order_ready)
      */
     public function send(
         WhatsAppTemplate $template,
@@ -36,24 +43,38 @@ class WhatsAppSender
         array $typed = [],
         ?int $businessId = null,
         ?int $campaignId = null,
+        ?string $ref = null,
     ): WhatsAppMessage {
-        $digits = ShopCustomer::normalizePhone($phone) ?? preg_replace('/\D+/', '', $phone);
+        // The same order update (or offer to one number) never goes out twice.
+        if ($ref !== null) {
+            $earlier = WhatsAppMessage::query()->where('ref', $ref)->where('status', '!=', 'failed')->first();
+            if ($earlier !== null) {
+                return $earlier;
+            }
+        }
+
+        $digits = ShopCustomer::normalizePhone($phone);
+        $category = strtolower((string) $template->category);
 
         $message = WhatsAppMessage::create([
             'template_id' => $template->id,
             'business_id' => $businessId,
             'campaign_id' => $campaignId,
             'purpose' => $purpose,
-            'phone' => (string) $digits,
+            'phone' => (string) ($digits ?? preg_replace('/\D+/', '', $phone)),
             'status' => 'queued',
+            'category' => $category,
+            'ref' => $ref,
         ]);
+
+        $cost = $digits !== null ? $this->wallet->estimate($category, $this->windowOpen($digits)) : 0.0;
 
         $error = match (true) {
             ! $this->settings->active() => 'WhatsApp is switched off.',
             ! $template->isApproved() => 'The template is not approved yet.',
-            ShopCustomer::normalizePhone($phone) === null => 'Not a valid mobile number.',
-            $template->category === 'MARKETING' && $this->optedOut((string) $digits) => 'This number asked not to get offers (STOP).',
-            default => null,
+            $digits === null => 'Not a valid mobile number.',
+            $category === 'marketing' && $this->optedOut($digits) => 'This number asked not to get offers (STOP).',
+            default => $this->wallet->blockedReason($cost, $businessId, $purpose),
         };
         if ($error !== null) {
             $message->update(['status' => 'failed', 'error' => $error]);
@@ -64,21 +85,39 @@ class WhatsAppSender
         try {
             $values = $this->templates->resolve($template, $context, $typed);
             $id = $this->client->sendTemplate(
-                phone: (string) $digits,
+                to: $this->settings->countryDigits().$digits,
                 name: $template->name,
                 language: $template->language,
+                headerFormat: $template->header_format,
                 headerValues: $values['header'],
                 bodyValues: $values['body'],
                 buttonValues: $values['buttons'],
-                callbackData: $message->uuid,
             );
-            $message->update(['status' => 'sent', 'interakt_message_id' => $id ?: null]);
+            $message->update(['status' => 'sent', 'wamid' => $id ?: null, 'cost' => $cost]);
         } catch (Throwable $e) {
             Log::warning('WhatsApp send failed', ['purpose' => $purpose, 'template' => $template->name, 'error' => $e->getMessage()]);
+            if ($e->getCode() === 131042) {
+                Log::critical('WhatsApp: Meta could not charge for messages (131042). Add money in Meta Business → Billing.');
+            }
             $message->update(['status' => 'failed', 'error' => mb_substr($e->getMessage(), 0, 500)]);
         }
 
         return $message;
+    }
+
+    /** Has this ref already gone out (or is it on its way)? */
+    public function alreadySent(string $ref): bool
+    {
+        return WhatsAppMessage::query()->where('ref', $ref)->where('status', '!=', 'failed')->exists();
+    }
+
+    /** The number wrote to us within the last 24 hours (Meta's free window). */
+    public function windowOpen(string $phone): bool
+    {
+        $last = DB::table('whatsapp_contacts')->where('phone', $phone)->value('last_inbound_at');
+
+        // 5 minutes' margin so a message never lands just after the window shut.
+        return $last !== null && now()->subHours(24)->addMinutes(5)->lt($last);
     }
 
     public function optedOut(string $phone): bool

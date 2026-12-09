@@ -132,12 +132,15 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
         ->middleware('throttle:300,1')
         ->name('webhooks.razorpay');
 
-    // Interakt (WhatsApp) webhook: delivery status, template approval, STOP replies.
-    // The HMAC signature is the authentication (see InteraktWebhookController).
-    Route::post('webhooks/interakt', \App\Http\Controllers\Api\V1\Webhooks\InteraktWebhookController::class)
+    // Meta WhatsApp webhook: delivery status with billing, template approval,
+    // replies (free 24-hour window, STOP). GET is Meta's one-time URL check;
+    // POST is authenticated by the HMAC signature (see WhatsAppWebhookController).
+    Route::get('webhooks/whatsapp', [\App\Http\Controllers\Api\V1\Webhooks\WhatsAppWebhookController::class, 'verify'])
+        ->name('webhooks.whatsapp.verify');
+    Route::post('webhooks/whatsapp', [\App\Http\Controllers\Api\V1\Webhooks\WhatsAppWebhookController::class, 'handle'])
         ->withoutMiddleware('throttle:api')
         ->middleware('throttle:600,1')
-        ->name('webhooks.interakt');
+        ->name('webhooks.whatsapp');
 
     // Auth (document/phase/12 §Firebase Login Flow)
     Route::prefix('auth')->group(function (): void {
@@ -708,11 +711,13 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::delete('vendor-app-theme', [\App\Http\Controllers\Api\V1\Admin\VendorAppThemeController::class, 'reset'])->name('vendor-app-theme.reset');
             Route::put('settings', [SettingController::class, 'update'])->name('settings.update');
 
-            // WhatsApp through Interakt: connection, templates, automatic messages, message log.
+            // WhatsApp through Meta's Cloud API: connection, wallet, templates, automatic messages, message log.
             Route::prefix('whatsapp')->name('whatsapp.')->controller(\App\Http\Controllers\Api\V1\Admin\WhatsAppController::class)->group(function (): void {
                 Route::get('/', 'show')->name('show');
                 Route::put('/', 'update')->name('update');
                 Route::post('test-connection', 'testConnection')->middleware('throttle:10,1')->name('test-connection');
+                Route::post('subscribe', 'subscribe')->middleware('throttle:10,1')->name('subscribe');
+                Route::post('wallet', 'wallet')->middleware('throttle:20,1')->name('wallet');
                 Route::post('sync', 'sync')->middleware('throttle:10,1')->name('sync');
                 Route::get('messages', 'messages')->name('messages');
                 Route::post('templates', 'storeTemplate')->middleware('throttle:20,1')->name('templates.store');

@@ -5,13 +5,13 @@ namespace App\Services\WhatsApp;
 use App\Models\WhatsAppTemplate;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
- * WhatsApp templates: made here and submitted to Interakt for Meta's approval,
- * or synced from the Interakt account (which is how Authentication / OTP
- * templates arrive — Interakt makes those itself).
+ * WhatsApp templates: made here and submitted to Meta for approval, or synced
+ * from the WhatsApp account (templates made in Meta's WhatsApp Manager too).
  *
  * Each {{n}} in a template is filled from a "source" the admin picks: the
  * customer's name, the shop's name, an order number, the OTP… or `custom`,
@@ -129,6 +129,20 @@ class WhatsAppTemplateService
             'buttons' => [['type' => 'URL', 'text' => 'Order again', 'url' => 'https://listee.org/b/{{1}}', 'var' => ['source' => 'shop_slug']]],
         ],
         [
+            'key' => 'login_code',
+            'title' => 'Login code (forgot PIN)',
+            'name' => 'listee_login_code',
+            'category' => 'AUTHENTICATION',
+            'forShops' => false,
+            'event' => 'otp',
+            'header' => null,
+            // Meta writes an authentication template's words itself.
+            'body' => self::OTP_BODY,
+            'bodyVars' => [['source' => 'otp_code']],
+            'footer' => 'This code expires in 10 minutes.',
+            'buttons' => [['type' => 'OTP', 'text' => 'Copy code']],
+        ],
+        [
             'key' => 'order_new_owner',
             'title' => 'New order (to shop)',
             'name' => 'listee_new_order_shop',
@@ -174,7 +188,7 @@ class WhatsAppTemplateService
             'forShops' => false,
             'event' => 'order_accepted',
             'header' => null,
-            'body' => "Hi {{1}}, {{2}} accepted your order *{{3}}* and is preparing it 👨‍🍳",
+            'body' => 'Hi {{1}}, {{2}} accepted your order *{{3}}* and is preparing it 👨‍🍳',
             'bodyVars' => [
                 ['source' => 'customer_name'],
                 ['source' => 'shop_name'],
@@ -209,7 +223,7 @@ class WhatsAppTemplateService
             'forShops' => false,
             'event' => 'order_completed',
             'header' => null,
-            'body' => "Thank you {{1}}! Your order *{{2}}* at {{3}} is complete ✅",
+            'body' => 'Thank you {{1}}! Your order *{{2}}* at {{3}} is complete ✅',
             'bodyVars' => [
                 ['source' => 'customer_name'],
                 ['source' => 'order_token'],
@@ -226,7 +240,7 @@ class WhatsAppTemplateService
             'forShops' => false,
             'event' => 'order_cancelled',
             'header' => null,
-            'body' => "Hi {{1}}, your order *{{2}}* at {{3}} was cancelled. Any online payment is refunded to you.",
+            'body' => 'Hi {{1}}, your order *{{2}}* at {{3}} was cancelled. Any online payment is refunded to you.',
             'bodyVars' => [
                 ['source' => 'customer_name'],
                 ['source' => 'order_token'],
@@ -237,10 +251,13 @@ class WhatsAppTemplateService
         ],
     ];
 
-    public function __construct(private readonly InteraktClient $client) {}
+    public function __construct(private readonly MetaCloudClient $client) {}
+
+    /** Meta's own wording for a login-code template (it writes the text itself). */
+    public const OTP_BODY = '{{1}} is your verification code. For your security, do not share this code.';
 
     /**
-     * Submit a template to Interakt for approval and keep it here.
+     * Submit a template to Meta for approval and keep it here.
      *
      * @param  array<string, mixed>  $data  validated admin input (see WhatsAppController::storeTemplate)
      */
@@ -256,6 +273,10 @@ class WhatsAppTemplateService
         }
 
         $category = strtoupper((string) $data['category']);
+        if ($category === 'AUTHENTICATION') {
+            return $this->createOtp($name, $language, $data);
+        }
+
         $headerFormat = $data['headerFormat'] ?? null;
         $body = trim((string) $data['body']);
         $bodyVars = array_values((array) ($data['bodyVars'] ?? []));
@@ -266,63 +287,70 @@ class WhatsAppTemplateService
             $this->checkPlaceholders((string) ($data['header'] ?? ''), WhatsAppTemplate::countVars($data['header'] ?? '') > 0 ? 1 : 0, 'header');
         }
 
-        $payload = [
-            'display_name' => $name,
-            'language' => InteraktClient::LANGUAGES[$language] ?? 'English',
-            'category' => $category === 'MARKETING' ? 'Marketing' : 'Utility',
-            'header_format' => $headerFormat,
-            'body' => $body,
-            'body_text' => array_map(fn ($v) => $this->sample($v), $bodyVars),
-        ];
-        if (filled($data['footer'] ?? null)) {
-            $payload['footer'] = (string) $data['footer'];
-        }
+        $samples = array_map(fn ($v) => $this->sample($v), $bodyVars);
+        $components = [];
 
         $headerVar = null;
         $mediaUrl = null;
         if ($headerFormat === 'TEXT') {
-            $payload['header'] = (string) $data['header'];
+            $header = ['type' => 'HEADER', 'format' => 'TEXT', 'text' => (string) $data['header']];
             if (WhatsAppTemplate::countVars($data['header']) > 0) {
                 $headerVar = (array) ($data['headerVar'] ?? ['source' => 'custom', 'label' => 'Header']);
-                $payload['header_text'] = [$this->sample($headerVar)];
+                $header['example'] = ['header_text' => [$this->sample($headerVar)]];
             }
+            $components[] = $header;
         } elseif ($headerFormat === 'IMAGE') {
             if ($image === null) {
                 throw ValidationException::withMessages(['image' => ['Add the header image.']]);
             }
-            $file = $this->client->uploadMedia($image);
-            $payload['header_handle'] = [$file['file_handle']];
-            $payload['header_handle_file_url'] = $file['file_url'];
-            $payload['header_handle_file_name'] = $file['file_name'];
-            $mediaUrl = $file['file_url'];
+            $components[] = ['type' => 'HEADER', 'format' => 'IMAGE', 'example' => ['header_handle' => [$this->client->uploadMedia($image)]]];
+            // Meta's copy is only for review; each send points at Listee's own copy.
+            $path = $image->store('whatsapp', 'public');
+            $mediaUrl = Storage::disk('public')->url($path);
             $headerVar = ['source' => (string) ($data['headerVar']['source'] ?? 'template_image')];
+        }
+
+        $bodyComponent = ['type' => 'BODY', 'text' => $body];
+        if ($samples !== []) {
+            $bodyComponent['example'] = ['body_text' => [$samples]];
+        }
+        $components[] = $bodyComponent;
+
+        if (filled($data['footer'] ?? null)) {
+            $components[] = ['type' => 'FOOTER', 'text' => (string) $data['footer']];
         }
 
         $buttonVars = [];
         if ($buttons !== []) {
-            $quick = collect($buttons)->every(fn ($b) => ($b['type'] ?? '') === 'QUICK_REPLY');
-            $payload['button_type'] = $quick ? 'Quick Replies' : 'Call To Action';
-            $payload['buttons'] = array_map(fn ($b) => array_filter([
-                'type' => $b['type'],
-                'text' => $b['text'],
-                'url' => $b['type'] === 'URL' ? $b['url'] : null,
-                'phone_number' => $b['type'] === 'PHONE_NUMBER' ? $b['phone_number'] : null,
-            ]), $buttons);
+            $metaButtons = [];
             foreach ($buttons as $i => $b) {
-                if (($b['type'] ?? '') === 'URL' && WhatsAppTemplate::countVars($b['url'] ?? '') > 0) {
-                    $buttonVars[(string) $i] = (array) ($b['var'] ?? ['source' => 'shop_slug']);
-                    // Meta reviews a dynamic URL with one full example.
-                    $payload['button_text'] = str_replace('{{1}}', $this->sample($buttonVars[(string) $i]), (string) $b['url']);
+                $button = ['type' => $b['type'], 'text' => $b['text']];
+                if ($b['type'] === 'URL') {
+                    $button['url'] = $b['url'];
+                    if (WhatsAppTemplate::countVars($b['url'] ?? '') > 0) {
+                        $buttonVars[(string) $i] = (array) ($b['var'] ?? ['source' => 'shop_slug']);
+                        // Meta reviews a link that changes with one full example.
+                        $button['example'] = [str_replace('{{1}}', $this->sample($buttonVars[(string) $i]), (string) $b['url'])];
+                    }
+                } elseif ($b['type'] === 'PHONE_NUMBER') {
+                    $button['phone_number'] = $b['phone_number'];
                 }
+                $metaButtons[] = $button;
             }
+            $components[] = ['type' => 'BUTTONS', 'buttons' => $metaButtons];
         }
 
-        $created = $this->client->createTemplate($payload);
+        $created = $this->client->createTemplate([
+            'name' => $name,
+            'language' => $language,
+            'category' => $category === 'MARKETING' ? 'MARKETING' : 'UTILITY',
+            'components' => $components,
+        ]);
 
         return WhatsAppTemplate::create([
-            'name' => (string) ($created['name'] ?? $name),
-            'display_name' => (string) ($data['displayName'] ?? $created['display_name'] ?? $name),
-            'language' => (string) ($created['language'] ?? $language),
+            'name' => $name,
+            'display_name' => (string) ($data['displayName'] ?? $name),
+            'language' => $language,
             'category' => strtoupper((string) ($created['category'] ?? $category)),
             'header_format' => $headerFormat,
             'header' => $headerFormat === 'TEXT' ? (string) $data['header'] : null,
@@ -330,25 +358,62 @@ class WhatsAppTemplateService
             'body' => $body,
             'footer' => $data['footer'] ?? null,
             'buttons' => array_map(fn ($b) => Arr::except($b, ['var']), $buttons),
-            'samples' => $payload['body_text'],
+            'samples' => $samples,
             'variables' => [
                 'header' => $headerVar,
                 'body' => array_map(fn ($v) => $this->cleanVar($v), $bodyVars),
                 'buttons' => (object) array_map(fn ($v) => $this->cleanVar($v), $buttonVars),
             ],
             'for_shops' => $category === 'MARKETING' && ! empty($data['forShops']),
-            'status' => strtoupper((string) ($created['approval_status'] ?? 'WAITING')),
-            'interakt_id' => $created['id'] ?? null,
-            'wa_template_id' => isset($created['wa_template_id']) ? (string) $created['wa_template_id'] : null,
+            'status' => strtoupper((string) ($created['status'] ?? 'PENDING')),
+            'wa_template_id' => isset($created['id']) ? (string) $created['id'] : null,
             'source' => 'listee',
             'synced_at' => now(),
         ]);
     }
 
     /**
-     * Pull every template from Interakt: new ones appear here (OTP templates
-     * included), and approval status / content stay current. How variables
-     * are filled is kept unless the template's placeholders changed.
+     * A login-code (Authentication) template: Meta writes the words itself,
+     * with a "Copy code" button and a 10-minute expiry note.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function createOtp(string $name, string $language, array $data): WhatsAppTemplate
+    {
+        $created = $this->client->createTemplate([
+            'name' => $name,
+            'language' => $language,
+            'category' => 'AUTHENTICATION',
+            'components' => [
+                ['type' => 'BODY', 'add_security_recommendation' => true],
+                ['type' => 'FOOTER', 'code_expiration_minutes' => 10],
+                ['type' => 'BUTTONS', 'buttons' => [['type' => 'OTP', 'otp_type' => 'COPY_CODE', 'text' => 'Copy code']]],
+            ],
+        ]);
+
+        return WhatsAppTemplate::create([
+            'name' => $name,
+            'display_name' => (string) ($data['displayName'] ?? 'Login code'),
+            'language' => $language,
+            'category' => 'AUTHENTICATION',
+            'body' => self::OTP_BODY,
+            'footer' => 'This code expires in 10 minutes.',
+            'buttons' => [['type' => 'OTP', 'text' => 'Copy code']],
+            'samples' => ['482913'],
+            'variables' => ['header' => null, 'body' => [['source' => 'otp_code']], 'buttons' => (object) ['0' => ['source' => 'otp_code']]],
+            'for_shops' => false,
+            'status' => strtoupper((string) ($created['status'] ?? 'PENDING')),
+            'wa_template_id' => isset($created['id']) ? (string) $created['id'] : null,
+            'source' => 'listee',
+            'synced_at' => now(),
+        ]);
+    }
+
+    /**
+     * Pull every template from the WhatsApp account: new ones appear here
+     * (ones made in Meta's WhatsApp Manager too), and approval status /
+     * content stay current. How variables are filled is kept unless the
+     * template's placeholders changed.
      *
      * @return array{added: int, updated: int}
      */
@@ -363,32 +428,39 @@ class WhatsAppTemplateService
                 continue;
             }
             $language = (string) ($row['language'] ?? 'en');
+            $metaId = isset($row['id']) ? (string) $row['id'] : null;
             $template = WhatsAppTemplate::query()
-                ->when(! empty($row['id']), fn ($q) => $q->where('interakt_id', $row['id'])->orWhere(fn ($w) => $w->where('name', $name)->where('language', $language)))
-                ->when(empty($row['id']), fn ($q) => $q->where('name', $name)->where('language', $language))
+                ->where(fn ($q) => $q->where('name', $name)->where('language', $language))
+                ->when($metaId !== null, fn ($q) => $q->orWhere('wa_template_id', $metaId))
                 ->first();
 
-            $buttons = $this->decodeButtons($row['buttons'] ?? null);
-            $headerFormat = filled($row['header_format'] ?? null) ? strtoupper((string) $row['header_format']) : null;
+            $parts = collect((array) ($row['components'] ?? []))->keyBy(fn ($c) => strtoupper((string) ($c['type'] ?? '')));
+            $header = (array) ($parts['HEADER'] ?? []);
+            $headerFormat = filled($header['format'] ?? null) ? strtoupper((string) $header['format']) : null;
+            $category = strtoupper((string) ($row['category'] ?? 'UTILITY'));
+            $body = (string) ($parts['BODY']['text'] ?? ($category === 'AUTHENTICATION' ? self::OTP_BODY : ''));
+            $buttons = array_values(array_filter((array) ($parts['BUTTONS']['buttons'] ?? []), 'is_array'));
+            $exampleImage = $header['example']['header_handle'][0] ?? null;
+
             $fields = [
                 'name' => $name,
                 'language' => $language,
-                'category' => strtoupper((string) ($row['category'] ?? 'UTILITY')),
+                'category' => $category,
                 'header_format' => $headerFormat,
-                'header' => $row['header'] ?? null,
-                'header_media_url' => $row['header_handle_file_url'] ?? $template?->header_media_url,
-                'body' => (string) ($row['body'] ?? ''),
-                'footer' => $row['footer'] ?? null,
+                'header' => $headerFormat === 'TEXT' ? ($header['text'] ?? null) : null,
+                'header_media_url' => $template?->header_media_url ?: (is_string($exampleImage) && str_starts_with($exampleImage, 'https://') ? $exampleImage : null),
+                'body' => $body,
+                'footer' => $parts['FOOTER']['text'] ?? null,
                 'buttons' => $buttons,
-                'status' => strtoupper((string) ($row['approval_status'] ?? 'WAITING')),
-                'interakt_id' => $row['id'] ?? $template?->interakt_id,
-                'wa_template_id' => isset($row['wa_template_id']) ? (string) $row['wa_template_id'] : $template?->wa_template_id,
+                'status' => strtoupper((string) ($row['status'] ?? 'PENDING')),
+                'rejection_reason' => filled($row['rejected_reason'] ?? null) && strtoupper((string) $row['rejected_reason']) !== 'NONE' ? mb_substr((string) $row['rejected_reason'], 0, 500) : null,
+                'wa_template_id' => $metaId ?? $template?->wa_template_id,
                 'synced_at' => now(),
             ];
 
             if ($template === null) {
-                $fields['display_name'] = $row['display_name'] ?? $name;
-                $fields['source'] = 'interakt';
+                $fields['display_name'] = $name;
+                $fields['source'] = 'meta';
                 $fields['variables'] = $this->defaultVariables($fields);
                 WhatsAppTemplate::create($fields);
                 $added++;
@@ -399,9 +471,6 @@ class WhatsAppTemplateService
             $template->fill($fields);
             if (! $this->variablesFit($template)) {
                 $template->variables = $this->defaultVariables($fields);
-            }
-            if ($template->status === WhatsAppTemplate::APPROVED) {
-                $template->rejection_reason = null;
             }
             $template->save();
             $updated++;
@@ -469,7 +538,7 @@ class WhatsAppTemplateService
     }
 
     /**
-     * Fill the template's variables: the values Interakt's send call takes.
+     * Fill the template's variables: the values the send call takes.
      *
      * @param  array<string, string|null>  $context  source => value (customer_name, order_token…)
      * @param  array<string, string>  $typed  owner-typed values keyed "header" / "body.0" / "button.1"
@@ -583,19 +652,6 @@ class WhatsAppTemplateService
         ], fn ($v) => $v !== null && $v !== '');
     }
 
-    /** Interakt returns buttons as JSON inside a JSON string (sometimes twice). */
-    private function decodeButtons(mixed $raw): array
-    {
-        for ($i = 0; $i < 3 && is_string($raw); $i++) {
-            $raw = json_decode($raw, true);
-        }
-        if (! is_array($raw) || ! array_is_list($raw)) {
-            return [];
-        }
-
-        return array_values(array_filter($raw, 'is_array'));
-    }
-
     /** A sensible first mapping for a template that just arrived. */
     private function defaultVariables(array $t): array
     {
@@ -615,7 +671,8 @@ class WhatsAppTemplateService
         $buttons = [];
         foreach ((array) ($t['buttons'] ?? []) as $i => $b) {
             $type = strtoupper((string) ($b['type'] ?? ''));
-            if ($type === 'OTP' || ($isOtp && in_array($type, ['COPY_CODE', 'ONE_TAP'], true))) {
+            // Meta lists a login-code button as a URL ending in the code.
+            if ($type === 'OTP' || ($isOtp && in_array($type, ['COPY_CODE', 'ONE_TAP', 'URL'], true))) {
                 $buttons[(string) $i] = ['source' => 'otp_code'];
             } elseif ($type === 'URL' && WhatsAppTemplate::countVars($b['url'] ?? '') > 0) {
                 $buttons[(string) $i] = ['source' => 'shop_slug'];

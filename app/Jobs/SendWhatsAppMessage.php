@@ -22,13 +22,14 @@ class SendWhatsAppMessage implements ShouldQueue
         public readonly string $purpose,
         public readonly array $context,
         public readonly ?int $businessId = null,
+        public readonly ?string $ref = null,
     ) {}
 
     public function handle(WhatsAppSender $sender): void
     {
         $template = WhatsAppTemplate::find($this->templateId);
         if ($template !== null) {
-            $sender->send($template, $this->phone, $this->purpose, $this->context, businessId: $this->businessId);
+            $sender->send($template, $this->phone, $this->purpose, $this->context, businessId: $this->businessId, ref: $this->ref);
         }
     }
 }

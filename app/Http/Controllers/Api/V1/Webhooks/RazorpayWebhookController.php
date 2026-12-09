@@ -4,10 +4,13 @@ namespace App\Http\Controllers\Api\V1\Webhooks;
 
 use App\Http\Controllers\Controller;
 use App\Services\AiCreditService;
+use App\Services\CakeOrderService;
 use App\Services\OrderPaymentService;
+use App\Services\Payouts\RouteService;
 use App\Services\PersonalLinkService;
 use App\Services\RazorpayService;
 use App\Services\SubscriptionPaymentService;
+use App\Services\TableBookingService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -28,7 +31,9 @@ use Throwable;
  *    "process it anyway".
  *
  * Configure at Razorpay Dashboard → Settings → Webhooks with the events:
- * payment.captured, payment.failed, refund.created, refund.processed.
+ * payment.captured, payment.failed, refund.created, refund.processed — and for
+ * Route: transfer.processed, transfer.failed, product.route.under_review,
+ * product.route.needs_clarification, product.route.activated.
  */
 class RazorpayWebhookController extends Controller
 {
@@ -62,7 +67,11 @@ class RazorpayWebhookController extends Controller
             // order's payment must never reach the subscription handler: its
             // capture activates a plan, and an order has no plan -- it would log a
             // critical error and leave the order unreleased.
-            $result = $this->orderPayments->handleWebhook($payload);
+            // Route first: a transfer or a shop's account check is not a payment.
+            $result = app(RouteService::class)->handleWebhook($payload);
+            if ($result === 'not_ours') {
+                $result = $this->orderPayments->handleWebhook($payload);
+            }
             if ($result === 'not_ours') {
                 $result = $this->personalLinks->handleWebhook($payload);
             }
@@ -70,10 +79,10 @@ class RazorpayWebhookController extends Controller
                 $result = $this->aiCredits->handleWebhook($payload);
             }
             if ($result === 'not_ours') {
-                $result = app(\App\Services\TableBookingService::class)->handleWebhook($payload);
+                $result = app(TableBookingService::class)->handleWebhook($payload);
             }
             if ($result === 'not_ours') {
-                $result = app(\App\Services\CakeOrderService::class)->handleWebhook($payload);
+                $result = app(CakeOrderService::class)->handleWebhook($payload);
             }
             if ($result === 'not_ours') {
                 $result = $this->payments->handleWebhook($payload);

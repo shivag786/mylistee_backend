@@ -122,7 +122,7 @@ class RazorpayService
      * on WhatsApp, SMS or email), no Checkout or sign-in needed.
      *
      * @param  array<string, mixed>  $payload  amount (paise), description, customer, notify, notes, …
-     * @return array<string, mixed>  The raw link: id (plink_…), short_url, status.
+     * @return array<string, mixed> The raw link: id (plink_…), short_url, status.
      */
     public function createPaymentLink(array $payload): array
     {
@@ -147,14 +147,86 @@ class RazorpayService
      * @param  array<string, string>  $notes
      * @return array<string, mixed> The raw Razorpay refund.
      */
-    public function refund(string $paymentId, ?int $amountPaise = null, array $notes = []): array
+    public function refund(string $paymentId, ?int $amountPaise = null, array $notes = [], bool $reverseTransfers = false): array
     {
         $payload = ['speed' => 'normal', 'notes' => $notes];
         if ($amountPaise !== null) {
             $payload['amount'] = $amountPaise;
         }
+        if ($reverseTransfers) {
+            // Route: take the shop's share back from its linked account first.
+            $payload['reverse_all'] = true;
+        }
 
         return $this->request('post', "payments/{$paymentId}/refund", $payload);
+    }
+
+    /*
+     * Route — a linked account per shop, so its share of a customer's payment
+     * goes straight to the shop's bank. Accounts and their product settings
+     * live on the v2 API; transfers on v1.
+     */
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed> Includes id (acc_…) and status.
+     */
+    public function createLinkedAccount(array $payload): array
+    {
+        return $this->request('post', 'accounts', $payload, 'v2');
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed> Includes id (sth_…).
+     */
+    public function createStakeholder(string $accountId, array $payload): array
+    {
+        return $this->request('post', "accounts/{$accountId}/stakeholders", $payload, 'v2');
+    }
+
+    /** @return array<string, mixed>  Includes id (acc_prd_…), activation_status and requirements. */
+    public function requestRouteProduct(string $accountId): array
+    {
+        return $this->request('post', "accounts/{$accountId}/products", ['product_name' => 'route', 'tnc_accepted' => true], 'v2');
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload  settlements {account_number, ifsc_code, beneficiary_name}
+     * @return array<string, mixed>
+     */
+    public function updateRouteProduct(string $accountId, string $productId, array $payload): array
+    {
+        return $this->request('patch', "accounts/{$accountId}/products/{$productId}", $payload + ['tnc_accepted' => true], 'v2');
+    }
+
+    /** @return array<string, mixed> */
+    public function fetchRouteProduct(string $accountId, string $productId): array
+    {
+        return $this->request('get', "accounts/{$accountId}/products/{$productId}", [], 'v2');
+    }
+
+    /**
+     * Send part of a captured payment to a linked account.
+     *
+     * @param  array<string, mixed>  $transfer  account, amount (paise), currency, notes, on_hold
+     * @return array<string, mixed> The transfer (trf_…).
+     */
+    public function transferPayment(string $paymentId, array $transfer): array
+    {
+        $result = $this->request('post', "payments/{$paymentId}/transfers", ['transfers' => [$transfer]]);
+
+        return (array) ($result['items'][0] ?? $result);
+    }
+
+    /**
+     * Hold a transfer's settlement to the shop, or let it go.
+     *
+     * @return array<string, mixed>
+     */
+    public function setTransferHold(string $transferId, bool $hold): array
+    {
+        return $this->request('patch', "transfers/{$transferId}", ['on_hold' => $hold]);
     }
 
     /**
@@ -205,13 +277,17 @@ class RazorpayService
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
-    private function request(string $method, string $path, array $payload = []): array
+    private function request(string $method, string $path, array $payload = [], string $version = 'v1'): array
     {
         if (! $this->isConfigured()) {
             throw new RuntimeException('Razorpay is not configured. Add the keys in Admin > Settings, or set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.');
         }
 
-        $url = rtrim((string) config('razorpay.base_url'), '/')."/{$path}";
+        $base = rtrim((string) config('razorpay.base_url'), '/');
+        if ($version !== 'v1') {
+            $base = preg_replace('#/v1$#', '/'.$version, $base) ?? $base;
+        }
+        $url = "{$base}/{$path}";
 
         $response = $this->client()->{$method}($url, $payload);
 

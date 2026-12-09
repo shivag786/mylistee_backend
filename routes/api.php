@@ -216,6 +216,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
         Route::post('cake-orders/{uuid}/confirm', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'confirm'])->name('cake-orders.confirm');
         Route::post('cake-orders/{uuid}/cancel', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'cancel'])->name('cake-orders.cancel');
         Route::post('cake-orders/{uuid}/react', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'react'])->middleware('throttle:10,1')->name('cake-orders.react');
+        // Numbers on the Orders | Cakes | Table bookings tabs.
+        Route::get('my/order-counts', \App\Http\Controllers\Api\V1\MyOrderCountsController::class)->name('my.order-counts');
 
         Route::post('spinner/spin', [SpinnerController::class, 'spin'])
             ->middleware('throttle:30,1')
@@ -381,6 +383,12 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
 
             // Personal link — store mode, free and never expiring: just a switch.
             Route::get('personal-link', [\App\Http\Controllers\Api\V1\Business\PersonalLinkController::class, 'show'])->name('personal-link.show');
+            // Bank account for direct payouts (Razorpay Route). Owner only.
+            Route::get('payout-account', [\App\Http\Controllers\Api\V1\Business\PayoutAccountController::class, 'show'])->name('payout-account.show');
+            Route::post('payout-account', [\App\Http\Controllers\Api\V1\Business\PayoutAccountController::class, 'store'])
+                ->middleware('throttle:6,1')->name('payout-account.store');
+            Route::post('payout-account/refresh', [\App\Http\Controllers\Api\V1\Business\PayoutAccountController::class, 'refresh'])
+                ->middleware('throttle:10,1')->name('payout-account.refresh');
             Route::put('personal-link', [\App\Http\Controllers\Api\V1\Business\PersonalLinkController::class, 'update'])->name('personal-link.update');
 
             Route::post('gallery', [BusinessGalleryController::class, 'store'])->name('gallery.store');
@@ -712,6 +720,14 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::put('settings', [SettingController::class, 'update'])->name('settings.update');
 
             // WhatsApp through Meta's Cloud API: connection, wallet, templates, automatic messages, message log.
+            // Shop payouts (Razorpay Route).
+            Route::prefix('payouts')->name('payouts.')->controller(\App\Http\Controllers\Api\V1\Admin\PayoutController::class)->group(function (): void {
+                Route::get('/', 'index')->name('index');
+                Route::put('settings', 'settings')->name('settings');
+                Route::post('accounts/{business}/refresh', 'refreshAccount')->whereNumber('business')->name('accounts.refresh');
+                Route::post('transfers/{uuid}/retry', 'retry')->name('transfers.retry');
+                Route::post('transfers/{uuid}/release', 'release')->name('transfers.release');
+            });
             Route::prefix('whatsapp')->name('whatsapp.')->controller(\App\Http\Controllers\Api\V1\Admin\WhatsAppController::class)->group(function (): void {
                 Route::get('/', 'show')->name('show');
                 Route::put('/', 'update')->name('update');

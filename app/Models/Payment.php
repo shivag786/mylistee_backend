@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Enums\PaymentStatus;
+use App\Services\SubscriptionPaymentService;
+use Database\Factories\PaymentFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -11,12 +13,12 @@ use Illuminate\Support\Str;
 
 /**
  * A Razorpay payment attempt for a business plan. Written by
- * {@see \App\Services\SubscriptionPaymentService} — nothing else should mutate it,
+ * {@see SubscriptionPaymentService} — nothing else should mutate it,
  * because the money state here decides whether a plan goes live.
  */
 class Payment extends Model
 {
-    /** @use HasFactory<\Database\Factories\PaymentFactory> */
+    /** @use HasFactory<PaymentFactory> */
     use HasFactory;
 
     protected $fillable = [
@@ -26,12 +28,19 @@ class Payment extends Model
         'subscription_id',
         'order_id',
         'table_booking_id',
+        'cake_order_id',
         'purpose',
         'created_by',
         'gateway',
         'gateway_order_id',
         'gateway_payment_id',
         'gateway_signature',
+        'transfer_id',
+        'transfer_status',
+        'transfer_amount',
+        'transfer_on_hold',
+        'transfer_error',
+        'transferred_at',
         'receipt',
         'status',
         'amount',
@@ -58,6 +67,9 @@ class Payment extends Model
             'paid_at' => 'datetime',
             'failed_at' => 'datetime',
             'refunded_at' => 'datetime',
+            'transfer_amount' => 'decimal:2',
+            'transfer_on_hold' => 'boolean',
+            'transferred_at' => 'datetime',
         ];
     }
 

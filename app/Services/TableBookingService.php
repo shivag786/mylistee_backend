@@ -11,6 +11,7 @@ use App\Models\BusinessTable;
 use App\Models\Payment;
 use App\Models\TableBooking;
 use App\Models\User;
+use App\Services\Payouts\RouteService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -37,7 +38,7 @@ class TableBookingService
     }
 
     /* ------------------------------------------------------------ */
-    /* Floor plan                                                   */
+    /* Floor plan */
     /* ------------------------------------------------------------ */
 
     /**
@@ -151,7 +152,7 @@ class TableBookingService
     }
 
     /* ------------------------------------------------------------ */
-    /* Availability                                                 */
+    /* Availability */
     /* ------------------------------------------------------------ */
 
     /** Opening window for a local date, from the booking settings or the shop hours. */
@@ -235,7 +236,7 @@ class TableBookingService
     }
 
     /* ------------------------------------------------------------ */
-    /* Booking                                                      */
+    /* Booking */
     /* ------------------------------------------------------------ */
 
     /**
@@ -289,7 +290,8 @@ class TableBookingService
             default => 0.0,
         };
         $advance = round(max(0, $advance), 2);
-        $payOnline = ! $byShop && $advance > 0 && $this->razorpay->isConfigured();
+        $payOnline = ! $byShop && $advance > 0 && $this->razorpay->isConfigured()
+            && app(RouteService::class)->onlineAllowed($business);
 
         $booking = DB::transaction(function () use ($business, $customer, $data, $source, $actor, $s, $guests, $start, $end, $addons, $addonsTotal, $advance, $payOnline, $byShop) {
             // Lock the chosen tables so two people can never book the same one.
@@ -405,6 +407,7 @@ class TableBookingService
                 'gateway_signature' => $signature,
                 'status' => PaymentStatus::Captured,
             ])->save();
+            app(RouteService::class)->afterCapture($payment, (float) $payment->amount);
 
             $auto = $booking->business->bookingSettings()->auto_confirm;
             // Paid in time, or after the hold ran out but the tables are still free.
@@ -454,6 +457,7 @@ class TableBookingService
         }
         DB::transaction(function () use ($payment, $entity, $booking): void {
             $payment->forceFill(['gateway_payment_id' => (string) ($entity['id'] ?? ''), 'status' => PaymentStatus::Captured])->save();
+            app(RouteService::class)->afterCapture($payment, (float) $payment->amount);
             $auto = $booking->business->bookingSettings()->auto_confirm;
             $booking->forceFill([
                 'advance_status' => 'paid',
@@ -582,8 +586,9 @@ class TableBookingService
         $payment = Payment::where('table_booking_id', $booking->id)->where('status', PaymentStatus::Captured)->latest('id')->first();
         try {
             if ($payment?->gateway_payment_id) {
-                $this->razorpay->refund($payment->gateway_payment_id, (int) $payment->amount_paise, ['booking' => $booking->code]);
+                $this->razorpay->refund($payment->gateway_payment_id, (int) $payment->amount_paise, ['booking' => $booking->code], app(RouteService::class)->reverses($payment));
                 $payment->forceFill(['status' => PaymentStatus::Refunded])->save();
+                app(RouteService::class)->refunded($payment);
             }
             $booking->forceFill(['advance_status' => 'refunded'])->save();
         } catch (\Throwable $e) {
@@ -592,7 +597,7 @@ class TableBookingService
     }
 
     /* ------------------------------------------------------------ */
-    /* Output                                                       */
+    /* Output */
     /* ------------------------------------------------------------ */
 
     /** @return array<string, mixed> */

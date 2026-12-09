@@ -27,7 +27,7 @@ class CakeOrder extends Model
     public const FOR_WHOM = ['girl', 'boy', 'woman', 'man', 'couple', 'family', 'anyone'];
 
     protected $fillable = [
-        'number', 'business_id', 'customer_id', 'design_id', 'design_name', 'name', 'phone', 'occasion', 'for_whom',
+        'number', 'kind', 'people', 'balance_paid_at', 'business_id', 'customer_id', 'design_id', 'design_name', 'name', 'phone', 'occasion', 'for_whom',
         'age', 'flavour', 'weight', 'eggless', 'style', 'shape', 'extras', 'message', 'print_photo_path', 'photos',
         'note', 'fulfilment', 'address', 'due_date', 'slot', 'due_at', 'breakdown', 'estimate', 'price',
         'delivery_fee', 'price_changed', 'advance_amount', 'advance_status', 'advance_method', 'balance_method',
@@ -40,6 +40,8 @@ class CakeOrder extends Model
         return [
             'age' => 'integer',
             'weight' => 'float',
+            'people' => 'integer',
+            'balance_paid_at' => 'datetime',
             'eggless' => 'boolean',
             'extras' => 'array',
             'photos' => 'array',
@@ -80,6 +82,9 @@ class CakeOrder extends Model
 
     public function balance(): float
     {
+        if ($this->balance_paid_at !== null) {
+            return 0.0;
+        }
         $paid = $this->advance_status === 'paid' ? $this->advance_amount : 0;
 
         return round(max(0, $this->total() - $paid), 2);

@@ -10,6 +10,7 @@ use App\Services\CakeOrderService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
 /**
@@ -42,7 +43,7 @@ class CakeOrderController extends Controller
                 'slug' => $business->slug,
                 'name' => $business->name,
                 'phone' => $business->phone,
-                'logoUrl' => $business->logo_path ? \Illuminate\Support\Facades\Storage::disk('public')->url($business->logo_path) : null,
+                'logoUrl' => $business->logo_path ? Storage::disk('public')->url($business->logo_path) : null,
             ],
             'open' => $open,
             'settings' => $open ? $this->cakes->presentSettings($s) : null,
@@ -57,12 +58,15 @@ class CakeOrderController extends Controller
     {
         $business = $this->shop($slug);
         $v = $request->validate([
+            // quick: just a photo and/or a note — the shop sends the price.
+            'mode' => ['nullable', Rule::in(['design', 'quick'])],
             'designId' => ['nullable', 'string', 'max:40'],
             'occasion' => ['nullable', Rule::in(CakeOrder::OCCASIONS)],
             'forWhom' => ['nullable', Rule::in(CakeOrder::FOR_WHOM)],
             'age' => ['nullable', 'integer', 'min:1', 'max:120'],
-            'flavour' => ['required', 'string', 'max:60'],
-            'weight' => ['required', 'numeric', 'min:0.25', 'max:50'],
+            'flavour' => ['required_unless:mode,quick', 'nullable', 'string', 'max:60'],
+            'weight' => ['required_unless:mode,quick', 'nullable', 'numeric', 'min:0.25', 'max:50'],
+            'people' => ['nullable', 'integer', 'min:1', 'max:500'],
             'eggless' => ['nullable', 'boolean'],
             'style' => ['nullable', 'string', 'max:40'],
             'shape' => ['nullable', 'string', 'max:40'],
@@ -85,6 +89,8 @@ class CakeOrderController extends Controller
             'photos.*.image' => 'Each photo must be a picture (JPG, PNG or WebP).',
             'photos.*.max' => 'Each photo can be up to 10 MB.',
             'photos.max' => 'Add up to 3 photos.',
+            'flavour.required_unless' => 'Pick a flavour.',
+            'weight.required_unless' => 'Pick a size.',
         ]);
         // Multipart sends everything as text: read the yes/no and the list properly.
         $v['eggless'] = $request->boolean('eggless');
@@ -122,7 +128,9 @@ class CakeOrderController extends Controller
 
     public function pay(Request $request, string $uuid): JsonResponse
     {
-        return ApiResponse::success(['checkout' => $this->cakes->checkout($this->mine($request, $uuid))], 'Checkout.');
+        $part = $request->validate(['part' => ['nullable', Rule::in(['advance', 'balance'])]])['part'] ?? 'advance';
+
+        return ApiResponse::success(['checkout' => $this->cakes->checkout($this->mine($request, $uuid), $part)], 'Checkout.');
     }
 
     public function verify(Request $request, string $uuid): JsonResponse
@@ -134,7 +142,7 @@ class CakeOrderController extends Controller
         ]);
         $order = $this->cakes->verify($this->mine($request, $uuid), $v['razorpayOrderId'], $v['razorpayPaymentId'], $v['razorpaySignature']);
 
-        return ApiResponse::success($this->cakes->present($order), 'Advance paid. Your cake is booked.');
+        return ApiResponse::success($this->cakes->present($order), 'Payment received. Thank you!');
     }
 
     public function confirm(Request $request, string $uuid): JsonResponse

@@ -10,6 +10,8 @@ use App\Models\CakeDesign;
 use App\Models\CakeOrder;
 use App\Models\Payment;
 use App\Models\User;
+use App\Services\Payouts\RouteService;
+use App\Services\Payouts\RouteSettings;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -40,7 +42,7 @@ class CakeOrderService
     }
 
     /* ------------------------------------------------------------ */
-    /* Settings, designs, days                                      */
+    /* Settings, designs, days */
     /* ------------------------------------------------------------ */
 
     /** @return array<string, mixed> */
@@ -152,7 +154,7 @@ class CakeOrderService
     }
 
     /* ------------------------------------------------------------ */
-    /* Price                                                        */
+    /* Price */
     /* ------------------------------------------------------------ */
 
     /**
@@ -208,22 +210,9 @@ class CakeOrderService
             $lines[] = ['label' => $item['name'].($qty > 1 ? " × {$qty}" : ''), 'amount' => round($item['price'] * $qty, 2)];
         }
 
-        $fee = 0.0;
-        $fulfilment = $data['fulfilment'] ?? 'pickup';
-        if ($fulfilment === 'delivery') {
-            $s->delivery || $fail('fulfilment', 'This shop does not deliver cakes.');
-            $fee = (float) $s->delivery_fee;
-            if ($fee > 0) {
-                $lines[] = ['label' => 'Delivery', 'amount' => $fee];
-            }
-        } elseif ($fulfilment === 'midnight') {
-            $s->midnight || $fail('fulfilment', 'This shop does not do midnight delivery.');
-            $fee = (float) $s->midnight_fee;
-            if ($fee > 0) {
-                $lines[] = ['label' => 'Midnight delivery', 'amount' => $fee];
-            }
-        } elseif (! $s->pickup) {
-            $fail('fulfilment', 'This shop only delivers cakes.');
+        ['fee' => $fee, 'line' => $feeLine] = $this->fulfilmentFee($s, (string) ($data['fulfilment'] ?? 'pickup'));
+        if ($feeLine !== null) {
+            $lines[] = $feeLine;
         }
 
         $slow = ($style['slow'] ?? false) || ($shape && mb_strtolower($shape['name']) === 'two-tier');
@@ -238,6 +227,31 @@ class CakeOrderService
             'shape' => $shape['name'] ?? null,
             'extras' => $extras,
         ];
+    }
+
+    /**
+     * Pickup, delivery or midnight: is it on offer, and what does it cost?
+     *
+     * @return array{fee: float, line: ?array{label: string, amount: float}}
+     */
+    private function fulfilmentFee(BusinessCakeSetting $s, string $fulfilment): array
+    {
+        $fail = fn (string $msg) => throw ValidationException::withMessages(['fulfilment' => [$msg]]);
+        if ($fulfilment === 'delivery') {
+            $s->delivery || $fail('This shop does not deliver cakes.');
+            $fee = (float) $s->delivery_fee;
+
+            return ['fee' => $fee, 'line' => $fee > 0 ? ['label' => 'Delivery', 'amount' => $fee] : null];
+        }
+        if ($fulfilment === 'midnight') {
+            $s->midnight || $fail('This shop does not do midnight delivery.');
+            $fee = (float) $s->midnight_fee;
+
+            return ['fee' => $fee, 'line' => $fee > 0 ? ['label' => 'Midnight delivery', 'amount' => $fee] : null];
+        }
+        $s->pickup || $fail('This shop only delivers cakes.');
+
+        return ['fee' => 0.0, 'line' => null];
     }
 
     /** Start of a slot on a date, in the shop's time zone. */
@@ -275,7 +289,7 @@ class CakeOrderService
     }
 
     /* ------------------------------------------------------------ */
-    /* Customer                                                     */
+    /* Customer */
     /* ------------------------------------------------------------ */
 
     /**
@@ -290,14 +304,29 @@ class CakeOrderService
         if (! $s->enabled || ! $business->customCakesAvailable()) {
             throw ValidationException::withMessages(['flavour' => ['This shop is not taking custom cake orders right now.']]);
         }
-        $design = filled($data['designId'] ?? null)
+        // Quick order: a photo and/or a note, the day and pickup or delivery —
+        // the shop works out the rest and sends the price.
+        $quick = ($data['mode'] ?? 'design') === 'quick';
+        $design = ! $quick && filled($data['designId'] ?? null)
             ? CakeDesign::where('business_id', $business->id)->where('uuid', $data['designId'])->where('active', true)->first()
             : null;
-        if (filled($data['designId'] ?? null) && $design === null) {
+        if (! $quick && filled($data['designId'] ?? null) && $design === null) {
             throw ValidationException::withMessages(['designId' => ['This design is no longer available. Please pick another.']]);
         }
-        $priced = $this->price($s, $data, $design);
-        $fulfilment = $data['fulfilment'] ?? 'pickup';
+        $fulfilment = (string) ($data['fulfilment'] ?? 'pickup');
+        if ($quick) {
+            if (count($photos) === 0 && mb_strlen(trim((string) ($data['note'] ?? ''))) < 3) {
+                throw ValidationException::withMessages(['note' => ['Add a photo of the cake or write what you want.']]);
+            }
+            ['fee' => $fee, 'line' => $feeLine] = $this->fulfilmentFee($s, $fulfilment);
+            $priced = [
+                'breakdown' => $feeLine ? [$feeLine] : [], 'estimate' => 0.0, 'deliveryFee' => $fee,
+                'leadHours' => $s->lead_hours, 'flavour' => null, 'style' => null, 'shape' => null, 'extras' => [],
+            ];
+            $printPhoto = null;
+        } else {
+            $priced = $this->price($s, $data, $design);
+        }
         if ($fulfilment !== 'pickup' && blank($data['address'] ?? null)) {
             throw ValidationException::withMessages(['address' => ['Add the delivery address.']]);
         }
@@ -314,11 +343,12 @@ class CakeOrderService
         $stored = array_map(fn (UploadedFile $f) => $this->images->storeWithThumb($f, $dir), array_slice($photos, 0, 3));
         $print = $printPhoto ? $this->images->storeWithThumb($printPhoto, $dir, 1600, 400) : null;
 
-        $order = DB::transaction(function () use ($business, $customer, $data, $design, $priced, $fulfilment, $message, $start, $stored, $print, $source) {
+        $order = DB::transaction(function () use ($business, $customer, $data, $design, $priced, $fulfilment, $message, $start, $stored, $print, $source, $quick, $s) {
             $number = (int) CakeOrder::where('business_id', $business->id)->lockForUpdate()->max('number');
 
             return CakeOrder::create([
                 'number' => max(100, $number) + 1,
+                'kind' => $quick ? 'quick' : 'design',
                 'business_id' => $business->id,
                 'customer_id' => $customer->id,
                 'design_id' => $design?->id,
@@ -329,8 +359,9 @@ class CakeOrderService
                 'for_whom' => in_array($data['forWhom'] ?? null, CakeOrder::FOR_WHOM, true) ? $data['forWhom'] : null,
                 'age' => isset($data['age']) && $data['age'] !== '' ? max(1, min(120, (int) $data['age'])) : null,
                 'flavour' => $priced['flavour'],
-                'weight' => round((float) $data['weight'], 2),
-                'eggless' => ! empty($data['eggless']),
+                'weight' => $quick ? null : round((float) $data['weight'], 2),
+                'people' => isset($data['people']) && $data['people'] !== '' ? max(1, min(500, (int) $data['people'])) : null,
+                'eggless' => ! empty($data['eggless']) && (! $quick || $s->eggless),
                 'style' => $priced['style'],
                 'shape' => $priced['shape'],
                 'extras' => $priced['extras'] ?: null,
@@ -352,7 +383,7 @@ class CakeOrderService
         });
 
         $this->alert($order, 'New cake order · '.$order->name,
-            $this->summary($order).' · '.$this->when($order).' · '.OwnerAlertService::money($order->estimate).' — accept or decline in Cake orders.', 'warning');
+            $this->summary($order).' · '.$this->when($order).' · '.($quick ? 'set your price' : OwnerAlertService::money($order->estimate)).' — accept or decline in Cake orders.', 'warning');
 
         return $order->fresh('business');
     }
@@ -384,6 +415,7 @@ class CakeOrderService
         $free = $this->freeCancel($order);
         $order->forceFill(['status' => 'cancelled', 'reason' => 'Cancelled by customer'])->save();
         $this->settleAdvance($order, $free);
+        $this->refundBalance($order);
         $this->alert($order, 'Cake order cancelled · '.$order->code(), $order->name.' · '.$this->when($order)
             .($order->advance_status === 'return' ? ' · Give back the '.OwnerAlertService::money($order->advance_amount).' advance.' : ''), 'info');
 
@@ -412,7 +444,7 @@ class CakeOrderService
     }
 
     /* ------------------------------------------------------------ */
-    /* Shop                                                         */
+    /* Shop */
     /* ------------------------------------------------------------ */
 
     /**
@@ -456,6 +488,13 @@ class CakeOrderService
                 };
                 $changed = abs($price - $order->estimate) >= 1;
                 $confirmed = $advance <= 0 && ! $changed;
+                // A quick (photo + note) order: the shop notes what it will make.
+                if (filled($data['flavour'] ?? null)) {
+                    $order->flavour = mb_substr(trim((string) $data['flavour']), 0, 60);
+                }
+                if (isset($data['weight']) && (float) $data['weight'] > 0) {
+                    $order->weight = round(min(50, max(0.25, (float) $data['weight'])), 2);
+                }
                 $order->forceFill([
                     'price' => $price,
                     'price_changed' => $changed,
@@ -497,20 +536,30 @@ class CakeOrderService
 
             case 'ready':
                 $order->forceFill(['status' => 'ready', 'ready_at' => now()])->save();
+                $due = $order->balance() > 0
+                    ? ' Balance '.OwnerAlertService::money($order->balance()).'.'.($this->onlineAdvance($order->business) ? ' Pay it in the app and skip the wait.' : '')
+                    : '';
                 $this->tell($order, 'Your cake is ready 🎉', $order->fulfilment === 'pickup'
-                    ? 'Pick it up '.$this->when($order).'. Balance '.OwnerAlertService::money($order->balance()).'.'
-                    : 'It will reach you '.$this->when($order).'. Balance '.OwnerAlertService::money($order->balance()).'.');
+                    ? 'Pick it up '.$this->when($order).'.'.$due
+                    : 'It will reach you '.$this->when($order).'.'.$due);
                 break;
 
             case 'complete':
                 $method = in_array($data['method'] ?? null, ['cash', 'upi', 'card', 'online'], true) ? $data['method'] : 'cash';
-                $order->forceFill(['status' => 'completed', 'completed_at' => now(), 'balance_method' => $order->balance() > 0 ? $method : null])->save();
+                $order->forceFill([
+                    'status' => 'completed',
+                    'completed_at' => now(),
+                    'balance_method' => $order->balance_paid_at !== null ? 'online' : ($order->balance() > 0 ? $method : null),
+                ])->save();
+                // The cake is handed over: held money goes on to the shop.
+                $this->releaseHolds($order);
                 $this->tell($order, 'Enjoy your cake! 🎂', 'Thank you for ordering from '.$order->business->name.'.');
                 break;
 
             case 'cancel':
                 $order->forceFill(['status' => 'cancelled', 'reason' => mb_substr((string) ($data['reason'] ?? 'Cancelled by the shop'), 0, 200)])->save();
                 $this->settleAdvance($order, true);
+                $this->refundBalance($order);
                 $this->tell($order, 'Cake order cancelled · '.$order->business->name, $order->reason.($order->advance_status === 'refunded' ? ' Your advance is being refunded.' : ''));
                 break;
         }
@@ -549,6 +598,8 @@ class CakeOrderService
         }
         if (! $free) {
             $order->forceFill(['advance_status' => 'kept'])->save();
+            // The advance is the shop's to keep: let it go to the shop.
+            $this->releaseHolds($order, 'cake_order');
 
             return;
         }
@@ -558,11 +609,13 @@ class CakeOrderService
 
             return;
         }
-        $payment = Payment::where('cake_order_id', $order->id)->where('status', PaymentStatus::Captured)->latest('id')->first();
+        $payment = $this->cakePayment($order, 'cake_order');
         try {
             if ($payment?->gateway_payment_id) {
-                $this->razorpay->refund($payment->gateway_payment_id, (int) $payment->amount_paise, ['cake_order' => $order->uuid]);
+                $route = app(RouteService::class);
+                $this->razorpay->refund($payment->gateway_payment_id, (int) $payment->amount_paise, ['cake_order' => $order->uuid], $route->reverses($payment));
                 $payment->forceFill(['status' => PaymentStatus::Refunded])->save();
+                $route->refunded($payment);
             }
             $order->forceFill(['advance_status' => 'refunded'])->save();
         } catch (\Throwable $e) {
@@ -570,33 +623,82 @@ class CakeOrderService
         }
     }
 
+    /** A cancelled cake whose balance was paid online: all of it goes back. */
+    private function refundBalance(CakeOrder $order): void
+    {
+        if ($order->balance_paid_at === null || $order->balance_method === 'refunded') {
+            return;
+        }
+        $payment = $this->cakePayment($order, 'cake_balance');
+        try {
+            if ($payment?->gateway_payment_id) {
+                $route = app(RouteService::class);
+                $this->razorpay->refund($payment->gateway_payment_id, (int) $payment->amount_paise, ['cake_order' => $order->uuid, 'part' => 'balance'], $route->reverses($payment));
+                $payment->forceFill(['status' => PaymentStatus::Refunded])->save();
+                $route->refunded($payment);
+            }
+            $order->forceFill(['balance_method' => 'refunded'])->save();
+        } catch (\Throwable $e) {
+            Log::error('Cake balance refund failed', ['order' => $order->id, 'error' => $e->getMessage()]);
+        }
+    }
+
+    private function cakePayment(CakeOrder $order, string $purpose): ?Payment
+    {
+        return Payment::where('cake_order_id', $order->id)->where('purpose', $purpose)
+            ->where('status', PaymentStatus::Captured)->latest('id')->first();
+    }
+
+    /** Let the shop have cake money that was held (Route). */
+    private function releaseHolds(CakeOrder $order, ?string $purpose = null): void
+    {
+        $route = app(RouteService::class);
+        Payment::where('cake_order_id', $order->id)->where('status', PaymentStatus::Captured)->where('transfer_on_hold', true)
+            ->when($purpose, fn ($q) => $q->where('purpose', $purpose))->get()
+            ->each(fn (Payment $p) => $route->release($p));
+    }
+
     /* ------------------------------------------------------------ */
-    /* Online advance                                               */
+    /* Online advance */
     /* ------------------------------------------------------------ */
 
-    /** @return array<string, mixed> */
-    public function checkout(CakeOrder $order): array
+    /**
+     * Open Checkout for the advance, or (once the cake is booked) the balance.
+     *
+     * @return array<string, mixed>
+     */
+    public function checkout(CakeOrder $order, string $part = 'advance'): array
     {
         $order->loadMissing('business', 'customer');
-        if ($order->status !== 'accepted' || $order->advance_status !== 'due' || ! $this->onlineAdvance($order->business)) {
-            throw ValidationException::withMessages(['status' => ['There is no advance to pay online for this order.']]);
+        $balance = $part === 'balance';
+        if ($balance) {
+            if (! $this->canPayBalance($order) || ! $this->onlineAdvance($order->business)) {
+                throw ValidationException::withMessages(['status' => ['There is no balance to pay online for this order.']]);
+            }
+            $amount = $order->balance();
+        } else {
+            if ($order->status !== 'accepted' || $order->advance_status !== 'due' || ! $this->onlineAdvance($order->business)) {
+                throw ValidationException::withMessages(['status' => ['There is no advance to pay online for this order.']]);
+            }
+            $amount = (float) $order->advance_amount;
         }
-        $paise = $this->razorpay->toPaise($order->advance_amount);
-        $remote = $this->razorpay->createOrder($paise, 'INR', 'cake_'.$order->business_id.'_'.$order->number, [
-            'purpose' => 'cake_order',
+        $purpose = $balance ? 'cake_balance' : 'cake_order';
+        $paise = $this->razorpay->toPaise($amount);
+        $remote = $this->razorpay->createOrder($paise, 'INR', 'cake_'.$order->business_id.'_'.$order->number.($balance ? '_bal' : ''), [
+            'purpose' => $purpose,
             'cake_order_uuid' => (string) $order->uuid,
             'business_id' => (string) $order->business_id,
         ]);
         Payment::create([
             'business_id' => $order->business_id,
             'cake_order_id' => $order->id,
-            'purpose' => 'cake_order',
+            'purpose' => $purpose,
             'created_by' => $order->customer_id,
             'gateway' => 'razorpay',
             'gateway_order_id' => (string) $remote['id'],
             'receipt' => (string) ($remote['receipt'] ?? ''),
             'status' => PaymentStatus::Created,
-            'amount' => $order->advance_amount,
+            'amount' => $amount,
             'amount_paise' => $paise,
             'currency' => 'INR',
         ]);
@@ -608,7 +710,7 @@ class CakeOrderService
             'amount' => $paise,
             'currency' => 'INR',
             'name' => (string) ($order->business?->name ?? 'Listee'),
-            'description' => 'Cake advance · '.$order->code(),
+            'description' => ($balance ? 'Cake balance · ' : 'Cake advance · ').$order->code(),
             'logo' => $config['logo'] ?? null,
             'themeColor' => $config['theme_color'] ?? null,
             'prefill' => array_filter(['name' => $order->name, 'contact' => $order->phone, 'email' => $order->customer?->email]),
@@ -632,14 +734,34 @@ class CakeOrderService
             if (($remote['order_id'] ?? null) !== $orderId || (int) ($remote['amount'] ?? 0) !== (int) $payment->amount_paise) {
                 throw ValidationException::withMessages(['razorpayPaymentId' => ['This payment does not match the order.']]);
             }
-            $payment->forceFill(['gateway_payment_id' => $paymentId, 'gateway_signature' => $signature, 'status' => PaymentStatus::Captured])->save();
-            $this->markAdvancePaid($order);
+            $payment->forceFill(['gateway_payment_id' => $paymentId, 'gateway_signature' => $signature, 'status' => PaymentStatus::Captured, 'paid_at' => now()])->save();
+            $this->markPaid($order, $payment);
 
             return $order;
         });
-        $this->announcePaid($order);
+        $paid = Payment::where('cake_order_id', $order->id)->where('gateway_order_id', $orderId)->first();
+        $this->announcePaid($order->fresh('business'), $paid?->purpose === 'cake_balance');
 
         return $order->fresh('business');
+    }
+
+    /** Can the customer pay what is left online now? */
+    public function canPayBalance(CakeOrder $order): bool
+    {
+        return in_array($order->status, ['confirmed', 'making', 'ready'], true)
+            && $order->balance_paid_at === null && $order->balance() >= 1;
+    }
+
+    /** Record a captured cake payment and send the shop its share (held until handover). */
+    private function markPaid(CakeOrder $order, Payment $payment): void
+    {
+        if ($payment->purpose === 'cake_balance') {
+            $order->forceFill(['balance_paid_at' => now(), 'balance_method' => 'online'])->save();
+        } else {
+            $this->markAdvancePaid($order);
+        }
+        app(RouteService::class)->afterCapture($payment, (float) $payment->amount,
+            app(RouteSettings::class)->holdCakes() && $order->status !== 'completed');
     }
 
     private function markAdvancePaid(CakeOrder $order): void
@@ -653,9 +775,15 @@ class CakeOrderService
         ])->save();
     }
 
-    private function announcePaid(CakeOrder $order): void
+    private function announcePaid(CakeOrder $order, bool $balance = false): void
     {
         $order->loadMissing('business');
+        if ($balance) {
+            $this->alert($order, 'Cake balance paid · '.$order->code(), $order->name.' paid the balance online · '.$this->when($order), 'info');
+            $this->tell($order, 'Balance paid · '.$order->business->name, 'All paid. Just '.($order->fulfilment === 'pickup' ? 'pick up' : 'receive').' your cake '.$this->when($order).'.');
+
+            return;
+        }
         $this->alert($order, 'Cake advance paid · '.$order->code(), $order->name.' paid '.OwnerAlertService::money($order->advance_amount).' online · '.$this->when($order), 'info');
         $this->tell($order, 'Cake booked · '.$order->business->name, 'Advance paid. Your cake is booked for '.$this->when($order).'.');
     }
@@ -687,21 +815,26 @@ class CakeOrderService
             return 'cake_order';
         }
         DB::transaction(function () use ($payment, $entity, $order): void {
-            $payment->forceFill(['gateway_payment_id' => (string) ($entity['id'] ?? ''), 'status' => PaymentStatus::Captured])->save();
-            $this->markAdvancePaid($order);
+            $payment->forceFill(['gateway_payment_id' => (string) ($entity['id'] ?? ''), 'status' => PaymentStatus::Captured, 'paid_at' => now()])->save();
+            $this->markPaid($order, $payment);
         });
-        $this->announcePaid($order->fresh());
+        $this->announcePaid($order->fresh(), $payment->purpose === 'cake_balance');
 
         return 'cake_order';
     }
 
     /* ------------------------------------------------------------ */
-    /* Messages                                                     */
+    /* Messages */
     /* ------------------------------------------------------------ */
 
     /** "1.5 kg Chocolate cake, eggless" */
     public function summary(CakeOrder $o): string
     {
+        if ($o->weight === null || blank($o->flavour)) {
+            // A quick order the shop has not filled in yet.
+            return 'Cake from your '.(! empty($o->photos) ? 'photo' : 'note')
+                .($o->people ? ", for {$o->people} people" : '').($o->eggless ? ', eggless' : '');
+        }
         $kg = rtrim(rtrim(number_format($o->weight, 2), '0'), '.');
 
         return "{$kg} kg {$o->flavour} cake".($o->eggless ? ', eggless' : '');
@@ -765,7 +898,7 @@ class CakeOrderService
     }
 
     /* ------------------------------------------------------------ */
-    /* Output                                                       */
+    /* Output */
     /* ------------------------------------------------------------ */
 
     /** @return array<string, mixed> */
@@ -775,14 +908,17 @@ class CakeOrderService
         $s = $o->business->cakeSettings();
         $free = $o->due_at->copy()->subHours($s->cancel_hours);
         $url = fn (?string $p) => $this->images->url($p);
-        $kg = (float) $o->weight;
+        $kg = $o->weight !== null ? (float) $o->weight : null;
         $owesAdvance = $o->status === 'accepted' && $o->advance_status === 'due';
+        $quick = $o->kind === 'quick';
 
         return array_filter([
             'id' => $o->uuid,
             'code' => $o->code(),
             'number' => $o->number,
             'status' => $o->status,
+            'kind' => $quick ? 'quick' : 'design',
+            'summary' => $this->summary($o),
             'name' => $o->name,
             'phone' => $o->phone,
             'occasion' => $o->occasion,
@@ -796,7 +932,10 @@ class CakeOrderService
             ], fn ($v) => $v !== null) : null,
             'flavour' => $o->flavour,
             'weight' => $kg,
-            'serves' => sprintf('%d–%d people', max(2, (int) round($kg * 8)), max(3, (int) round($kg * 10))),
+            'people' => $o->people,
+            'serves' => $kg !== null
+                ? sprintf('%d–%d people', max(2, (int) round($kg * 8)), max(3, (int) round($kg * 10)))
+                : ($o->people ? "{$o->people} people" : null),
             'eggless' => (bool) $o->eggless,
             'style' => $o->style,
             'shape' => $o->shape,
@@ -818,12 +957,14 @@ class CakeOrderService
             'total' => $o->total(),
             'deliveryFee' => (float) $o->delivery_fee,
             'priceChanged' => (bool) $o->price_changed,
-            'needsQuote' => $s->price_mode === 'quote' || ($o->design_id === null && ! empty($o->photos)),
+            'needsQuote' => $quick || $s->price_mode === 'quote' || ($o->design_id === null && ! empty($o->photos)),
             'advanceAmount' => (float) $o->advance_amount,
             'advanceStatus' => $o->advance_status,
             'advanceMethod' => $o->advance_method,
             'balance' => $o->balance(),
             'balanceMethod' => $o->balance_method,
+            'balancePaid' => $o->balance_paid_at !== null,
+            'balancePaidAt' => $o->balance_paid_at?->toIso8601String(),
             'reason' => $o->reason,
             'finishedPhotoUrl' => $url($o->finished_photo_path),
             'finishedThumbUrl' => $url($o->finished_thumb_path ?? $o->finished_photo_path),
@@ -840,6 +981,8 @@ class CakeOrderService
             // Customer side: how to pay the advance.
             'payOnline' => ! $forOwner && $owesAdvance ? $this->onlineAdvance($o->business) : null,
             'upiId' => ! $forOwner && $owesAdvance ? ($o->business->posSettings()->upi_id ?: null) : null,
+            // Customer side: the balance can be paid online before pickup.
+            'payBalanceOnline' => ! $forOwner && $this->canPayBalance($o) ? $this->onlineAdvance($o->business) : null,
             'business' => $forOwner ? null : [
                 'slug' => $o->business->slug,
                 'name' => $o->business->name,

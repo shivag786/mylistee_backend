@@ -9,6 +9,7 @@ use App\Models\Business;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\User;
+use App\Services\Payouts\RouteService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -72,7 +73,9 @@ class OrderPaymentService
         $planOnline = $access->allows($business, 'pay_online');
         $planCounter = $access->allows($business, 'pay_counter');
         // The admin can hide paying online for one shop: pay at the counter only.
-        $online = $planOnline && $this->razorpay->isConfigured() && ! $business->online_pay_hidden;
+        $online = $planOnline && $this->razorpay->isConfigured() && ! $business->online_pay_hidden
+            // With Route on, only once the shop's own bank account is active.
+            && app(RouteService::class)->onlineAllowed($business);
 
         return [
             'onlineAvailable' => $online,
@@ -335,6 +338,7 @@ class OrderPaymentService
                 $payment->gateway_payment_id,
                 null, // the full amount
                 ['reason' => 'order_cancelled', 'order_uuid' => (string) $order->uuid],
+                app(RouteService::class)->reverses($payment),
             );
         } catch (\Throwable $e) {
             Log::error('Refund for a cancelled order failed', [
@@ -354,6 +358,7 @@ class OrderPaymentService
             'refunded_at' => now(),
             'meta' => array_merge($payment->meta ?? [], ['refunds' => [$refund]]),
         ])->save();
+        app(RouteService::class)->refunded($payment);
     }
 
     /**
@@ -393,6 +398,7 @@ class OrderPaymentService
                 'reason' => Str::limit($reason ?? 'Refunded by Listee support', 200, ''),
                 'refundedBy' => (string) $actor->uuid,
             ],
+            app(RouteService::class)->reverses($payment),
         );
 
         return DB::transaction(function () use ($payment, $amount, $isFull, $refund, $reason): Payment {
@@ -408,6 +414,7 @@ class OrderPaymentService
 
             if ($isFull) {
                 $this->withdrawRefundedOrder($payment->order_id);
+                app(RouteService::class)->refunded($payment);
             }
 
             return $payment->refresh();
@@ -661,6 +668,9 @@ class OrderPaymentService
         // Resolved here rather than injected: OrderService already takes this
         // class, and the alert service is the only piece of it needed.
         app(OrderAlertService::class)->newOrder($order, $paidLine);
+
+        // The shop's share straight to its bank (Route), once this commits.
+        app(RouteService::class)->afterCapture($payment, max(0.0, (float) $payment->amount - (float) $order->convenience_fee));
     }
 
     /**

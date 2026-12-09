@@ -300,6 +300,9 @@ class CakeAdminController extends Controller
         $v = $request->validate([
             'action' => ['required', Rule::in(['accept', 'decline', 'advance', 'confirm', 'making', 'ready', 'complete', 'cancel'])],
             'price' => ['nullable', 'numeric', 'min:1', 'max:1000000'],
+            // A quick (photo + note) order: what the shop will make.
+            'flavour' => ['nullable', 'string', 'max:60'],
+            'weight' => ['nullable', 'numeric', 'min:0.25', 'max:50'],
             'reason' => ['nullable', 'string', 'max:200'],
             'method' => ['nullable', Rule::in(['cash', 'upi', 'card', 'online'])],
         ]);

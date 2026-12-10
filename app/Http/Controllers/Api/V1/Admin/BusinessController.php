@@ -240,6 +240,40 @@ class BusinessController extends Controller
         return $response;
     }
 
+    /** Admin presses "Send welcome": the approved listee_vendor_welcome WhatsApp goes to the owner. */
+    public function sendWelcome(Request $request, string $uuid): JsonResponse
+    {
+        $business = Business::where('uuid', $uuid)->with('owner')->firstOrFail();
+        $phone = (string) ($business->owner?->phone ?: $business->whatsapp ?: $business->phone);
+        $template = \App\Models\WhatsAppTemplate::where('name', 'listee_vendor_welcome')->first();
+        if ($template === null || $phone === '') {
+            return ApiResponse::error($template === null
+                ? 'The listee_vendor_welcome template is not in WhatsApp → Templates. Sync templates first.'
+                : 'This shop has no mobile number.', null, 422);
+        }
+
+        $message = app(\App\Services\WhatsApp\WhatsAppSender::class)->send(
+            template: $template,
+            phone: $phone,
+            purpose: 'vendor_welcome',
+            context: \App\Services\WhatsApp\WhatsAppSender::shopContext($business),
+            typed: [
+                'body.0' => $business->owner?->name ?: $business->name,
+                'body.1' => $business->name,
+                'body.2' => 'https://play.google.com/store/apps/details?id=org.listee.business',
+            ],
+            businessId: $business->id,
+            ref: 'welcome:'.$business->uuid.':'.now()->toDateString(),
+        );
+        $this->audit->log($request->user(), 'business.welcome', $business, "WhatsApp welcome to {$business->name}: {$message->status}");
+
+        if ($message->status === 'failed') {
+            return ApiResponse::error('Not sent: '.$message->error, null, 422);
+        }
+
+        return ApiResponse::success(['status' => $message->status], 'Welcome message sent on WhatsApp.');
+    }
+
     private function toggle(Request $request, string $uuid, string $column, string $action): JsonResponse
     {
         $business = Business::where('uuid', $uuid)->first();

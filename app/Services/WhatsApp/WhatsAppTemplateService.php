@@ -331,9 +331,7 @@ Your bill *{{3}}* of {{4}} is paid. Tap the button below to see your bill.',
         }
 
         $headerFormat = $data['headerFormat'] ?? null;
-        $body = trim(str_replace('
-', '
-', (string) $data['body']));
+        $body = trim(str_replace(["\r\n", "\r"], "\n", (string) $data['body']));
         $bodyVars = array_values((array) ($data['bodyVars'] ?? []));
         $buttons = array_values((array) ($data['buttons'] ?? []));
 

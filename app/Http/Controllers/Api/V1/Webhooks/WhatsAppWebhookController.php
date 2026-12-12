@@ -60,10 +60,15 @@ class WhatsAppWebhookController extends Controller
             return response('Invalid signature', 401);
         }
 
+        $seen = [];
         foreach ((array) $request->input('entry', []) as $entry) {
             foreach ((array) ($entry['changes'] ?? []) as $change) {
                 $field = (string) ($change['field'] ?? '');
                 $value = (array) ($change['value'] ?? []);
+                $seen[] = $field.':'.count((array) ($value['messages'] ?? [])).'in/'
+                    .collect((array) ($value['statuses'] ?? []))
+                        ->map(fn ($st) => ($st['status'] ?? '?').(isset($st['errors'][0]['code']) ? '#'.$st['errors'][0]['code'] : ''))
+                        ->implode(',');
 
                 if ($field === 'message_template_status_update') {
                     $this->templateStatus($value);
@@ -81,6 +86,9 @@ class WhatsAppWebhookController extends Controller
                 }
             }
         }
+
+        // One short line per webhook, so "is Meta reaching us?" is easy to answer.
+        Log::info('WhatsApp webhook', ['changes' => $seen]);
 
         // Always answer quickly, or Meta sends the same event again.
         return response('OK', 200);
@@ -105,7 +113,9 @@ class WhatsAppWebhookController extends Controller
             // Meta doesn't charge for a message it couldn't deliver.
             $error = (array) ($status['errors'][0] ?? []);
             $changes['cost'] = 0;
-            $changes['error'] = mb_substr((string) ($error['error_data']['details'] ?? $error['title'] ?? $error['message'] ?? 'WhatsApp could not deliver it.'), 0, 500);
+            $code = (int) ($error['code'] ?? 0);
+            $changes['error'] = mb_substr(($code > 0 ? "({$code}) " : '').self::explain($code, (string) ($error['error_data']['details'] ?? $error['title'] ?? $error['message'] ?? 'WhatsApp could not deliver it.')), 0, 500);
+            Log::warning('WhatsApp message failed', ['code' => $code, 'error' => $error['title'] ?? $error['message'] ?? null, 'purpose' => $message->purpose]);
             if ((int) ($error['code'] ?? 0) === 131042) {
                 Log::critical('WhatsApp: Meta could not charge for messages (131042). Add money in Meta Business → Billing.');
             }
@@ -137,6 +147,8 @@ class WhatsAppWebhookController extends Controller
             $name !== null ? ['name', 'last_inbound_at', 'updated_at'] : ['last_inbound_at', 'updated_at'],
         );
 
+        $this->saveToInbox($message, $phone, $name);
+
         $text = strtoupper(trim((string) ($message['text']['body']
             ?? $message['button']['text']
             ?? $message['interactive']['button_reply']['title']
@@ -146,6 +158,56 @@ class WhatsAppWebhookController extends Controller
         } elseif (in_array($text, ['START', 'SUBSCRIBE'], true)) {
             DB::table('whatsapp_opt_outs')->where('phone', $phone)->delete();
         }
+    }
+
+    /** Keep what they wrote, for Admin → WhatsApp → Inbox. */
+    private function saveToInbox(array $message, string $phone, ?string $name): void
+    {
+        $type = (string) ($message['type'] ?? 'text');
+        $media = (array) ($message[$type] ?? []);
+        $body = match ($type) {
+            'text' => $message['text']['body'] ?? null,
+            'button' => $message['button']['text'] ?? null,
+            'interactive' => $message['interactive']['button_reply']['title'] ?? $message['interactive']['list_reply']['title'] ?? null,
+            'reaction' => $message['reaction']['emoji'] ?? null,
+            'location' => trim(implode(' ', array_filter([
+                $message['location']['name'] ?? null,
+                $message['location']['address'] ?? null,
+                isset($message['location']['latitude']) ? "https://maps.google.com/?q={$message['location']['latitude']},{$message['location']['longitude']}" : null,
+            ]))),
+            'image', 'video', 'document', 'audio', 'sticker' => $media['caption'] ?? $media['filename'] ?? null,
+            default => null,
+        };
+        $known = ['text', 'button', 'interactive', 'reaction', 'location', 'image', 'video', 'document', 'audio', 'sticker'];
+
+        DB::table('whatsapp_inbox')->insertOrIgnore([
+            'phone' => $phone,
+            'name' => $name !== null ? mb_substr($name, 0, 120) : null,
+            'wamid' => isset($message['id']) ? mb_substr((string) $message['id'], 0, 128) : null,
+            'type' => in_array($type, $known, true) ? $type : 'other',
+            'body' => $body !== null && $body !== '' ? mb_substr((string) $body, 0, 4000) : null,
+            'media_id' => isset($media['id']) ? mb_substr((string) $media['id'], 0, 128) : null,
+            'media_mime' => isset($media['mime_type']) ? mb_substr((string) $media['mime_type'], 0, 80) : null,
+            'created_at' => isset($message['timestamp']) && is_numeric($message['timestamp']) ? \Illuminate\Support\Carbon::createFromTimestamp((int) $message['timestamp']) : now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    /** Plain words for the failures that matter. */
+    public static function explain(int $code, string $meta): string
+    {
+        return match ($code) {
+            131042 => 'Meta could not charge for this message. Fix the payment method in Meta Business → WhatsApp → Payment methods.',
+            131026 => 'This number cannot get WhatsApp messages (not on WhatsApp, or an old app).',
+            131049 => 'Meta held back this marketing message to avoid too many offers to this person. Try later or use a utility template.',
+            131047 => 'More than 24 hours since they last wrote. Send a template instead of a normal reply.',
+            131050 => 'This person has stopped marketing messages from businesses.',
+            130472 => 'Meta held this message back as part of an experiment for this user.',
+            131056 => 'Too many messages to this number too fast. Try again in a minute.',
+            132001, 132000, 132012 => 'The template name, language or values do not match what Meta approved.',
+            368 => 'Meta has temporarily blocked this number for policy reasons.',
+            default => $meta,
+        };
     }
 
     private function templateStatus(array $value): void

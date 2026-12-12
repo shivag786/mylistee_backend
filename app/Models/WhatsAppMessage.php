@@ -25,6 +25,7 @@ class WhatsAppMessage extends Model
         'billable',
         'cost',
         'ref',
+        'body',
     ];
 
     protected function casts(): array

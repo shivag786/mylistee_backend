@@ -317,6 +317,7 @@ class WhatsAppController extends Controller
             'sources' => collect(WhatsAppTemplateService::SOURCES)->map(fn ($s, $key) => ['key' => $key] + $s)->values()->all(),
             'presets' => WhatsAppTemplateService::PRESETS,
             'languages' => MetaCloudClient::LANGUAGES,
+            'inboxUnread' => WhatsAppInboxController::unreadTotal(),
             'month' => [
                 'sent' => (int) $counts->only(['sent', 'delivered', 'read'])->sum(),
                 'delivered' => (int) $counts->only(['delivered', 'read'])->sum(),

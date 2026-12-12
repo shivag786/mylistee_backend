@@ -93,7 +93,7 @@ class WhatsAppSender
                 bodyValues: $values['body'],
                 buttonValues: $values['buttons'],
             );
-            $message->update(['status' => 'sent', 'wamid' => $id ?: null, 'cost' => $cost]);
+            $message->update(['status' => 'sent', 'wamid' => $id ?: null, 'cost' => $cost, 'body' => self::render((string) $template->body, $values['body'])]);
         } catch (Throwable $e) {
             Log::warning('WhatsApp send failed', ['purpose' => $purpose, 'template' => $template->name, 'error' => $e->getMessage()]);
             if ($e->getCode() === 131042) {
@@ -123,6 +123,12 @@ class WhatsAppSender
     public function optedOut(string $phone): bool
     {
         return DB::table('whatsapp_opt_outs')->where('phone', $phone)->exists();
+    }
+
+    /** The template text with its values filled in, as the person saw it. @param list<string> $values */
+    public static function render(string $body, array $values): string
+    {
+        return mb_substr((string) preg_replace_callback('/\{\{(\d+)\}\}/', fn ($m) => (string) ($values[(int) $m[1] - 1] ?? $m[0]), $body), 0, 4000);
     }
 
     /** The values a shop supplies to its templates. @return array<string, string|null> */

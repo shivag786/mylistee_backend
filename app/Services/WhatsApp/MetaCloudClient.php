@@ -202,6 +202,26 @@ class MetaCloudClient
         return $this->http()->post($this->graph($path), $body);
     }
 
+    /**
+     * A photo or file someone sent us (Meta keeps it about 30 days).
+     *
+     * @return array{mime: string, bytes: string}
+     */
+    public function downloadMedia(string $mediaId): array
+    {
+        $info = $this->ok($this->http()->get($this->graph('/'.rawurlencode($mediaId))), 'find the file');
+        $url = (string) ($info['url'] ?? '');
+        if ($url === '') {
+            throw new RuntimeException('Meta did not give a link for this file.');
+        }
+        $file = $this->http()->get($url);
+        if (! $file->successful()) {
+            throw new RuntimeException('Could not download the file from Meta.');
+        }
+
+        return ['mime' => (string) ($info['mime_type'] ?? $file->header('Content-Type') ?: 'application/octet-stream'), 'bytes' => $file->body()];
+    }
+
     private function http(): PendingRequest
     {
         $token = $this->settings->token();

@@ -737,6 +737,10 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
                 Route::post('wallet', 'wallet')->middleware('throttle:20,1')->name('wallet');
                 Route::post('sync', 'sync')->middleware('throttle:10,1')->name('sync');
                 Route::get('messages', 'messages')->name('messages');
+                Route::get('inbox', [\App\Http\Controllers\Api\V1\Admin\WhatsAppInboxController::class, 'index'])->name('inbox');
+                Route::get('inbox/{phone}', [\App\Http\Controllers\Api\V1\Admin\WhatsAppInboxController::class, 'show'])->name('inbox.show');
+                Route::post('inbox/{phone}/reply', [\App\Http\Controllers\Api\V1\Admin\WhatsAppInboxController::class, 'reply'])->middleware('throttle:60,1')->name('inbox.reply');
+                Route::get('media/{mediaId}', [\App\Http\Controllers\Api\V1\Admin\WhatsAppInboxController::class, 'media'])->middleware('throttle:60,1')->name('media');
                 Route::post('templates', 'storeTemplate')->middleware('throttle:20,1')->name('templates.store');
                 Route::patch('templates/{uuid}', 'updateTemplate')->name('templates.update');
                 Route::delete('templates/{uuid}', 'destroyTemplate')->name('templates.destroy');

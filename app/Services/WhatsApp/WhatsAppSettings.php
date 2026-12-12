@@ -33,8 +33,12 @@ class WhatsAppSettings
         'order_ready' => ['label' => 'Order ready', 'to' => 'customer', 'hint' => 'Ready to collect / on its way'],
         'order_completed' => ['label' => 'Order completed', 'to' => 'customer', 'hint' => 'Thank-you after the order'],
         'order_cancelled' => ['label' => 'Order cancelled', 'to' => 'customer', 'hint' => 'The order was cancelled'],
-        'order_payment' => ['label' => 'Payment request — to the customer', 'to' => 'customer', 'hint' => 'Bill amount with a Pay button (shop sends it, or after a counter bill if the shop chose auto)'],
+        'order_payment' => ['label' => 'Payment request — to the customer', 'to' => 'customer', 'hint' => 'Bill amount with a Pay now button (shop pays from its WhatsApp balance)'],
+        'order_receipt' => ['label' => 'Paid bill — to the customer', 'to' => 'customer', 'hint' => 'Thank-you with the paid bill and a View bill button (shop pays from its WhatsApp balance)'],
     ];
+
+    /** What a shop pays per message by default (₹, GST included) until the admin sets prices. */
+    public const SHOP_PRICE_DEFAULTS = ['utility' => 0.25, 'marketing' => 1.50];
 
     /** Meta's billing categories the wallet keeps a rate for. */
     public const CATEGORIES = ['marketing', 'utility', 'authentication'];
@@ -62,6 +66,10 @@ class WhatsAppSettings
         'dailyLimit' => 300,
         'shopDailyLimit' => 50,
         'skipAppUsers' => true,
+        // Shops pay for their own bill messages and offers from a WhatsApp
+        // balance (WhatsAppShopWalletService). Off = Listee pays, as before.
+        'shopBilling' => true,
+        'shopPrices' => [],
     ];
 
     /** @var array<string, mixed>|null */
@@ -87,6 +95,7 @@ class WhatsAppSettings
         }
         $out['events'] = is_array($out['events']) ? $out['events'] : [];
         $out['rates'] = $this->cleanRates(is_array($out['rates']) ? $out['rates'] : []);
+        $out['shopPrices'] = $this->cleanShopPrices(is_array($out['shopPrices']) ? $out['shopPrices'] : []);
         $out['gstPercent'] = is_numeric($out['gstPercent']) ? (float) $out['gstPercent'] : (float) config('whatsapp.gst_percent', 18);
         $this->cachedAt = self::$generation;
 
@@ -120,6 +129,8 @@ class WhatsAppSettings
             'dailyLimit' => (int) $all['dailyLimit'],
             'shopDailyLimit' => (int) $all['shopDailyLimit'],
             'skipAppUsers' => (bool) $all['skipAppUsers'],
+            'shopBilling' => (bool) $all['shopBilling'],
+            'shopPrices' => $all['shopPrices'],
         ];
     }
 
@@ -228,6 +239,18 @@ class WhatsAppSettings
         return max(0, (int) $this->all()['shopDailyLimit']);
     }
 
+    /** Shops pay for their own messages from their WhatsApp balance. */
+    public function shopBilling(): bool
+    {
+        return (bool) $this->all()['shopBilling'];
+    }
+
+    /** @return array{utility: float, marketing: float} what a shop pays per message, ₹ GST included */
+    public function shopPrices(): array
+    {
+        return $this->all()['shopPrices'];
+    }
+
     /** Don't WhatsApp people who get the app's (free) push notifications. */
     public function skipAppUsers(): bool
     {
@@ -244,7 +267,7 @@ class WhatsAppSettings
     public function update(array $values): array
     {
         $next = $this->all();
-        foreach (['enabled', 'autoMessages', 'skipAppUsers'] as $key) {
+        foreach (['enabled', 'autoMessages', 'skipAppUsers', 'shopBilling'] as $key) {
             if (array_key_exists($key, $values)) {
                 $next[$key] = (bool) $values[$key];
             }
@@ -266,6 +289,9 @@ class WhatsAppSettings
         }
         if (array_key_exists('rates', $values) && is_array($values['rates'])) {
             $next['rates'] = $this->cleanRates(array_merge($next['rates'], $values['rates']));
+        }
+        if (array_key_exists('shopPrices', $values) && is_array($values['shopPrices'])) {
+            $next['shopPrices'] = $this->cleanShopPrices(array_merge($next['shopPrices'], $values['shopPrices']));
         }
         if (array_key_exists('events', $values)) {
             $next['events'] = array_filter(
@@ -311,6 +337,21 @@ class WhatsAppSettings
         foreach (self::CATEGORIES as $category) {
             $value = $rates[$category] ?? config("whatsapp.rates.{$category}", 0);
             $out[$category] = round(max(0, min(100, (float) $value)), 4);
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  array<string, mixed>  $prices
+     * @return array{utility: float, marketing: float}
+     */
+    private function cleanShopPrices(array $prices): array
+    {
+        $out = [];
+        foreach (self::SHOP_PRICE_DEFAULTS as $category => $default) {
+            $value = $prices[$category] ?? $default;
+            $out[$category] = round(max(0, min(100, is_numeric($value) ? (float) $value : $default)), 2);
         }
 
         return $out;

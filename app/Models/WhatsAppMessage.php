@@ -26,6 +26,8 @@ class WhatsAppMessage extends Model
         'cost',
         'ref',
         'body',
+        'order_id',
+        'shop_charge',
     ];
 
     protected function casts(): array
@@ -33,6 +35,7 @@ class WhatsAppMessage extends Model
         return [
             'billable' => 'boolean',
             'cost' => 'float',
+            'shop_charge' => 'float',
         ];
     }
 

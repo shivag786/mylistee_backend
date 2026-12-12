@@ -16,6 +16,7 @@ use Database\Seeders\PlanSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -63,13 +64,32 @@ class PaymentMessageTest extends TestCase
     private function shop(bool $upi = true): array
     {
         $owner = User::factory()->businessOwner()->create(['name' => 'Owner']);
-        $business = Business::factory()->create(['owner_id' => $owner->id, 'name' => 'Chai Point']);
+        // Bills on WhatsApp are paid from the shop's own balance.
+        $business = Business::factory()->create(['owner_id' => $owner->id, 'name' => 'Chai Point', 'whatsapp_balance' => 50]);
         $product = Product::factory()->create(['business_id' => $business->id, 'name' => 'Masala Chai', 'selling_price' => 50, 'stock_qty' => null]);
         if ($upi) {
             $business->posSettings()->update(['upi_id' => 'chaipoint@okaxis']);
         }
+        $this->as($owner)->putJson('/api/v1/business/service-settings', ['modes' => ['pickup', 'dine_in'], 'defaultMode' => 'pickup'])->assertOk();
 
         return [$owner, $business->fresh(), $product];
+    }
+
+    private function receiptTemplate(): WhatsAppTemplate
+    {
+        $template = WhatsAppTemplate::create([
+            'name' => 'listee_bill_receipt', 'language' => 'en', 'category' => 'UTILITY', 'status' => 'APPROVED',
+            'body' => 'Hi {{1}}, your bill *{{2}}* of {{4}} at {{3}} is paid.',
+            'variables' => [
+                'header' => null,
+                'body' => [['source' => 'customer_name'], ['source' => 'order_token'], ['source' => 'shop_name'], ['source' => 'order_total']],
+                'buttons' => [['source' => 'order_pay_id']],
+            ],
+        ]);
+        $events = app(WhatsAppSettings::class)->all()['events'];
+        app(WhatsAppSettings::class)->update(['events' => $events + ['order_receipt' => $template->uuid]]);
+
+        return $template;
     }
 
     private function template(): WhatsAppTemplate
@@ -83,7 +103,8 @@ class PaymentMessageTest extends TestCase
                 'buttons' => [['source' => 'order_pay_id']],
             ],
         ]);
-        app(WhatsAppSettings::class)->update(['events' => ['order_payment' => $template->uuid]]);
+        $events = app(WhatsAppSettings::class)->all()['events'];
+        app(WhatsAppSettings::class)->update(['events' => ['order_payment' => $template->uuid] + $events]);
 
         return $template;
     }
@@ -95,19 +116,20 @@ class PaymentMessageTest extends TestCase
         ] + $extra)->assertCreated();
     }
 
-    public function test_the_shop_turns_the_payment_message_on_only_with_a_upi_id(): void
+    public function test_the_shop_picks_print_and_whatsapp_for_the_final_bill(): void
     {
         [$owner] = $this->shop(upi: false);
 
         $this->as($owner)->getJson('/api/v1/business/payment-message')
-            ->assertOk()->assertJsonPath('data.mode', 'off')->assertJsonPath('data.upiReady', false)->assertJsonPath('data.ready', false);
-        $this->as($owner)->putJson('/api/v1/business/payment-message', ['mode' => 'button'])->assertStatus(422);
+            ->assertOk()->assertJsonPath('data.mode', 'off')->assertJsonPath('data.billPrint', true)
+            ->assertJsonPath('data.upiReady', false)->assertJsonPath('data.ready', false)
+            ->assertJsonPath('data.balance', 50)->assertJsonPath('data.price', 0.25);
 
-        [$owner2] = $this->shop();
+        // Without a UPI ID the paid bill can still go; only Pay now needs it.
         $this->template();
-        $this->as($owner2)->putJson('/api/v1/business/payment-message', ['mode' => 'auto'])
-            ->assertOk()->assertJsonPath('data.mode', 'auto')->assertJsonPath('data.ready', true);
-        $this->as($owner2)->putJson('/api/v1/business/payment-message', ['mode' => 'loud'])->assertStatus(422);
+        $this->as($owner)->putJson('/api/v1/business/payment-message', ['mode' => 'auto', 'billPrint' => false])
+            ->assertOk()->assertJsonPath('data.mode', 'auto')->assertJsonPath('data.billPrint', false)->assertJsonPath('data.ready', true);
+        $this->as($owner)->putJson('/api/v1/business/payment-message', ['mode' => 'loud'])->assertStatus(422);
     }
 
     public function test_the_send_button_sends_the_amount_due_with_a_pay_link(): void
@@ -120,7 +142,7 @@ class PaymentMessageTest extends TestCase
 
         // Off: the button says why.
         $this->as($owner)->postJson("/api/v1/business/orders/{$uuid}/payment-message")
-            ->assertStatus(422)->assertJsonPath('message', 'Payment message on WhatsApp is off. Turn it on in Order settings.');
+            ->assertStatus(422)->assertJsonPath('message', 'WhatsApp bill is off. Turn it on in Settings → Orders & payment.');
 
         $business->posSettings()->update(['pay_message' => 'button']);
         $this->as($owner)->postJson("/api/v1/business/orders/{$uuid}/payment-message")->assertOk();
@@ -132,11 +154,52 @@ class PaymentMessageTest extends TestCase
         $this->assertSame($business->id, $message->business_id);
         $this->assertSame('Hi Ravi, your bill *'.Order::first()->token.'* at Chai Point is ₹100.', $message->body);
         Http::assertSent(fn (HttpRequest $r) => str_contains($r->body(), $uuid));
+        // ₹0.25 came out of the shop's balance, and the order shows the message.
+        $this->assertSame([0.25, Order::first()->id], [$message->shop_charge, $message->order_id]);
+        $this->assertEquals(49.75, (float) $business->fresh()->whatsapp_balance);
+        $this->as($owner)->getJson('/api/v1/business/orders')->assertJsonPath('data.0.whatsapp.kind', 'payment')
+            ->assertJsonPath('data.0.whatsapp.status', 'sent');
 
-        // Paid: nothing more to ask for.
+        // Paid: the button now sends the paid bill instead.
         $this->as($owner)->patchJson("/api/v1/business/orders/{$uuid}/status", ['status' => 'paid', 'paymentMethod' => 'cod'])->assertOk();
         $this->as($owner)->postJson("/api/v1/business/orders/{$uuid}/payment-message")
-            ->assertStatus(422)->assertJsonPath('message', 'This order is already paid or closed.');
+            ->assertStatus(422)->assertJsonPath('message', 'Paid bill message is not ready yet. Listee will switch it on soon.');
+        $this->receiptTemplate();
+        $this->as($owner)->postJson("/api/v1/business/orders/{$uuid}/payment-message")->assertOk()->assertJsonPath('data.kind', 'receipt');
+        $this->assertSame('Hi Ravi, your bill *'.Order::first()->token.'* of ₹100 at Chai Point is paid.', WhatsAppMessage::where('purpose', 'order_receipt')->sole()->body);
+    }
+
+    public function test_no_balance_no_message_and_a_failed_delivery_is_refunded(): void
+    {
+        [$owner, $business, $product] = $this->shop();
+        $this->template();
+        $business->forceFill(['whatsapp_balance' => 0.1])->save();
+        $business->posSettings()->update(['pay_message' => 'button']);
+        $uuid = $this->bill($owner, $product, ['customerPhone' => '9876543210'])->json('data.id');
+
+        $this->as($owner)->postJson("/api/v1/business/orders/{$uuid}/payment-message")
+            ->assertStatus(422)->assertJsonPath('message', 'Your WhatsApp balance is ₹0.1. Recharge to send (₹0.25 a message).');
+
+        $business->forceFill(['whatsapp_balance' => 1])->save();
+        $this->as($owner)->postJson("/api/v1/business/orders/{$uuid}/payment-message")->assertOk();
+        $message = WhatsAppMessage::sole();
+        $this->assertEquals(0.75, (float) $business->fresh()->whatsapp_balance);
+
+        // Meta could not deliver it: the shop gets its money back, once.
+        app(WhatsAppSettings::class)->update(['appSecret' => 'app-secret']);
+        $body = json_encode(['entry' => [['changes' => [['field' => 'messages', 'value' => ['statuses' => [
+            ['id' => $message->wamid, 'status' => 'failed', 'errors' => [['code' => 131026, 'title' => 'Message undeliverable']]],
+        ]]]]]]]);
+        foreach ([1, 2] as $_) {
+            $this->call('POST', '/api/v1/webhooks/whatsapp', [], [], [], [
+                'CONTENT_TYPE' => 'application/json',
+                'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.hash_hmac('sha256', $body, 'app-secret'),
+            ], $body)->assertOk();
+        }
+        $this->assertEquals(1.0, (float) $business->fresh()->whatsapp_balance);
+        $this->assertSame(['charge', 'refund'], DB::table('whatsapp_shop_entries')->orderBy('id')->pluck('kind')->all());
+        $this->as($owner)->getJson('/api/v1/business/whatsapp/messages')->assertOk()
+            ->assertJsonPath('data.0.status', 'failed')->assertJsonPath('data.0.charge', 0)->assertJsonPath('data.0.label', 'Payment request');
     }
 
     public function test_a_bill_without_a_mobile_cannot_be_sent(): void
@@ -150,16 +213,58 @@ class PaymentMessageTest extends TestCase
             ->assertStatus(422)->assertJsonPath('message', 'This order has no customer mobile number.');
     }
 
-    public function test_auto_sends_after_an_unpaid_counter_bill_but_not_a_paid_one(): void
+    public function test_auto_sends_the_right_bill_at_the_right_time(): void
     {
         [$owner, $business, $product] = $this->shop();
         $this->template();
+        $this->receiptTemplate();
         $business->posSettings()->update(['pay_message' => 'auto']);
 
-        $this->bill($owner, $product, ['customerPhone' => '9876543210']);
+        // Pickup "pay later": a payment request. Paid at the counter: the paid bill.
+        $this->bill($owner, $product, ['customerPhone' => '9876543210', 'serviceType' => 'pickup']);
         $this->bill($owner, $product, ['customerPhone' => '9876543211', 'paid' => 'cod']);
+        // A dine-in table still eating gets nothing yet…
+        $dineIn = $this->bill($owner, $product, ['customerPhone' => '9876543212', 'serviceType' => 'dine_in'])->json('data.id');
 
         $this->assertSame(['9876543210'], WhatsAppMessage::where('purpose', 'order_payment')->pluck('phone')->all());
+        $this->assertSame(['9876543211'], WhatsAppMessage::where('purpose', 'order_receipt')->pluck('phone')->all());
+
+        // …its final bill sends the payment request and says to print…
+        $this->as($owner)->postJson("/api/v1/business/orders/{$dineIn}/final-bill")->assertOk()
+            ->assertJsonPath('data.print', true)->assertJsonPath('data.whatsapp.sent', true)
+            ->assertJsonPath('data.order.whatsapp.kind', 'payment');
+        // …and paying after that sends no second message.
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$dineIn}/status", ['status' => 'paid', 'paymentMethod' => 'upi'])->assertOk();
+        $this->assertSame(1, WhatsAppMessage::where('phone', '9876543212')->count());
+        $this->assertEquals(49.25, (float) $business->fresh()->whatsapp_balance);
+    }
+
+    public function test_final_bill_with_the_button_choice_offers_the_button(): void
+    {
+        [$owner, $business, $product] = $this->shop();
+        $this->template();
+        $business->posSettings()->update(['pay_message' => 'button', 'bill_print' => false]);
+        $uuid = $this->bill($owner, $product, ['customerPhone' => '9876543210', 'serviceType' => 'dine_in'])->json('data.id');
+
+        $this->as($owner)->postJson("/api/v1/business/orders/{$uuid}/final-bill")->assertOk()
+            ->assertJsonPath('data.print', false)->assertJsonPath('data.whatsapp', null)->assertJsonPath('data.canSend', true);
+        $this->assertSame(0, WhatsAppMessage::count());
+    }
+
+    public function test_the_owner_tests_on_their_own_mobile_with_a_sample_bill(): void
+    {
+        [$owner, $business] = $this->shop();
+        $owner->forceFill(['phone' => '9000000001'])->save();
+        $this->template();
+
+        $this->as($owner)->postJson('/api/v1/business/whatsapp/test')->assertOk()->assertJsonPath('data.balance', 49.75);
+        $message = WhatsAppMessage::sole();
+        $this->assertSame(['9000000001', 'shop_test', 0.25], [$message->phone, $message->purpose, $message->shop_charge]);
+        Http::assertSent(fn (HttpRequest $r) => str_contains($r->body(), 'demo-'.$business->uuid));
+
+        // The button opens a ₹1 sample bill with the shop's real UPI.
+        $this->getJson('/api/v1/pay/demo-'.$business->uuid)->assertOk()
+            ->assertJsonPath('data.demo', true)->assertJsonPath('data.amountDue', 1)->assertJsonPath('data.upi.id', 'chaipoint@okaxis');
     }
 
     public function test_the_pay_page_shows_the_bill_and_the_shops_upi(): void

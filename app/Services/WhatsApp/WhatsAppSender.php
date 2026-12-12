@@ -19,7 +19,10 @@ use Throwable;
  * Money rules, checked before anything goes out:
  *  - a utility message to someone who wrote to us in the last 24 hours is free;
  *  - a paid message needs the wallet above the admin's minimum and stays
- *    inside the daily limits (WhatsAppWalletService::blockedReason).
+ *    inside the daily limits (WhatsAppWalletService::blockedReason);
+ *  - a message the shop pays for (bill, payment request, offer, test) takes
+ *    the shop's price from its WhatsApp balance first, and gives it back if
+ *    the message doesn't go (WhatsAppShopWalletService).
  */
 class WhatsAppSender
 {
@@ -28,12 +31,14 @@ class WhatsAppSender
         private readonly WhatsAppSettings $settings,
         private readonly WhatsAppTemplateService $templates,
         private readonly WhatsAppWalletService $wallet,
+        private readonly WhatsAppShopWalletService $shopWallet,
     ) {}
 
     /**
      * @param  array<string, string|null>  $context  see WhatsAppTemplateService::SOURCES
      * @param  array<string, string>  $typed  owner-typed values
      * @param  string|null  $ref  the same ref is never sent twice (e.g. order:{uuid}:order_ready)
+     * @param  int|null  $orderId  the order it is about, so the order can show how far it got
      */
     public function send(
         WhatsAppTemplate $template,
@@ -44,6 +49,7 @@ class WhatsAppSender
         ?int $businessId = null,
         ?int $campaignId = null,
         ?string $ref = null,
+        ?int $orderId = null,
     ): WhatsAppMessage {
         // The same order update (or offer to one number) never goes out twice.
         if ($ref !== null) {
@@ -65,6 +71,7 @@ class WhatsAppSender
             'status' => 'queued',
             'category' => $category,
             'ref' => $ref,
+            'order_id' => $orderId,
         ]);
 
         $cost = $digits !== null ? $this->wallet->estimate($category, $this->windowOpen($digits)) : 0.0;
@@ -76,10 +83,22 @@ class WhatsAppSender
             $category === 'marketing' && $this->optedOut($digits) => 'This number asked not to get offers (STOP).',
             default => $this->wallet->blockedReason($cost, $businessId, $purpose),
         };
+        // The shop pays for its own messages: take the price before it goes.
+        $shopCharge = 0.0;
+        if ($error === null && $this->shopWallet->charges($businessId, $purpose)) {
+            $shopCharge = $this->shopWallet->price($category);
+            if (! $this->shopWallet->reserve((int) $businessId, $shopCharge, $message->id, self::purposeLabel($purpose).' to '.$message->phone)) {
+                $error = 'WhatsApp balance is low. Recharge in WhatsApp → Balance to send.';
+                $shopCharge = 0.0;
+            }
+        }
         if ($error !== null) {
             $message->update(['status' => 'failed', 'error' => $error]);
 
             return $message;
+        }
+        if ($shopCharge > 0) {
+            $message->update(['shop_charge' => $shopCharge]);
         }
 
         try {
@@ -100,9 +119,23 @@ class WhatsAppSender
                 Log::critical('WhatsApp: Meta could not charge for messages (131042). Add money in Meta Business → Billing.');
             }
             $message->update(['status' => 'failed', 'error' => mb_substr($e->getMessage(), 0, 500)]);
+            $this->shopWallet->refund($message);
         }
 
         return $message;
+    }
+
+    /** What a message was for, in the shop's words. */
+    public static function purposeLabel(string $purpose): string
+    {
+        return match ($purpose) {
+            'order_payment' => 'Payment request',
+            'order_receipt' => 'Paid bill',
+            'campaign' => 'Offer',
+            'shop_test' => 'Test message',
+            'otp' => 'Login code',
+            default => str_starts_with($purpose, 'order_') ? 'Order update' : ucfirst(str_replace('_', ' ', $purpose)),
+        };
     }
 
     /** Has this ref already gone out (or is it on its way)? */

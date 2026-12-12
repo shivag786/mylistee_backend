@@ -82,7 +82,8 @@ class WhatsAppWalletService
             return "Today's WhatsApp limit ({$limit} paid messages) is reached.";
         }
         $shopLimit = $this->settings->shopDailyLimit();
-        if ($businessId !== null && $shopLimit > 0 && $purpose !== 'campaign' && $this->paidSince($today, $businessId) >= $shopLimit) {
+        // The shop's own paid messages (bills, offers) aren't held to the free daily limit.
+        if ($businessId !== null && $shopLimit > 0 && ! in_array($purpose, WhatsAppShopWalletService::SHOP_PAID, true) && $this->paidSince($today, $businessId) >= $shopLimit) {
             return "This shop's WhatsApp limit for today ({$shopLimit} paid messages) is reached.";
         }
 

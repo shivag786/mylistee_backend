@@ -27,6 +27,7 @@ class BusinessPosSetting extends Model
         'upi_qr_on_bill',
         'upi_qr_with_amount',
         'pay_message',
+        'bill_print',
         'day_start_hour',
         'alert_settings',
         'attendance_settings',
@@ -41,6 +42,7 @@ class BusinessPosSetting extends Model
         'upi_qr_on_bill' => false,
         'upi_qr_with_amount' => true,
         'pay_message' => 'off',
+        'bill_print' => true,
         'day_start_hour' => 4,
     ];
 

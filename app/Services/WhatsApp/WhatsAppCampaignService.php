@@ -45,6 +45,7 @@ class WhatsAppCampaignService
         private readonly ShopPushService $push,
         private readonly PlanAccessService $access,
         private readonly WhatsAppWalletService $wallet,
+        private readonly WhatsAppShopWalletService $shopWallet,
     ) {}
 
     /** @return array<string, mixed> everything the owner's WhatsApp screen needs */
@@ -62,6 +63,11 @@ class WhatsAppCampaignService
             'blockedReason' => $this->blockedReason($business, $limit, $used),
             'quota' => ['limit' => $limit, 'used' => $used, 'remaining' => $limit === null ? null : max(0, $limit - $used)],
             'perPhoneLimit' => self::PER_PHONE_PER_MONTH,
+            // The shop pays per offer from its WhatsApp balance.
+            'shopPays' => $this->shopWallet->enabled(),
+            'balance' => $this->shopWallet->balance($business),
+            'price' => $this->shopWallet->price('marketing'),
+            'affordable' => $this->shopWallet->enabled() ? $this->shopWallet->messagesLeft($business, 'marketing') : null,
             'shop' => WhatsAppSender::shopContext($business),
             'templates' => $this->shopTemplates()->map(fn (WhatsAppTemplate $t) => [
                 'id' => $t->uuid,
@@ -124,6 +130,9 @@ class WhatsAppCampaignService
         }
 
         $cap = min($limit === null ? PHP_INT_MAX : $limit - $used, $this->wallet->messagesLeft('marketing'));
+        if ($this->shopWallet->enabled()) {
+            $cap = min($cap, $this->shopWallet->messagesLeft($business, 'marketing'));
+        }
         $take = min($cap, max(1, (int) ($data['limit'] ?? PHP_INT_MAX)));
         $capped = $this->capped($business)->flip();
         $recipients = $this->recipients($business, $data['audience'])
@@ -202,6 +211,9 @@ class WhatsAppCampaignService
         }
         if (! $this->access->allows($business, 'whatsapp')) {
             return 'Your plan does not include WhatsApp offers. Upgrade to send them.';
+        }
+        if (($low = $this->shopWallet->lowReason($business, 'marketing')) !== null) {
+            return $low;
         }
         if ($this->shopTemplates()->isEmpty()) {
             return 'No WhatsApp templates are ready yet. They appear here once approved.';

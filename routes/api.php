@@ -1,5 +1,7 @@
 <?php
 
+use App\Http\Controllers\Api\V1\AccountController;
+use App\Http\Controllers\Api\V1\Admin\AiCreditAdminController;
 use App\Http\Controllers\Api\V1\Admin\AuditLogController;
 use App\Http\Controllers\Api\V1\Admin\BroadcastController;
 use App\Http\Controllers\Api\V1\Admin\BusinessController as AdminBusinessController;
@@ -8,58 +10,108 @@ use App\Http\Controllers\Api\V1\Admin\CategoryController as AdminCategoryControl
 use App\Http\Controllers\Api\V1\Admin\CategoryRequestController as AdminCategoryRequestController;
 use App\Http\Controllers\Api\V1\Admin\CmsController;
 use App\Http\Controllers\Api\V1\Admin\CustomerController as AdminCustomerController;
-use App\Http\Controllers\Api\V1\Admin\OrderController as AdminOrderController;
 use App\Http\Controllers\Api\V1\Admin\DashboardController as AdminDashboardController;
 use App\Http\Controllers\Api\V1\Admin\FeatureFlagController;
+use App\Http\Controllers\Api\V1\Admin\InsightsController;
+use App\Http\Controllers\Api\V1\Admin\ModuleUsageController;
 use App\Http\Controllers\Api\V1\Admin\OfferController as AdminOfferController;
+use App\Http\Controllers\Api\V1\Admin\OrderController as AdminOrderController;
 use App\Http\Controllers\Api\V1\Admin\PaymentController as AdminPaymentController;
+use App\Http\Controllers\Api\V1\Admin\PayoutController;
 use App\Http\Controllers\Api\V1\Admin\PlanController as AdminPlanController;
 use App\Http\Controllers\Api\V1\Admin\ReportController;
 use App\Http\Controllers\Api\V1\Admin\RevenueController;
 use App\Http\Controllers\Api\V1\Admin\ReviewController as AdminReviewController;
 use App\Http\Controllers\Api\V1\Admin\SettingController;
+use App\Http\Controllers\Api\V1\Admin\VendorAppThemeController;
+use App\Http\Controllers\Api\V1\Admin\WhatsAppController;
+use App\Http\Controllers\Api\V1\Admin\WhatsAppInboxController;
+use App\Http\Controllers\Api\V1\Admin\WhatsAppShopBillingController;
+use App\Http\Controllers\Api\V1\AppBrandingController;
 use App\Http\Controllers\Api\V1\AuthController;
-use App\Http\Controllers\Api\V1\ComboFeedController;
-use App\Http\Controllers\Api\V1\ConfigController;
-use App\Http\Controllers\Api\V1\DealController;
+use App\Http\Controllers\Api\V1\BannerController;
+use App\Http\Controllers\Api\V1\BillPayController;
+use App\Http\Controllers\Api\V1\Business\AiAdvisorController;
+use App\Http\Controllers\Api\V1\Business\AiCoachController;
+use App\Http\Controllers\Api\V1\Business\AiController;
+use App\Http\Controllers\Api\V1\Business\AiCreditController;
+use App\Http\Controllers\Api\V1\Business\AlertController;
 use App\Http\Controllers\Api\V1\Business\AnalyticsController;
-use App\Http\Controllers\Api\V1\Business\FollowerController;
+use App\Http\Controllers\Api\V1\Business\AttendanceController;
+use App\Http\Controllers\Api\V1\Business\AvailabilityController;
+use App\Http\Controllers\Api\V1\Business\BillingController;
 use App\Http\Controllers\Api\V1\Business\BusinessController;
 use App\Http\Controllers\Api\V1\Business\BusinessGalleryController;
+use App\Http\Controllers\Api\V1\Business\CakeAdminController;
 use App\Http\Controllers\Api\V1\Business\CategoryRequestController as OwnerCategoryRequestController;
 use App\Http\Controllers\Api\V1\Business\ComboController;
 use App\Http\Controllers\Api\V1\Business\CustomerController as OwnerCustomerController;
-use App\Http\Controllers\Api\V1\Business\TokenLookupController;
+use App\Http\Controllers\Api\V1\Business\DayReportController;
+use App\Http\Controllers\Api\V1\Business\FollowerController;
+use App\Http\Controllers\Api\V1\Business\KhataController;
+use App\Http\Controllers\Api\V1\Business\KitchenController;
 use App\Http\Controllers\Api\V1\Business\LoyaltyController;
+use App\Http\Controllers\Api\V1\Business\MenuScanController;
 use App\Http\Controllers\Api\V1\Business\OfferController;
+use App\Http\Controllers\Api\V1\Business\OrderAlertController;
 use App\Http\Controllers\Api\V1\Business\OrderController as OwnerOrderController;
+use App\Http\Controllers\Api\V1\Business\PaymentMessageController;
+use App\Http\Controllers\Api\V1\Business\PayoutAccountController;
+use App\Http\Controllers\Api\V1\Business\PersonalLinkController;
 use App\Http\Controllers\Api\V1\Business\ProductCategoryController;
 use App\Http\Controllers\Api\V1\Business\ProductController;
 use App\Http\Controllers\Api\V1\Business\PromotionController;
-use App\Http\Controllers\Api\V1\Business\QrController;
 use App\Http\Controllers\Api\V1\Business\PushCampaignController;
+use App\Http\Controllers\Api\V1\Business\QrController;
+use App\Http\Controllers\Api\V1\Business\RawMaterialController;
 use App\Http\Controllers\Api\V1\Business\RedemptionController;
-use App\Http\Controllers\Api\V1\Business\ServiceSettingController;
-use App\Http\Controllers\Api\V1\Business\TableController;
+use App\Http\Controllers\Api\V1\Business\ReelController;
 use App\Http\Controllers\Api\V1\Business\ReviewController as OwnerReviewController;
+use App\Http\Controllers\Api\V1\Business\RewardController;
+use App\Http\Controllers\Api\V1\Business\SalesReportController;
+use App\Http\Controllers\Api\V1\Business\ServiceSettingController;
+use App\Http\Controllers\Api\V1\Business\StaffController;
 use App\Http\Controllers\Api\V1\Business\SubscriptionController;
 use App\Http\Controllers\Api\V1\Business\SubscriptionPaymentController;
+use App\Http\Controllers\Api\V1\Business\TableBookingAdminController;
+use App\Http\Controllers\Api\V1\Business\TableController;
+use App\Http\Controllers\Api\V1\Business\TokenLookupController;
+use App\Http\Controllers\Api\V1\Business\WhatsAppCampaignController;
+use App\Http\Controllers\Api\V1\Business\WhatsAppWalletController;
+use App\Http\Controllers\Api\V1\CakeOrderController;
 use App\Http\Controllers\Api\V1\CategoryController;
-use App\Http\Controllers\Api\V1\PlanController;
+use App\Http\Controllers\Api\V1\ComboFeedController;
+use App\Http\Controllers\Api\V1\ConfigController;
+use App\Http\Controllers\Api\V1\DealController;
 use App\Http\Controllers\Api\V1\DeviceTokenController;
+use App\Http\Controllers\Api\V1\EnquiryController;
 use App\Http\Controllers\Api\V1\FavoriteController;
 use App\Http\Controllers\Api\V1\HealthController;
+use App\Http\Controllers\Api\V1\HomePopularController;
+use App\Http\Controllers\Api\V1\HomeSpotlightController;
+use App\Http\Controllers\Api\V1\LandingStatsController;
+use App\Http\Controllers\Api\V1\LoyaltyController as CustomerLoyaltyController;
+use App\Http\Controllers\Api\V1\MyOrderCountsController;
 use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\OrderController;
 use App\Http\Controllers\Api\V1\OrderPaymentController;
+use App\Http\Controllers\Api\V1\PageController;
+use App\Http\Controllers\Api\V1\PinResetController;
+use App\Http\Controllers\Api\V1\PlanController;
+use App\Http\Controllers\Api\V1\ProfileController;
 use App\Http\Controllers\Api\V1\PublicBusinessController;
+use App\Http\Controllers\Api\V1\ReelFeedController;
 use App\Http\Controllers\Api\V1\ReviewController;
 use App\Http\Controllers\Api\V1\ReviewLinkController;
+use App\Http\Controllers\Api\V1\RewardCardController;
+use App\Http\Controllers\Api\V1\SpinFeedController;
+use App\Http\Controllers\Api\V1\SpinnerController;
+use App\Http\Controllers\Api\V1\TableBookingController;
+use App\Http\Controllers\Api\V1\WalletController;
 use App\Http\Controllers\Api\V1\WalletTokenController;
 use App\Http\Controllers\Api\V1\Webhooks\RazorpayWebhookController;
-use App\Http\Controllers\Api\V1\LoyaltyController as CustomerLoyaltyController;
-use App\Http\Controllers\Api\V1\SpinnerController;
-use App\Http\Controllers\Api\V1\WalletController;
+use App\Http\Controllers\Api\V1\Webhooks\WhatsAppWebhookController;
+use App\Http\Controllers\Api\V1\WhatsAppRechargeController;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Route;
 
@@ -76,19 +128,22 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     // Public
     Route::get('health', [HealthController::class, 'index'])->name('health');
     // Privacy / Terms / Refund / Delete account… written in the admin panel.
-    Route::get('pages', [\App\Http\Controllers\Api\V1\PageController::class, 'index'])->name('pages.index');
-    Route::get('pages/{slug}', [\App\Http\Controllers\Api\V1\PageController::class, 'show'])->name('pages.show');
+    Route::get('pages', [PageController::class, 'index'])->name('pages.index');
+    Route::get('pages/{slug}', [PageController::class, 'show'])->name('pages.show');
     Route::get('categories', [CategoryController::class, 'index'])->name('categories.index');
     Route::get('plans', [PlanController::class, 'index'])->name('plans.index');
     Route::get('businesses', [PublicBusinessController::class, 'index'])->name('businesses.index');
     Route::get('businesses/{slug}', [PublicBusinessController::class, 'show'])->name('businesses.show');
     // The bill behind the "Pay now" button of a WhatsApp payment message.
-    Route::get('pay/{uuid}', [\App\Http\Controllers\Api\V1\BillPayController::class, 'show'])->middleware('throttle:60,1')->name('bill.pay');
+    Route::get('pay/{uuid}', [BillPayController::class, 'show'])->middleware('throttle:60,1')->name('bill.pay');
+    // WhatsApp recharge opened from the vendor app: Razorpay Checkout for one order, no sign-in.
+    Route::get('recharge/{uuid}', [WhatsAppRechargeController::class, 'show'])->middleware('throttle:30,1')->name('whatsapp-recharge.show');
+    Route::post('recharge/{uuid}/verify', [WhatsAppRechargeController::class, 'verify'])->middleware('throttle:20,1')->name('whatsapp-recharge.verify');
     // Table booking from home: floor plan + rules, and free tables per time.
-    Route::get('businesses/{slug}/booking', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'show'])->name('businesses.booking');
+    Route::get('businesses/{slug}/booking', [TableBookingController::class, 'show'])->name('businesses.booking');
     // Custom cakes: the shop's options, designs and open days.
-    Route::get('businesses/{slug}/cakes', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'show'])->name('businesses.cakes');
-    Route::get('businesses/{slug}/booking/availability', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'availability'])->middleware('throttle:60,1')->name('businesses.booking.availability');
+    Route::get('businesses/{slug}/cakes', [CakeOrderController::class, 'show'])->name('businesses.cakes');
+    Route::get('businesses/{slug}/booking/availability', [TableBookingController::class, 'availability'])->middleware('throttle:60,1')->name('businesses.booking.availability');
     // What a cart costs with the shop's rewards and a coupon — guests too.
     Route::post('orders/quote', [OrderController::class, 'quote'])->name('orders.quote');
     Route::get('businesses/{slug}/reviews', [ReviewController::class, 'index'])->name('businesses.reviews');
@@ -102,27 +157,27 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     Route::get('deals', [DealController::class, 'index'])->name('deals.index');
     Route::get('combos', [ComboFeedController::class, 'index'])->name('combos.feed');
     // Installable-app branding that follows the admin theme (icons + manifest).
-    Route::get('app/icons/{name}.png', [\App\Http\Controllers\Api\V1\AppBrandingController::class, 'icon'])
+    Route::get('app/icons/{name}.png', [AppBrandingController::class, 'icon'])
         ->where('name', '[a-z0-9-]+')
         ->name('app.icon');
-    Route::get('app/manifest.webmanifest', [\App\Http\Controllers\Api\V1\AppBrandingController::class, 'manifest'])->name('app.manifest');
+    Route::get('app/manifest.webmanifest', [AppBrandingController::class, 'manifest'])->name('app.manifest');
 
-    Route::get('home/spotlight', [\App\Http\Controllers\Api\V1\HomeSpotlightController::class, 'index'])->name('home.spotlight');
-    Route::get('home/popular-items', [\App\Http\Controllers\Api\V1\HomePopularController::class, 'index'])->name('home.popular');
-    Route::get('spins', [\App\Http\Controllers\Api\V1\SpinFeedController::class, 'index'])->name('spins.index');
+    Route::get('home/spotlight', [HomeSpotlightController::class, 'index'])->name('home.spotlight');
+    Route::get('home/popular-items', [HomePopularController::class, 'index'])->name('home.popular');
+    Route::get('spins', [SpinFeedController::class, 'index'])->name('spins.index');
 
     // Shop Reels
-    Route::get('reels', [\App\Http\Controllers\Api\V1\ReelFeedController::class, 'index'])->name('reels.index');
-    Route::get('businesses/{slug}/reels', [\App\Http\Controllers\Api\V1\ReelFeedController::class, 'forBusiness'])->name('businesses.reels');
-    Route::post('reels/{uuid}/view', [\App\Http\Controllers\Api\V1\ReelFeedController::class, 'view'])
+    Route::get('reels', [ReelFeedController::class, 'index'])->name('reels.index');
+    Route::get('businesses/{slug}/reels', [ReelFeedController::class, 'forBusiness'])->name('businesses.reels');
+    Route::post('reels/{uuid}/view', [ReelFeedController::class, 'view'])
         ->middleware('throttle:60,1')
         ->name('reels.view');
     Route::get('config', [ConfigController::class, 'index'])->name('config.index');
     // Landing page: live shop, city and category counts.
-    Route::get('landing/stats', \App\Http\Controllers\Api\V1\LandingStatsController::class)->name('landing.stats');
+    Route::get('landing/stats', LandingStatsController::class)->name('landing.stats');
     // Website contact form (no account). Throttled; a honeypot drops bots.
-    Route::post('enquiries', [\App\Http\Controllers\Api\V1\EnquiryController::class, 'store'])->middleware('throttle:5,1')->name('enquiries.store');
-    Route::get('banners', [\App\Http\Controllers\Api\V1\BannerController::class, 'index'])->name('banners.index');
+    Route::post('enquiries', [EnquiryController::class, 'store'])->middleware('throttle:5,1')->name('enquiries.store');
+    Route::get('banners', [BannerController::class, 'index'])->name('banners.index');
 
     // Razorpay server-to-server webhook. Unauthenticated by necessity — the HMAC
     // over the raw body is the authentication (see RazorpayWebhookController).
@@ -137,9 +192,9 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     // Meta WhatsApp webhook: delivery status with billing, template approval,
     // replies (free 24-hour window, STOP). GET is Meta's one-time URL check;
     // POST is authenticated by the HMAC signature (see WhatsAppWebhookController).
-    Route::get('webhooks/whatsapp', [\App\Http\Controllers\Api\V1\Webhooks\WhatsAppWebhookController::class, 'verify'])
+    Route::get('webhooks/whatsapp', [WhatsAppWebhookController::class, 'verify'])
         ->name('webhooks.whatsapp.verify');
-    Route::post('webhooks/whatsapp', [\App\Http\Controllers\Api\V1\Webhooks\WhatsAppWebhookController::class, 'handle'])
+    Route::post('webhooks/whatsapp', [WhatsAppWebhookController::class, 'handle'])
         ->withoutMiddleware('throttle:api')
         ->middleware('throttle:600,1')
         ->name('webhooks.whatsapp');
@@ -169,10 +224,10 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             ->name('auth.register-owner');
 
         // Forgot PIN: a code on WhatsApp, then a new PIN (only while the admin set an OTP template).
-        Route::post('pin/forgot', [\App\Http\Controllers\Api\V1\PinResetController::class, 'send'])
+        Route::post('pin/forgot', [PinResetController::class, 'send'])
             ->middleware('throttle:5,1')
             ->name('auth.pin.forgot');
-        Route::post('pin/reset', [\App\Http\Controllers\Api\V1\PinResetController::class, 'reset'])
+        Route::post('pin/reset', [PinResetController::class, 'reset'])
             ->middleware('throttle:10,1')
             ->name('auth.pin.reset');
 
@@ -202,40 +257,40 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     // Customer spin + wallet (document/phase/11 §Spinner / Wallet Endpoints)
     Route::middleware(['auth:sanctum', 'active'])->group(function (): void {
         // Customers: book a table, pay the advance, see and cancel bookings.
-        Route::post('businesses/{slug}/bookings', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'store'])->middleware('throttle:10,1')->name('bookings.store');
-        Route::get('bookings', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'index'])->name('bookings.index');
-        Route::get('bookings/{uuid}', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'showMine'])->name('bookings.show');
-        Route::post('bookings/{uuid}/pay', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'pay'])->middleware('throttle:10,1')->name('bookings.pay');
-        Route::post('bookings/{uuid}/verify', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'verify'])->middleware('throttle:20,1')->name('bookings.verify');
-        Route::post('bookings/{uuid}/cancel', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'cancel'])->name('bookings.cancel');
+        Route::post('businesses/{slug}/bookings', [TableBookingController::class, 'store'])->middleware('throttle:10,1')->name('bookings.store');
+        Route::get('bookings', [TableBookingController::class, 'index'])->name('bookings.index');
+        Route::get('bookings/{uuid}', [TableBookingController::class, 'showMine'])->name('bookings.show');
+        Route::post('bookings/{uuid}/pay', [TableBookingController::class, 'pay'])->middleware('throttle:10,1')->name('bookings.pay');
+        Route::post('bookings/{uuid}/verify', [TableBookingController::class, 'verify'])->middleware('throttle:20,1')->name('bookings.verify');
+        Route::post('bookings/{uuid}/cancel', [TableBookingController::class, 'cancel'])->name('bookings.cancel');
 
         // Customers: custom cake orders.
-        Route::post('businesses/{slug}/cake-orders', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'store'])->middleware('throttle:12,1')->name('cake-orders.store');
-        Route::get('cake-orders', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'index'])->name('cake-orders.index');
-        Route::get('cake-orders/{uuid}', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'showMine'])->name('cake-orders.show');
-        Route::post('cake-orders/{uuid}/pay', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'pay'])->middleware('throttle:10,1')->name('cake-orders.pay');
-        Route::post('cake-orders/{uuid}/verify', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'verify'])->middleware('throttle:20,1')->name('cake-orders.verify');
-        Route::post('cake-orders/{uuid}/confirm', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'confirm'])->name('cake-orders.confirm');
-        Route::post('cake-orders/{uuid}/cancel', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'cancel'])->name('cake-orders.cancel');
-        Route::post('cake-orders/{uuid}/react', [\App\Http\Controllers\Api\V1\CakeOrderController::class, 'react'])->middleware('throttle:10,1')->name('cake-orders.react');
+        Route::post('businesses/{slug}/cake-orders', [CakeOrderController::class, 'store'])->middleware('throttle:12,1')->name('cake-orders.store');
+        Route::get('cake-orders', [CakeOrderController::class, 'index'])->name('cake-orders.index');
+        Route::get('cake-orders/{uuid}', [CakeOrderController::class, 'showMine'])->name('cake-orders.show');
+        Route::post('cake-orders/{uuid}/pay', [CakeOrderController::class, 'pay'])->middleware('throttle:10,1')->name('cake-orders.pay');
+        Route::post('cake-orders/{uuid}/verify', [CakeOrderController::class, 'verify'])->middleware('throttle:20,1')->name('cake-orders.verify');
+        Route::post('cake-orders/{uuid}/confirm', [CakeOrderController::class, 'confirm'])->name('cake-orders.confirm');
+        Route::post('cake-orders/{uuid}/cancel', [CakeOrderController::class, 'cancel'])->name('cake-orders.cancel');
+        Route::post('cake-orders/{uuid}/react', [CakeOrderController::class, 'react'])->middleware('throttle:10,1')->name('cake-orders.react');
         // Numbers on the Orders | Cakes | Table bookings tabs.
-        Route::get('my/order-counts', \App\Http\Controllers\Api\V1\MyOrderCountsController::class)->name('my.order-counts');
+        Route::get('my/order-counts', MyOrderCountsController::class)->name('my.order-counts');
 
         Route::post('spinner/spin', [SpinnerController::class, 'spin'])
             ->middleware('throttle:30,1')
             ->name('spinner.spin');
 
         // Delete my account (Google Play asks for an in-app way).
-        Route::delete('account', [\App\Http\Controllers\Api\V1\AccountController::class, 'destroy'])
+        Route::delete('account', [AccountController::class, 'destroy'])
             ->middleware('throttle:5,1')->name('account.destroy');
 
         // Customer profile: mobile, birthday, gender, anniversary + people they celebrate.
-        Route::get('profile', [\App\Http\Controllers\Api\V1\ProfileController::class, 'show'])->name('profile.show');
-        Route::put('profile', [\App\Http\Controllers\Api\V1\ProfileController::class, 'update'])->name('profile.update');
-        Route::post('profile/people', [\App\Http\Controllers\Api\V1\ProfileController::class, 'storePerson'])
+        Route::get('profile', [ProfileController::class, 'show'])->name('profile.show');
+        Route::put('profile', [ProfileController::class, 'update'])->name('profile.update');
+        Route::post('profile/people', [ProfileController::class, 'storePerson'])
             ->middleware('throttle:30,1')->name('profile.people.store');
-        Route::put('profile/people/{uuid}', [\App\Http\Controllers\Api\V1\ProfileController::class, 'updatePerson'])->name('profile.people.update');
-        Route::delete('profile/people/{uuid}', [\App\Http\Controllers\Api\V1\ProfileController::class, 'destroyPerson'])->name('profile.people.destroy');
+        Route::put('profile/people/{uuid}', [ProfileController::class, 'updatePerson'])->name('profile.people.update');
+        Route::delete('profile/people/{uuid}', [ProfileController::class, 'destroyPerson'])->name('profile.people.destroy');
 
         Route::get('wallet', [WalletController::class, 'index'])->name('wallet.index');
         Route::get('wallet/rewards', [WalletController::class, 'rewards'])->name('wallet.rewards');
@@ -253,8 +308,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             ->name('loyalty.redeem');
 
         // Loyalty step rewards as scratch cards (GPay-style).
-        Route::get('rewards/cards', [\App\Http\Controllers\Api\V1\RewardCardController::class, 'index'])->name('rewards.cards');
-        Route::post('rewards/cards/{uuid}/reveal', [\App\Http\Controllers\Api\V1\RewardCardController::class, 'reveal'])
+        Route::get('rewards/cards', [RewardCardController::class, 'index'])->name('rewards.cards');
+        Route::post('rewards/cards/{uuid}/reveal', [RewardCardController::class, 'reveal'])
             ->middleware('throttle:60,1')
             ->name('rewards.cards.reveal');
 
@@ -310,46 +365,46 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::post('setup/complete', [BusinessController::class, 'completeSetup'])->name('setup.complete');
 
             // Settings → availability: close for a while / reopen / pause orders.
-            Route::post('close', [\App\Http\Controllers\Api\V1\Business\AvailabilityController::class, 'close'])->name('close');
-            Route::post('reopen', [\App\Http\Controllers\Api\V1\Business\AvailabilityController::class, 'reopen'])->name('reopen');
-            Route::put('orders-paused', [\App\Http\Controllers\Api\V1\Business\AvailabilityController::class, 'pauseOrders'])->name('orders-paused');
+            Route::post('close', [AvailabilityController::class, 'close'])->name('close');
+            Route::post('reopen', [AvailabilityController::class, 'reopen'])->name('reopen');
+            Route::put('orders-paused', [AvailabilityController::class, 'pauseOrders'])->name('orders-paused');
 
             // Analytics (document/phase/07 §Analytics, Milestone 12)
             Route::get('analytics', [AnalyticsController::class, 'index'])->name('analytics');
 
             // AI assistant (vendor app): ideas and copy, on plans with the module.
-            Route::get('ai', [\App\Http\Controllers\Api\V1\Business\AiController::class, 'show'])->name('ai.show');
-            Route::post('ai/generate', [\App\Http\Controllers\Api\V1\Business\AiController::class, 'generate'])
+            Route::get('ai', [AiController::class, 'show'])->name('ai.show');
+            Route::post('ai/generate', [AiController::class, 'generate'])
                 ->middleware('throttle:20,1')
                 ->name('ai.generate');
 
             // AI Sales Manager + Customer Growth Advisor (plan module ai_assistant via the `ai` section).
-            Route::get('ai/advisor', [\App\Http\Controllers\Api\V1\Business\AiAdvisorController::class, 'index'])->name('ai.advisor.index');
-            Route::post('ai/advisor/refresh', [\App\Http\Controllers\Api\V1\Business\AiAdvisorController::class, 'refresh'])
+            Route::get('ai/advisor', [AiAdvisorController::class, 'index'])->name('ai.advisor.index');
+            Route::post('ai/advisor/refresh', [AiAdvisorController::class, 'refresh'])
                 ->middleware('throttle:6,1')
                 ->name('ai.advisor.refresh');
-            Route::post('ai/advisor/{uuid}/approve', [\App\Http\Controllers\Api\V1\Business\AiAdvisorController::class, 'approve'])
+            Route::post('ai/advisor/{uuid}/approve', [AiAdvisorController::class, 'approve'])
                 ->middleware('throttle:20,1')
                 ->name('ai.advisor.approve');
-            Route::post('ai/advisor/{uuid}/dismiss', [\App\Http\Controllers\Api\V1\Business\AiAdvisorController::class, 'dismiss'])->name('ai.advisor.dismiss');
+            Route::post('ai/advisor/{uuid}/dismiss', [AiAdvisorController::class, 'dismiss'])->name('ai.advisor.dismiss');
 
             // AI sales manager bubble: free tips for every shop (no AI call) and
             // rationed nudges. Outside the `ai` section on purpose — shops without
             // the module still see it (with an "unlock" prompt).
-            Route::get('coach', [\App\Http\Controllers\Api\V1\Business\AiCoachController::class, 'show'])
+            Route::get('coach', [AiCoachController::class, 'show'])
                 ->middleware('throttle:30,1')
                 ->name('coach.show');
-            Route::post('coach/nudge', [\App\Http\Controllers\Api\V1\Business\AiCoachController::class, 'nudge'])
+            Route::post('coach/nudge', [AiCoachController::class, 'nudge'])
                 ->middleware('throttle:30,1')
                 ->name('coach.nudge');
 
             // AI menu scan: photos / PDF of the menu → dishes to review → products.
             // Every shop gets it (it is how a new shop fills its menu); own monthly cap.
-            Route::get('menu-scan', [\App\Http\Controllers\Api\V1\Business\MenuScanController::class, 'show'])->name('menu-scan.show');
-            Route::post('menu-scan', [\App\Http\Controllers\Api\V1\Business\MenuScanController::class, 'scan'])
+            Route::get('menu-scan', [MenuScanController::class, 'show'])->name('menu-scan.show');
+            Route::post('menu-scan', [MenuScanController::class, 'scan'])
                 ->middleware('throttle:6,1')
                 ->name('menu-scan.scan');
-            Route::post('menu-scan/import', [\App\Http\Controllers\Api\V1\Business\MenuScanController::class, 'import'])
+            Route::post('menu-scan/import', [MenuScanController::class, 'import'])
                 ->middleware('throttle:10,1')
                 ->name('menu-scan.import');
 
@@ -375,23 +430,23 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
                 ->name('subscription.payment-failed');
 
             // AI add-on packs (owner only): extra AI answers bought with Razorpay.
-            Route::get('ai-credits', [\App\Http\Controllers\Api\V1\Business\AiCreditController::class, 'show'])->name('ai-credits.show');
-            Route::post('ai-credits/checkout', [\App\Http\Controllers\Api\V1\Business\AiCreditController::class, 'checkout'])
+            Route::get('ai-credits', [AiCreditController::class, 'show'])->name('ai-credits.show');
+            Route::post('ai-credits/checkout', [AiCreditController::class, 'checkout'])
                 ->middleware('throttle:10,1')
                 ->name('ai-credits.checkout');
-            Route::post('ai-credits/verify', [\App\Http\Controllers\Api\V1\Business\AiCreditController::class, 'verify'])
+            Route::post('ai-credits/verify', [AiCreditController::class, 'verify'])
                 ->middleware('throttle:20,1')
                 ->name('ai-credits.verify');
 
             // Personal link — store mode, free and never expiring: just a switch.
-            Route::get('personal-link', [\App\Http\Controllers\Api\V1\Business\PersonalLinkController::class, 'show'])->name('personal-link.show');
+            Route::get('personal-link', [PersonalLinkController::class, 'show'])->name('personal-link.show');
             // Bank account for direct payouts (Razorpay Route). Owner only.
-            Route::get('payout-account', [\App\Http\Controllers\Api\V1\Business\PayoutAccountController::class, 'show'])->name('payout-account.show');
-            Route::post('payout-account', [\App\Http\Controllers\Api\V1\Business\PayoutAccountController::class, 'store'])
+            Route::get('payout-account', [PayoutAccountController::class, 'show'])->name('payout-account.show');
+            Route::post('payout-account', [PayoutAccountController::class, 'store'])
                 ->middleware('throttle:6,1')->name('payout-account.store');
-            Route::post('payout-account/refresh', [\App\Http\Controllers\Api\V1\Business\PayoutAccountController::class, 'refresh'])
+            Route::post('payout-account/refresh', [PayoutAccountController::class, 'refresh'])
                 ->middleware('throttle:10,1')->name('payout-account.refresh');
-            Route::put('personal-link', [\App\Http\Controllers\Api\V1\Business\PersonalLinkController::class, 'update'])->name('personal-link.update');
+            Route::put('personal-link', [PersonalLinkController::class, 'update'])->name('personal-link.update');
 
             Route::post('gallery', [BusinessGalleryController::class, 'store'])->name('gallery.store');
             Route::delete('gallery/{uuid}', [BusinessGalleryController::class, 'destroy'])->name('gallery.destroy');
@@ -443,18 +498,19 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::post('orders/{uuid}/merge', [OwnerOrderController::class, 'merge'])->name('orders.merge');
             Route::post('orders/{uuid}/split', [OwnerOrderController::class, 'split'])->name('orders.split');
             // Payment message on WhatsApp: the shop's choice and the send button.
-            Route::get('payment-message', [\App\Http\Controllers\Api\V1\Business\PaymentMessageController::class, 'show'])->name('payment-message.show');
-            Route::put('payment-message', [\App\Http\Controllers\Api\V1\Business\PaymentMessageController::class, 'update'])->name('payment-message.update');
-            Route::post('orders/{uuid}/payment-message', [\App\Http\Controllers\Api\V1\Business\PaymentMessageController::class, 'send'])->middleware('throttle:20,1')->name('orders.payment-message');
+            Route::get('payment-message', [PaymentMessageController::class, 'show'])->name('payment-message.show');
+            Route::put('payment-message', [PaymentMessageController::class, 'update'])->name('payment-message.update');
+            Route::post('orders/{uuid}/payment-message', [PaymentMessageController::class, 'send'])->middleware('throttle:20,1')->name('orders.payment-message');
+            Route::post('orders/{uuid}/final-bill', [PaymentMessageController::class, 'finalBill'])->middleware('throttle:30,1')->name('orders.final-bill');
             // Khata (udhaar book) — literal `entries` before {phone}.
-            Route::get('khata', [\App\Http\Controllers\Api\V1\Business\KhataController::class, 'index'])->name('khata.index');
-            Route::delete('khata/entries/{uuid}', [\App\Http\Controllers\Api\V1\Business\KhataController::class, 'destroy'])->name('khata.destroy');
-            Route::get('khata/{phone}', [\App\Http\Controllers\Api\V1\Business\KhataController::class, 'show'])->name('khata.show');
-            Route::post('khata/{phone}', [\App\Http\Controllers\Api\V1\Business\KhataController::class, 'store'])->name('khata.store');
-            Route::get('kitchen', [\App\Http\Controllers\Api\V1\Business\KitchenController::class, 'index'])->name('kitchen.index');
-            Route::put('kitchen', [\App\Http\Controllers\Api\V1\Business\KitchenController::class, 'setting'])->name('kitchen.setting');
+            Route::get('khata', [KhataController::class, 'index'])->name('khata.index');
+            Route::delete('khata/entries/{uuid}', [KhataController::class, 'destroy'])->name('khata.destroy');
+            Route::get('khata/{phone}', [KhataController::class, 'show'])->name('khata.show');
+            Route::post('khata/{phone}', [KhataController::class, 'store'])->name('khata.store');
+            Route::get('kitchen', [KitchenController::class, 'index'])->name('kitchen.index');
+            Route::put('kitchen', [KitchenController::class, 'setting'])->name('kitchen.setting');
             // Ring this phone with a sample new-order alert.
-            Route::post('order-alerts/test', [\App\Http\Controllers\Api\V1\Business\OrderAlertController::class, 'test'])
+            Route::post('order-alerts/test', [OrderAlertController::class, 'test'])
                 ->middleware('throttle:5,1')
                 ->name('order-alerts.test');
 
@@ -466,24 +522,24 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::get('tables', [TableController::class, 'index'])->name('tables.index');
             Route::get('tables/live', [TableController::class, 'live'])->name('tables.live');
             // Table booking: the shop's rules, floor plan and bookings.
-            Route::get('booking/settings', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'settings'])->name('booking.settings');
-            Route::put('booking/settings', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'updateSettings'])->name('booking.settings.update');
-            Route::get('booking/floor', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'floor'])->name('booking.floor');
-            Route::put('booking/floor', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'saveFloor'])->name('booking.floor.update');
-            Route::get('bookings', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'index'])->name('bookings.index');
-            Route::post('bookings', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'store'])->name('bookings.store');
-            Route::patch('bookings/{uuid}', [\App\Http\Controllers\Api\V1\Business\TableBookingAdminController::class, 'update'])->name('bookings.update');
+            Route::get('booking/settings', [TableBookingAdminController::class, 'settings'])->name('booking.settings');
+            Route::put('booking/settings', [TableBookingAdminController::class, 'updateSettings'])->name('booking.settings.update');
+            Route::get('booking/floor', [TableBookingAdminController::class, 'floor'])->name('booking.floor');
+            Route::put('booking/floor', [TableBookingAdminController::class, 'saveFloor'])->name('booking.floor.update');
+            Route::get('bookings', [TableBookingAdminController::class, 'index'])->name('bookings.index');
+            Route::post('bookings', [TableBookingAdminController::class, 'store'])->name('bookings.store');
+            Route::patch('bookings/{uuid}', [TableBookingAdminController::class, 'update'])->name('bookings.update');
             // Custom cakes: rates and rules, design gallery, cake orders.
-            Route::get('cakes/settings', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'settings'])->name('cakes.settings');
-            Route::put('cakes/settings', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'updateSettings'])->name('cakes.settings.update');
-            Route::get('cakes/designs', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'designs'])->name('cakes.designs');
-            Route::post('cakes/designs', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'storeDesign'])->name('cakes.designs.store');
-            Route::post('cakes/designs/{uuid}', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'updateDesign'])->name('cakes.designs.update');
-            Route::delete('cakes/designs/{uuid}', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'destroyDesign'])->name('cakes.designs.destroy');
-            Route::get('cake-orders', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'index'])->name('cake-orders.index');
-            Route::get('cake-orders/{uuid}', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'show'])->name('cake-orders.show');
-            Route::patch('cake-orders/{uuid}', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'update'])->name('cake-orders.update');
-            Route::post('cake-orders/{uuid}/photo', [\App\Http\Controllers\Api\V1\Business\CakeAdminController::class, 'photo'])->name('cake-orders.photo');
+            Route::get('cakes/settings', [CakeAdminController::class, 'settings'])->name('cakes.settings');
+            Route::put('cakes/settings', [CakeAdminController::class, 'updateSettings'])->name('cakes.settings.update');
+            Route::get('cakes/designs', [CakeAdminController::class, 'designs'])->name('cakes.designs');
+            Route::post('cakes/designs', [CakeAdminController::class, 'storeDesign'])->name('cakes.designs.store');
+            Route::post('cakes/designs/{uuid}', [CakeAdminController::class, 'updateDesign'])->name('cakes.designs.update');
+            Route::delete('cakes/designs/{uuid}', [CakeAdminController::class, 'destroyDesign'])->name('cakes.designs.destroy');
+            Route::get('cake-orders', [CakeAdminController::class, 'index'])->name('cake-orders.index');
+            Route::get('cake-orders/{uuid}', [CakeAdminController::class, 'show'])->name('cake-orders.show');
+            Route::patch('cake-orders/{uuid}', [CakeAdminController::class, 'update'])->name('cake-orders.update');
+            Route::post('cake-orders/{uuid}/photo', [CakeAdminController::class, 'photo'])->name('cake-orders.photo');
             Route::post('tables', [TableController::class, 'store'])->name('tables.store');
             Route::patch('tables/reorder', [TableController::class, 'reorder'])->name('tables.reorder');
             Route::put('tables/{uuid}', [TableController::class, 'update'])->name('tables.update');
@@ -496,12 +552,12 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::patch('promotions/{uuid}/status', [PromotionController::class, 'status'])->name('promotions.status');
             Route::post('promotions/{uuid}/repeat', [PromotionController::class, 'repeat'])->name('promotions.repeat');
             // Rewards & coupons — one setup screen.
-            Route::get('rewards', [\App\Http\Controllers\Api\V1\Business\RewardController::class, 'show'])->name('rewards.show');
-            Route::put('rewards', [\App\Http\Controllers\Api\V1\Business\RewardController::class, 'update'])->name('rewards.update');
-            Route::get('rewards/customers', [\App\Http\Controllers\Api\V1\Business\RewardController::class, 'customers'])->name('rewards.customers');
-            Route::post('coupons', [\App\Http\Controllers\Api\V1\Business\RewardController::class, 'storeCoupon'])->name('coupons.store');
-            Route::put('coupons/{uuid}', [\App\Http\Controllers\Api\V1\Business\RewardController::class, 'updateCoupon'])->name('coupons.update');
-            Route::delete('coupons/{uuid}', [\App\Http\Controllers\Api\V1\Business\RewardController::class, 'destroyCoupon'])->name('coupons.destroy');
+            Route::get('rewards', [RewardController::class, 'show'])->name('rewards.show');
+            Route::put('rewards', [RewardController::class, 'update'])->name('rewards.update');
+            Route::get('rewards/customers', [RewardController::class, 'customers'])->name('rewards.customers');
+            Route::post('coupons', [RewardController::class, 'storeCoupon'])->name('coupons.store');
+            Route::put('coupons/{uuid}', [RewardController::class, 'updateCoupon'])->name('coupons.update');
+            Route::delete('coupons/{uuid}', [RewardController::class, 'destroyCoupon'])->name('coupons.destroy');
             Route::delete('promotions/{uuid}', [PromotionController::class, 'destroy'])->name('promotions.destroy');
 
             // Notify customers (push to followers / past customers, plan-capped).
@@ -512,8 +568,16 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
                 ->middleware('throttle:10,1')->name('push.store');
 
             // WhatsApp offers: admin-approved templates sent to the shop's customers (plan-capped).
-            Route::get('whatsapp', [\App\Http\Controllers\Api\V1\Business\WhatsAppCampaignController::class, 'show'])->name('whatsapp.show');
-            Route::post('whatsapp', [\App\Http\Controllers\Api\V1\Business\WhatsAppCampaignController::class, 'store'])
+            Route::get('whatsapp', [WhatsAppCampaignController::class, 'show'])->name('whatsapp.show');
+            // The shop's WhatsApp balance: recharge packs, test message, message status (owner only).
+            Route::prefix('whatsapp')->name('whatsapp-wallet.')->controller(WhatsAppWalletController::class)->group(function (): void {
+                Route::get('wallet', 'show')->name('show');
+                Route::post('wallet/checkout', 'checkout')->middleware('throttle:10,1')->name('checkout');
+                Route::post('wallet/verify', 'verify')->middleware('throttle:20,1')->name('verify');
+                Route::post('test', 'test')->middleware('throttle:5,1')->name('test');
+                Route::get('messages', 'messages')->name('messages');
+            });
+            Route::post('whatsapp', [WhatsAppCampaignController::class, 'store'])
                 ->middleware('throttle:5,1')->name('whatsapp.store');
 
             Route::get('qr', [QrController::class, 'show'])->name('qr.show');
@@ -538,19 +602,19 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::patch('reviews/{uuid}/visibility', [OwnerReviewController::class, 'visibility'])->name('reviews.visibility');
 
             // Shop Reels — short videos or photo reels shown on the customer home
-            Route::get('reels', [\App\Http\Controllers\Api\V1\Business\ReelController::class, 'index'])->name('reels.index');
-            Route::post('reels', [\App\Http\Controllers\Api\V1\Business\ReelController::class, 'store'])
+            Route::get('reels', [ReelController::class, 'index'])->name('reels.index');
+            Route::post('reels', [ReelController::class, 'store'])
                 ->middleware('throttle:20,1')
                 ->name('reels.store');
-            Route::patch('reels/{uuid}/visibility', [\App\Http\Controllers\Api\V1\Business\ReelController::class, 'visibility'])->name('reels.visibility');
-            Route::delete('reels/{uuid}', [\App\Http\Controllers\Api\V1\Business\ReelController::class, 'destroy'])->name('reels.destroy');
+            Route::patch('reels/{uuid}/visibility', [ReelController::class, 'visibility'])->name('reels.visibility');
+            Route::delete('reels/{uuid}', [ReelController::class, 'destroy'])->name('reels.destroy');
 
             // GST billing settings, day-end report, cash drawer, day close.
-            Route::get('billing', [\App\Http\Controllers\Api\V1\Business\BillingController::class, 'show'])->name('billing.show');
-            Route::put('billing', [\App\Http\Controllers\Api\V1\Business\BillingController::class, 'update'])->name('billing.update');
+            Route::get('billing', [BillingController::class, 'show'])->name('billing.show');
+            Route::put('billing', [BillingController::class, 'update'])->name('billing.update');
 
             // Raw stock: raw materials, recipes, purchases, wastage, counts and usage.
-            Route::prefix('raw-materials')->name('raw-materials.')->controller(\App\Http\Controllers\Api\V1\Business\RawMaterialController::class)->group(function (): void {
+            Route::prefix('raw-materials')->name('raw-materials.')->controller(RawMaterialController::class)->group(function (): void {
                 Route::get('/', 'index')->name('index');
                 Route::post('/', 'store')->name('store');
                 Route::get('report', 'report')->name('report');
@@ -564,38 +628,38 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
                 Route::get('{uuid}/movements', 'movements')->name('movements');
                 Route::post('{uuid}/movements', 'addMovement')->name('movements.store');
             });
-            Route::get('day-report', [\App\Http\Controllers\Api\V1\Business\DayReportController::class, 'show'])->name('day-report');
-            Route::get('sales-report', [\App\Http\Controllers\Api\V1\Business\SalesReportController::class, 'show'])->name('sales-report');
-            Route::get('day-close', [\App\Http\Controllers\Api\V1\Business\DayReportController::class, 'index'])->name('day-close.index');
-            Route::post('day-close', [\App\Http\Controllers\Api\V1\Business\DayReportController::class, 'close'])->name('day-close.store');
-            Route::post('cash-movements', [\App\Http\Controllers\Api\V1\Business\DayReportController::class, 'storeMovement'])->name('cash-movements.store');
-            Route::delete('cash-movements/{uuid}', [\App\Http\Controllers\Api\V1\Business\DayReportController::class, 'destroyMovement'])->name('cash-movements.destroy');
+            Route::get('day-report', [DayReportController::class, 'show'])->name('day-report');
+            Route::get('sales-report', [SalesReportController::class, 'show'])->name('sales-report');
+            Route::get('day-close', [DayReportController::class, 'index'])->name('day-close.index');
+            Route::post('day-close', [DayReportController::class, 'close'])->name('day-close.store');
+            Route::post('cash-movements', [DayReportController::class, 'storeMovement'])->name('cash-movements.store');
+            Route::delete('cash-movements/{uuid}', [DayReportController::class, 'destroyMovement'])->name('cash-movements.destroy');
 
             // Staff & roles.
-            Route::get('staff', [\App\Http\Controllers\Api\V1\Business\StaffController::class, 'index'])->name('staff.index');
-            Route::post('staff', [\App\Http\Controllers\Api\V1\Business\StaffController::class, 'store'])->name('staff.store');
-            Route::put('staff/{uuid}', [\App\Http\Controllers\Api\V1\Business\StaffController::class, 'update'])->name('staff.update');
-            Route::delete('staff/{uuid}', [\App\Http\Controllers\Api\V1\Business\StaffController::class, 'destroy'])->name('staff.destroy');
+            Route::get('staff', [StaffController::class, 'index'])->name('staff.index');
+            Route::post('staff', [StaffController::class, 'store'])->name('staff.store');
+            Route::put('staff/{uuid}', [StaffController::class, 'update'])->name('staff.update');
+            Route::delete('staff/{uuid}', [StaffController::class, 'destroy'])->name('staff.destroy');
 
             // Attendance — literal paths before the {staff}/{date} wildcard.
-            Route::post('attendance/punch', [\App\Http\Controllers\Api\V1\Business\AttendanceController::class, 'punch'])
+            Route::post('attendance/punch', [AttendanceController::class, 'punch'])
                 ->middleware('throttle:20,1')->name('attendance.punch');
-            Route::post('attendance/kiosk', [\App\Http\Controllers\Api\V1\Business\AttendanceController::class, 'kiosk'])
+            Route::post('attendance/kiosk', [AttendanceController::class, 'kiosk'])
                 ->middleware('throttle:30,1')->name('attendance.kiosk');
-            Route::get('attendance', [\App\Http\Controllers\Api\V1\Business\AttendanceController::class, 'day'])->name('attendance.day');
-            Route::get('attendance/month', [\App\Http\Controllers\Api\V1\Business\AttendanceController::class, 'month'])->name('attendance.month');
-            Route::get('attendance/me', [\App\Http\Controllers\Api\V1\Business\AttendanceController::class, 'me'])->name('attendance.me');
-            Route::get('attendance/settings', [\App\Http\Controllers\Api\V1\Business\AttendanceController::class, 'settings'])->name('attendance.settings');
-            Route::put('attendance/settings', [\App\Http\Controllers\Api\V1\Business\AttendanceController::class, 'updateSettings'])->name('attendance.settings.update');
-            Route::get('attendance/photo/{uuid}/{which}', [\App\Http\Controllers\Api\V1\Business\AttendanceController::class, 'photo'])
+            Route::get('attendance', [AttendanceController::class, 'day'])->name('attendance.day');
+            Route::get('attendance/month', [AttendanceController::class, 'month'])->name('attendance.month');
+            Route::get('attendance/me', [AttendanceController::class, 'me'])->name('attendance.me');
+            Route::get('attendance/settings', [AttendanceController::class, 'settings'])->name('attendance.settings');
+            Route::put('attendance/settings', [AttendanceController::class, 'updateSettings'])->name('attendance.settings.update');
+            Route::get('attendance/photo/{uuid}/{which}', [AttendanceController::class, 'photo'])
                 ->where('which', 'in|out')->name('attendance.photo');
-            Route::put('attendance/{staff}/{date}', [\App\Http\Controllers\Api\V1\Business\AttendanceController::class, 'mark'])->name('attendance.mark');
+            Route::put('attendance/{staff}/{date}', [AttendanceController::class, 'mark'])->name('attendance.mark');
 
             // Owner alerts.
-            Route::get('alerts', [\App\Http\Controllers\Api\V1\Business\AlertController::class, 'index'])->name('alerts.index');
-            Route::post('alerts/read', [\App\Http\Controllers\Api\V1\Business\AlertController::class, 'read'])->name('alerts.read');
-            Route::get('alerts/settings', [\App\Http\Controllers\Api\V1\Business\AlertController::class, 'settings'])->name('alerts.settings');
-            Route::put('alerts/settings', [\App\Http\Controllers\Api\V1\Business\AlertController::class, 'updateSettings'])->name('alerts.settings.update');
+            Route::get('alerts', [AlertController::class, 'index'])->name('alerts.index');
+            Route::post('alerts/read', [AlertController::class, 'read'])->name('alerts.read');
+            Route::get('alerts/settings', [AlertController::class, 'settings'])->name('alerts.settings');
+            Route::put('alerts/settings', [AlertController::class, 'updateSettings'])->name('alerts.settings.update');
 
             // Customer book — the shop's own customers, kept by mobile number
             Route::get('customers', [OwnerCustomerController::class, 'index'])->name('customers.index');
@@ -672,7 +736,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             // Plans & subscriptions
             Route::get('revenue', [RevenueController::class, 'index'])->name('revenue.index');
             // Per-use module charges (GST billing per bill, staff/attendance per staff a month).
-            Route::get('module-usage', [\App\Http\Controllers\Api\V1\Admin\ModuleUsageController::class, 'index'])->name('module-usage.index');
+            Route::get('module-usage', [ModuleUsageController::class, 'index'])->name('module-usage.index');
             Route::get('plans', [AdminPlanController::class, 'index'])->name('plans.index');
             Route::post('plans', [AdminPlanController::class, 'store'])->name('plans.store');
             Route::patch('plans/{key}', [AdminPlanController::class, 'update'])->name('plans.update');
@@ -692,11 +756,11 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::get('broadcast/preview', [BroadcastController::class, 'preview'])->name('broadcast.preview');
 
             // Insight pages: subscriptions, vendor health, QR scans.
-            Route::get('subscriptions', [\App\Http\Controllers\Api\V1\Admin\InsightsController::class, 'subscriptions'])->name('subscriptions.index');
-            Route::get('vendor-health', [\App\Http\Controllers\Api\V1\Admin\InsightsController::class, 'vendorHealth'])->name('vendor-health');
-            Route::get('qr-scans', [\App\Http\Controllers\Api\V1\Admin\InsightsController::class, 'qrScans'])->name('qr-scans');
-            Route::get('enquiries', [\App\Http\Controllers\Api\V1\EnquiryController::class, 'index'])->name('enquiries.index');
-            Route::patch('enquiries/{uuid}', [\App\Http\Controllers\Api\V1\EnquiryController::class, 'update'])->name('enquiries.update');
+            Route::get('subscriptions', [InsightsController::class, 'subscriptions'])->name('subscriptions.index');
+            Route::get('vendor-health', [InsightsController::class, 'vendorHealth'])->name('vendor-health');
+            Route::get('qr-scans', [InsightsController::class, 'qrScans'])->name('qr-scans');
+            Route::get('enquiries', [EnquiryController::class, 'index'])->name('enquiries.index');
+            Route::patch('enquiries/{uuid}', [EnquiryController::class, 'update'])->name('enquiries.update');
 
             // Homepage advertisement banners
             Route::get('banners', [\App\Http\Controllers\Api\V1\Admin\BannerController::class, 'index'])->name('banners.index');
@@ -711,7 +775,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::get('feature-flags', [FeatureFlagController::class, 'index'])->name('flags.index');
             Route::patch('feature-flags/{key}', [FeatureFlagController::class, 'update'])->name('flags.update');
             // AI usage (who uses how much), AI add-on packs, ideas per answer.
-            Route::prefix('ai')->name('ai.')->controller(\App\Http\Controllers\Api\V1\Admin\AiCreditAdminController::class)->group(function (): void {
+            Route::prefix('ai')->name('ai.')->controller(AiCreditAdminController::class)->group(function (): void {
                 Route::get('/', 'index')->name('index');
                 Route::put('settings', 'settings')->name('settings');
                 Route::post('packs', 'storePack')->name('packs.store');
@@ -721,21 +785,21 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             });
             Route::get('settings', [SettingController::class, 'index'])->name('settings.index');
             // The Listee Business phone app's colours + splash time.
-            Route::get('vendor-app-theme', [\App\Http\Controllers\Api\V1\Admin\VendorAppThemeController::class, 'show'])->name('vendor-app-theme.show');
-            Route::put('vendor-app-theme', [\App\Http\Controllers\Api\V1\Admin\VendorAppThemeController::class, 'update'])->name('vendor-app-theme.update');
-            Route::delete('vendor-app-theme', [\App\Http\Controllers\Api\V1\Admin\VendorAppThemeController::class, 'reset'])->name('vendor-app-theme.reset');
+            Route::get('vendor-app-theme', [VendorAppThemeController::class, 'show'])->name('vendor-app-theme.show');
+            Route::put('vendor-app-theme', [VendorAppThemeController::class, 'update'])->name('vendor-app-theme.update');
+            Route::delete('vendor-app-theme', [VendorAppThemeController::class, 'reset'])->name('vendor-app-theme.reset');
             Route::put('settings', [SettingController::class, 'update'])->name('settings.update');
 
             // WhatsApp through Meta's Cloud API: connection, wallet, templates, automatic messages, message log.
             // Shop payouts (Razorpay Route).
-            Route::prefix('payouts')->name('payouts.')->controller(\App\Http\Controllers\Api\V1\Admin\PayoutController::class)->group(function (): void {
+            Route::prefix('payouts')->name('payouts.')->controller(PayoutController::class)->group(function (): void {
                 Route::get('/', 'index')->name('index');
                 Route::put('settings', 'settings')->name('settings');
                 Route::post('accounts/{business}/refresh', 'refreshAccount')->whereNumber('business')->name('accounts.refresh');
                 Route::post('transfers/{uuid}/retry', 'retry')->name('transfers.retry');
                 Route::post('transfers/{uuid}/release', 'release')->name('transfers.release');
             });
-            Route::prefix('whatsapp')->name('whatsapp.')->controller(\App\Http\Controllers\Api\V1\Admin\WhatsAppController::class)->group(function (): void {
+            Route::prefix('whatsapp')->name('whatsapp.')->controller(WhatsAppController::class)->group(function (): void {
                 Route::get('/', 'show')->name('show');
                 Route::put('/', 'update')->name('update');
                 Route::post('test-connection', 'testConnection')->middleware('throttle:10,1')->name('test-connection');
@@ -743,10 +807,18 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
                 Route::post('wallet', 'wallet')->middleware('throttle:20,1')->name('wallet');
                 Route::post('sync', 'sync')->middleware('throttle:10,1')->name('sync');
                 Route::get('messages', 'messages')->name('messages');
-                Route::get('inbox', [\App\Http\Controllers\Api\V1\Admin\WhatsAppInboxController::class, 'index'])->name('inbox');
-                Route::get('inbox/{phone}', [\App\Http\Controllers\Api\V1\Admin\WhatsAppInboxController::class, 'show'])->name('inbox.show');
-                Route::post('inbox/{phone}/reply', [\App\Http\Controllers\Api\V1\Admin\WhatsAppInboxController::class, 'reply'])->middleware('throttle:60,1')->name('inbox.reply');
-                Route::get('media/{mediaId}', [\App\Http\Controllers\Api\V1\Admin\WhatsAppInboxController::class, 'media'])->middleware('throttle:60,1')->name('media');
+                Route::get('shop-billing', [WhatsAppShopBillingController::class, 'show'])->name('shop-billing.show');
+                Route::put('shop-billing', [WhatsAppShopBillingController::class, 'update'])->name('shop-billing.update');
+                Route::post('packs', [WhatsAppShopBillingController::class, 'storePack'])->name('packs.store');
+                Route::patch('packs/{uuid}', [WhatsAppShopBillingController::class, 'updatePack'])->name('packs.update');
+                Route::delete('packs/{uuid}', [WhatsAppShopBillingController::class, 'destroyPack'])->name('packs.destroy');
+                Route::get('shops', [WhatsAppShopBillingController::class, 'shops'])->name('shops.index');
+                Route::get('shops/{uuid}', [WhatsAppShopBillingController::class, 'shop'])->name('shops.show');
+                Route::post('shops/{uuid}/credit', [WhatsAppShopBillingController::class, 'credit'])->middleware('throttle:30,1')->name('shops.credit');
+                Route::get('inbox', [WhatsAppInboxController::class, 'index'])->name('inbox');
+                Route::get('inbox/{phone}', [WhatsAppInboxController::class, 'show'])->name('inbox.show');
+                Route::post('inbox/{phone}/reply', [WhatsAppInboxController::class, 'reply'])->middleware('throttle:60,1')->name('inbox.reply');
+                Route::get('media/{mediaId}', [WhatsAppInboxController::class, 'media'])->middleware('throttle:60,1')->name('media');
                 Route::post('templates', 'storeTemplate')->middleware('throttle:20,1')->name('templates.store');
                 Route::patch('templates/{uuid}', 'updateTemplate')->name('templates.update');
                 Route::delete('templates/{uuid}', 'destroyTemplate')->name('templates.destroy');

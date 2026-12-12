@@ -468,7 +468,8 @@ class WhatsAppTest extends TestCase
     {
         Plan::factory()->create(['is_default' => true, 'modules' => ['whatsapp' => ['on' => true]], 'whatsapp_per_month' => $perMonth]);
         $owner = User::factory()->businessOwner()->create();
-        $business = Business::factory()->create(['owner_id' => $owner->id, 'name' => 'Sharma Sweets']);
+        // The shop pays for its offers from its WhatsApp balance.
+        $business = Business::factory()->create(['owner_id' => $owner->id, 'name' => 'Sharma Sweets', 'whatsapp_balance' => 100]);
         $offer = $this->template([
             'name' => 'listee_shop_discount',
             'category' => 'MARKETING',
@@ -513,6 +514,8 @@ class WhatsAppTest extends TestCase
         $this->assertSame(['C2', '20% off', 'Sharma Sweets'], $this->bodyValues($sent[0]));
         $button = collect($sent[0]['template']['components'])->firstWhere('type', 'button');
         $this->assertSame($business->slug, $button['parameters'][0]['text']);
+        // Two offers at ₹1.50 each came out of the shop's balance.
+        $this->assertEquals(97.0, (float) $business->fresh()->whatsapp_balance);
 
         // Quota used up; and only one send a day anyway.
         $this->token($owner)->getJson('/api/v1/business/whatsapp')

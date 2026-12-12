@@ -49,6 +49,13 @@ class OrderResource extends JsonResource
             'deliveryPhone' => $this->delivery_phone,
             // A number to send the bill to on WhatsApp: the customer's account or the counter mobile.
             'hasMobile' => $this->customer_id !== null || filled($this->delivery_phone),
+            // The latest bill on WhatsApp: sent → delivered → read, or failed with why.
+            'whatsapp' => $this->when($this->relationLoaded('latestWhatsApp'), fn () => $this->latestWhatsApp ? [
+                'kind' => $this->latestWhatsApp->purpose === 'order_payment' ? 'payment' : 'receipt',
+                'status' => $this->latestWhatsApp->status,
+                'error' => $this->latestWhatsApp->status === 'failed' ? $this->latestWhatsApp->error : null,
+                'at' => $this->latestWhatsApp->updated_at?->toIso8601String(),
+            ] : null),
             'deliveryLocation' => $this->delivery_lat !== null && $this->delivery_lng !== null
                 ? ['lat' => (float) $this->delivery_lat, 'lng' => (float) $this->delivery_lng]
                 : null,
@@ -134,7 +141,7 @@ class OrderResource extends JsonResource
                 'createdBy' => $this->created_by ? $this->creator?->name : null,
                 'cancelledAt' => $this->cancelled_at?->toIso8601String(),
                 'cancelReason' => $this->cancel_reason,
-                'mergedInto' => $this->merged_into_id ? \App\Models\Order::whereKey($this->merged_into_id)->value('token') : null,
+                'mergedInto' => $this->merged_into_id ? Order::whereKey($this->merged_into_id)->value('token') : null,
             ]),
             'createdAt' => $this->created_at?->toIso8601String(),
         ];

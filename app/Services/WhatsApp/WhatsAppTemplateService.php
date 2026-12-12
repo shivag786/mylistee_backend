@@ -258,9 +258,9 @@ class WhatsAppTemplateService
             'forShops' => false,
             'event' => 'order_payment',
             'header' => null,
-            'body' => "Hi {{1}}, your bill *{{2}}* at {{3}} is {{4}}.
+            'body' => 'Hi {{1}}, your bill *{{2}}* at {{3}} is {{4}}.
 
-Tap the button below to pay by UPI. Please ignore this if you have already paid.",
+Tap the button below to pay by UPI. Please ignore this if you have already paid.',
             'bodyVars' => [
                 ['source' => 'customer_name'],
                 ['source' => 'order_token'],
@@ -269,6 +269,26 @@ Tap the button below to pay by UPI. Please ignore this if you have already paid.
             ],
             'footer' => 'Sent by Listee for the shop',
             'buttons' => [['type' => 'URL', 'text' => 'Pay now', 'url' => 'https://listee.org/pay/{{1}}', 'var' => ['source' => 'order_pay_id']]],
+        ],
+        [
+            'key' => 'order_receipt',
+            'title' => 'Paid bill (to customer)',
+            'name' => 'listee_bill_receipt',
+            'category' => 'UTILITY',
+            'forShops' => false,
+            'event' => 'order_receipt',
+            'header' => null,
+            'body' => 'Hi {{1}}, thank you for your order at {{3}}.
+
+Your bill *{{2}}* of {{4}} is paid. Tap the button below to see your bill.',
+            'bodyVars' => [
+                ['source' => 'customer_name'],
+                ['source' => 'order_token'],
+                ['source' => 'shop_name'],
+                ['source' => 'order_total'],
+            ],
+            'footer' => 'Sent by Listee for the shop',
+            'buttons' => [['type' => 'URL', 'text' => 'View bill', 'url' => 'https://listee.org/pay/{{1}}', 'var' => ['source' => 'order_pay_id']]],
         ],
     ];
 

@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
 /**
@@ -158,7 +159,7 @@ class Order extends Model
      */
     public static function nextSerialFor(int $businessId): int
     {
-        $start = \Illuminate\Support\Carbon::now(config('app.business_timezone', 'Asia/Kolkata'))->startOfDay()->utc();
+        $start = Carbon::now(config('app.business_timezone', 'Asia/Kolkata'))->startOfDay()->utc();
 
         return (int) static::where('business_id', $businessId)
             ->where('placed_at', '>=', $start)
@@ -220,6 +221,19 @@ class Order extends Model
     }
 
     /**
+     * The latest bill sent to the customer on WhatsApp, so the order can show
+     * whether it was sent, delivered or read.
+     *
+     * @return HasOne<WhatsAppMessage, $this>
+     */
+    public function latestWhatsApp(): HasOne
+    {
+        return $this->hasOne(WhatsAppMessage::class)
+            ->whereIn('purpose', ['order_payment', 'order_receipt'])
+            ->latestOfMany();
+    }
+
+    /**
      * How the bill was settled, as one word: 'cod', 'online' (all of it) or
      * 'partial' (an advance online, the rest at the counter).
      *
@@ -258,8 +272,8 @@ class Order extends Model
         return ($type ?? ServiceType::default())->label();
     }
 
-    /** @return \Illuminate\Database\Eloquent\Relations\BelongsTo<Coupon, $this> */
-    public function coupon(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    /** @return BelongsTo<Coupon, $this> */
+    public function coupon(): BelongsTo
     {
         return $this->belongsTo(Coupon::class);
     }

@@ -7,9 +7,11 @@ use App\Models\ShopCustomer;
 use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppTemplate;
 use App\Services\WhatsApp\WhatsAppSettings;
+use App\Services\WhatsApp\WhatsAppShopWalletService;
 use App\Services\WhatsApp\WhatsAppWalletService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -33,6 +35,7 @@ class WhatsAppWebhookController extends Controller
     public function __construct(
         private readonly WhatsAppSettings $settings,
         private readonly WhatsAppWalletService $wallet,
+        private readonly WhatsAppShopWalletService $shopWallet,
     ) {}
 
     /** GET /webhooks/whatsapp — Meta's one-time check of the URL. */
@@ -131,6 +134,10 @@ class WhatsAppWebhookController extends Controller
         if ($changes !== []) {
             $message->update($changes);
         }
+        // The shop doesn't pay for a message that never reached the customer.
+        if ($state === 'failed' && $message->shop_charge > 0) {
+            $this->shopWallet->refund($message);
+        }
     }
 
     /** Someone wrote to us: their free 24-hour window starts; STOP / START for offers. */
@@ -188,7 +195,7 @@ class WhatsAppWebhookController extends Controller
             'body' => $body !== null && $body !== '' ? mb_substr((string) $body, 0, 4000) : null,
             'media_id' => isset($media['id']) ? mb_substr((string) $media['id'], 0, 128) : null,
             'media_mime' => isset($media['mime_type']) ? mb_substr((string) $media['mime_type'], 0, 80) : null,
-            'created_at' => isset($message['timestamp']) && is_numeric($message['timestamp']) ? \Illuminate\Support\Carbon::createFromTimestamp((int) $message['timestamp']) : now(),
+            'created_at' => isset($message['timestamp']) && is_numeric($message['timestamp']) ? Carbon::createFromTimestamp((int) $message['timestamp']) : now(),
             'updated_at' => now(),
         ]);
     }

@@ -287,6 +287,8 @@ class WhatsAppController extends Controller
                 'business' => $m->business?->name,
                 'category' => $m->category,
                 'cost' => round((float) $m->cost, 2),
+                // What the shop paid for it from its WhatsApp balance.
+                'shopCharge' => round((float) $m->shop_charge, 2),
                 'billable' => $m->billable,
                 'createdAt' => $m->created_at?->toIso8601String(),
                 'updatedAt' => $m->updated_at?->toIso8601String(),

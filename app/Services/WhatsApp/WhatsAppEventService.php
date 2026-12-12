@@ -5,6 +5,7 @@ namespace App\Services\WhatsApp;
 use App\Enums\OrderStatus;
 use App\Enums\ServiceType;
 use App\Jobs\SendWhatsAppMessage;
+use App\Models\Business;
 use App\Models\Order;
 use App\Models\ShopCustomer;
 use App\Models\User;
@@ -31,6 +32,7 @@ class WhatsAppEventService
     public function __construct(
         private readonly WhatsAppSettings $settings,
         private readonly WhatsAppSender $sender,
+        private readonly WhatsAppShopWalletService $shopWallet,
     ) {}
 
     /**
@@ -42,7 +44,7 @@ class WhatsAppEventService
     {
         // The login code and the shop's own payment request only need WhatsApp
         // on; the automatic order updates also need automatic messages on.
-        $alwaysOn = in_array($event, ['otp', 'order_payment'], true);
+        $alwaysOn = in_array($event, ['otp', 'order_payment', 'order_receipt'], true);
         if (! $this->settings->active() || (! $alwaysOn && ! $this->settings->autoMessages())) {
             return null;
         }
@@ -89,71 +91,152 @@ class WhatsAppEventService
     }
 
     /**
-     * Why the shop can't send a payment request for this order right now, or
-     * null when it can. Shared by the send button and the automatic send.
+     * Which bill message fits the order now: a payment request (with Pay now)
+     * while money is due, the paid bill once it is settled, or null for a
+     * cancelled order.
      */
-    public function paymentBlockedReason(Order $order): ?string
+    public function billKind(Order $order): ?string
+    {
+        if ($order->status === OrderStatus::Cancelled) {
+            return null;
+        }
+        $open = in_array($order->status, [OrderStatus::Placed, OrderStatus::Confirmed], true);
+
+        return $open && $order->amountDue() > 0 ? 'payment' : 'receipt';
+    }
+
+    /**
+     * Why the shop can't send the bill on WhatsApp for this order right now,
+     * or null when it can. Shared by the button, the final bill and the
+     * automatic send.
+     */
+    public function billBlockedReason(Order $order): ?string
     {
         $order->loadMissing(['business', 'customer:id,name,phone']);
         $business = $order->business;
-        $mode = $business?->posSettings()->pay_message ?? 'off';
+        if ($business === null) {
+            return 'Order not found.';
+        }
+        $kind = $this->billKind($order);
+        $event = $kind === 'payment' ? 'order_payment' : 'order_receipt';
 
         return match (true) {
-            $business === null => 'Order not found.',
-            $mode === 'off' => 'Payment message on WhatsApp is off. Turn it on in Order settings.',
-            ! in_array($order->status, [OrderStatus::Placed, OrderStatus::Confirmed], true) => 'This order is already paid or closed.',
-            $order->amountDue() <= 0 => 'Nothing is due on this order.',
+            ($business->posSettings()->pay_message ?? 'off') === 'off' => 'WhatsApp bill is off. Turn it on in Settings → Orders & payment.',
+            $kind === null => 'This order is cancelled.',
             $this->paymentPhone($order) === null => 'This order has no customer mobile number.',
-            blank($business->posSettings()->upi_id) => 'Add your UPI ID in Billing settings first, so the customer can pay.',
-            $this->templateFor('order_payment') === null => 'Payment message is not ready yet. Listee will switch it on soon.',
-            default => null,
+            $kind === 'payment' && blank($business->posSettings()->upi_id) => 'Add your UPI ID first (POS → UPI), so the customer can pay.',
+            $this->templateFor($event) === null => $kind === 'payment'
+                ? 'Payment message is not ready yet. Listee will switch it on soon.'
+                : 'Paid bill message is not ready yet. Listee will switch it on soon.',
+            default => $this->shopWallet->lowReason($business, 'utility'),
         };
     }
 
     /**
-     * The shop taps "Send payment on WhatsApp": sent straight away so the
-     * screen can say whether it went. A second tap within a minute is the
+     * Send the bill now (the "WhatsApp bill" button, or the final bill), so
+     * the screen can say whether it went. A second tap within a minute is the
      * same message, not a new one.
      */
-    public function sendPayment(Order $order): WhatsAppMessage|string
+    public function sendBill(Order $order): WhatsAppMessage|string
     {
-        $reason = $this->paymentBlockedReason($order);
+        $reason = $this->billBlockedReason($order);
         if ($reason !== null) {
             return $reason;
         }
+        $kind = (string) $this->billKind($order);
+        $event = $kind === 'payment' ? 'order_payment' : 'order_receipt';
 
         return $this->sender->send(
-            $this->templateFor('order_payment'),
+            $this->templateFor($event),
             (string) $this->paymentPhone($order),
-            'order_payment',
-            $this->paymentContext($order),
+            $event,
+            $this->billContext($order, $kind),
             [],
             $order->business_id,
             null,
-            "order:{$order->uuid}:payment:".now()->format('YmdHi'),
+            "order:{$order->uuid}:{$kind}:".now()->format('YmdHi'),
+            $order->id,
         );
     }
 
     /**
-     * After a counter bill is saved unpaid with the customer's mobile, and the
-     * shop chose "send by itself": one payment request per bill.
+     * The shop chose "send by itself": the bill goes out after a counter bill
+     * is saved (paid, or "pay later" for takeaway) and when a counter order
+     * is paid at the end. A dine-in table still eating gets nothing until its
+     * final bill. One automatic bill per order, and no paid bill after a
+     * payment request already went.
      */
-    public function paymentAfterBill(Order $order): void
+    public function autoBill(Order $order): void
     {
         $order->loadMissing('business');
-        if (($order->business?->posSettings()->pay_message ?? 'off') !== 'auto' || $this->paymentBlockedReason($order) !== null) {
+        if (($order->business?->posSettings()->pay_message ?? 'off') !== 'auto' || $order->source !== 'counter') {
             return;
         }
-        $ref = "order:{$order->uuid}:payment";
-        if ($this->sender->alreadySent($ref)) {
+        $kind = $this->billKind($order);
+        if ($kind === null || $this->billBlockedReason($order) !== null) {
+            return;
+        }
+        $serviceType = $order->service_type instanceof ServiceType ? $order->service_type : ServiceType::tryFrom((string) $order->service_type);
+        if ($kind === 'payment' && $serviceType === ServiceType::DineIn) {
+            return;
+        }
+        if ($this->billSent($order)) {
             return;
         }
 
-        $template = $this->templateFor('order_payment');
+        $event = $kind === 'payment' ? 'order_payment' : 'order_receipt';
+        $template = $this->templateFor($event);
         $phone = (string) $this->paymentPhone($order);
-        $context = $this->paymentContext($order);
+        $context = $this->billContext($order, $kind);
         $businessId = $order->business_id;
-        DB::afterCommit(fn () => SendWhatsAppMessage::dispatchAfterResponse($template->id, $phone, 'order_payment', $context, $businessId, $ref));
+        $orderId = $order->id;
+        $ref = "order:{$order->uuid}:{$kind}";
+        DB::afterCommit(fn () => SendWhatsAppMessage::dispatchAfterResponse($template->id, $phone, $event, $context, $businessId, $ref, $orderId));
+    }
+
+    /** A bill message for this order already went out (or is on its way). */
+    public function billSent(Order $order): bool
+    {
+        return WhatsAppMessage::query()
+            ->where('order_id', $order->id)
+            ->whereIn('purpose', ['order_payment', 'order_receipt'])
+            ->where('status', '!=', 'failed')
+            ->exists();
+    }
+
+    /**
+     * The shop's own test: a payment request (or, with no UPI ID yet, a paid
+     * bill) for ₹1 to the owner's mobile, paid from the shop's balance. Its
+     * button opens a sample bill with the shop's real UPI, so the owner can
+     * check Pay now end to end.
+     */
+    public function sendTest(Business $business, User $actor): WhatsAppMessage|string
+    {
+        $business->loadMissing('owner');
+        $phone = ShopCustomer::normalizePhone($business->owner?->phone ?: $actor->phone ?: $business->phone);
+        $kind = filled($business->posSettings()->upi_id) ? 'payment' : 'receipt';
+        $template = $this->templateFor($kind === 'payment' ? 'order_payment' : 'order_receipt')
+            ?? $this->templateFor($kind === 'payment' ? 'order_receipt' : 'order_payment');
+        $reason = match (true) {
+            ! $this->settings->active() => 'WhatsApp is not switched on yet. Please try later.',
+            $phone === null => 'Add your mobile number in your profile first.',
+            $template === null => 'Bill messages are not ready yet. Listee will switch them on soon.',
+            default => $this->shopWallet->lowReason($business, 'utility'),
+        };
+        if ($reason !== null) {
+            return $reason;
+        }
+
+        $context = WhatsAppSender::shopContext($business) + [
+            'customer_name' => trim((string) ($business->owner?->name ?? $actor->name)) ?: null,
+            'order_token' => 'TEST',
+            'order_total' => '₹1',
+            'order_items' => '1 item',
+            'order_service' => 'Test',
+            'order_pay_id' => 'demo-'.$business->uuid,
+        ];
+
+        return $this->sender->send($template, $phone, 'shop_test', $context, [], $business->id);
     }
 
     /** The customer's number: their account, else the mobile typed at the counter. */
@@ -163,11 +246,12 @@ class WhatsAppEventService
     }
 
     /** @return array<string, string|null> */
-    private function paymentContext(Order $order): array
+    private function billContext(Order $order, string $kind): array
     {
         $order->loadMissing(['business.owner', 'customer:id,name,phone', 'items']);
         $context = WhatsAppSender::shopContext($order->business) + $this->orderContext($order);
-        $context['order_total'] = '₹'.rtrim(rtrim(number_format($order->amountDue(), 2, '.', ''), '0'), '.');
+        $amount = $kind === 'payment' ? $order->amountDue() : (float) $order->total;
+        $context['order_total'] = '₹'.rtrim(rtrim(number_format($amount, 2, '.', ''), '0'), '.');
         $context['customer_name'] = $context['customer_name'] ?? (trim((string) $order->customer_label) ?: null);
 
         return $context;

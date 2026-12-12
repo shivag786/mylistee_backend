@@ -11,6 +11,7 @@ use App\Services\PersonalLinkService;
 use App\Services\RazorpayService;
 use App\Services\SubscriptionPaymentService;
 use App\Services\TableBookingService;
+use App\Services\WhatsApp\WhatsAppShopWalletService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -83,6 +84,9 @@ class RazorpayWebhookController extends Controller
             }
             if ($result === 'not_ours') {
                 $result = app(CakeOrderService::class)->handleWebhook($payload);
+            }
+            if ($result === 'not_ours') {
+                $result = app(WhatsAppShopWalletService::class)->handleWebhook($payload);
             }
             if ($result === 'not_ours') {
                 $result = $this->payments->handleWebhook($payload);

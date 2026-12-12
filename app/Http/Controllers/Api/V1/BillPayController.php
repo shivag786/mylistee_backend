@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Enums\OrderStatus;
 use App\Http\Controllers\Controller;
+use App\Models\Business;
 use App\Models\Order;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -20,6 +21,11 @@ class BillPayController extends Controller
     /** GET /pay/{uuid} */
     public function show(string $uuid): JsonResponse
     {
+        // The shop's own test message: a ₹1 sample bill with the shop's real UPI.
+        if (str_starts_with($uuid, 'demo-')) {
+            return $this->demo(substr($uuid, 5));
+        }
+
         $order = Order::query()
             ->where('uuid', $uuid)
             ->with(['business:id,uuid,name,slug,logo_path', 'business.posSetting', 'items'])
@@ -50,5 +56,31 @@ class BillPayController extends Controller
             ])->values(),
             'upi' => filled($settings->upi_id) ? ['id' => $settings->upi_id, 'name' => $settings->upi_name ?: $order->business->name] : null,
         ], 'Bill.');
+    }
+
+    private function demo(string $businessUuid): JsonResponse
+    {
+        $business = Business::query()->where('uuid', $businessUuid)->with('posSetting')->first(['id', 'uuid', 'name', 'slug', 'logo_path']);
+        if ($business === null) {
+            return ApiResponse::error('Bill not found.', status: 404);
+        }
+        $settings = $business->posSettings();
+        $upi = filled($settings->upi_id);
+
+        return ApiResponse::success([
+            'shop' => [
+                'name' => $business->name,
+                'slug' => $business->slug,
+                'logo' => $business->logo_path ? Storage::disk('public')->url($business->logo_path) : null,
+            ],
+            'token' => 'TEST',
+            'placedAt' => now()->toIso8601String(),
+            'total' => 1.0,
+            'amountDue' => $upi ? 1.0 : 0.0,
+            'state' => $upi ? 'due' : 'paid',
+            'demo' => true,
+            'items' => [['name' => 'Test item', 'quantity' => 1, 'total' => 1.0]],
+            'upi' => $upi ? ['id' => $settings->upi_id, 'name' => $settings->upi_name ?: $business->name] : null,
+        ], 'Test bill.');
     }
 }

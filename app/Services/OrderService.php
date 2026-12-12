@@ -14,6 +14,7 @@ use App\Models\BusinessTable;
 use App\Models\Combo;
 use App\Models\Coupon;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\Reward;
 use App\Models\User;
@@ -229,88 +230,89 @@ class OrderService
         // The order and its payment stand or fall together: a payment that
         // doesn't add up must not leave an unpaid order behind.
         return DB::transaction(function () use ($business, $actor, $items, $serviceType, $table, $serviceAddress, $deliveryFee, $note, $customerLabel, $phone, $customer, $couponCode, $discount, $paidWith, $payments): Order {
-        $order = DB::transaction(function () use ($business, $actor, $items, $serviceType, $table, $serviceAddress, $deliveryFee, $note, $customerLabel, $phone, $customer, $couponCode, $discount): Order {
-            $priced = $this->priceItems($business, $items);
-            $subtotal = $priced['subtotal'];
-            ['billDiscount' => $billDiscount, 'coupon' => $coupon, 'couponDiscount' => $couponDiscount]
-                = $this->discounts($business, $customer, $subtotal, $couponCode);
-            $manual = $this->manualDiscount($actor, round($subtotal - $billDiscount - $couponDiscount, 2), $discount);
-            $bill = $this->tax->compute($business, self::taxLines($priced['lines']), $billDiscount + $couponDiscount + $manual['amount'], $deliveryFee, $this->tax->modeFor($business));
-            $total = $bill['total'];
-            $fees = $this->fees->split($total, 0.0);
-            $stockTaken = $this->stock->deduct($priced['stockNeeds']);
-            $now = Carbon::now();
+            $order = DB::transaction(function () use ($business, $actor, $items, $serviceType, $table, $serviceAddress, $deliveryFee, $note, $customerLabel, $phone, $customer, $couponCode, $discount): Order {
+                $priced = $this->priceItems($business, $items);
+                $subtotal = $priced['subtotal'];
+                ['billDiscount' => $billDiscount, 'coupon' => $coupon, 'couponDiscount' => $couponDiscount]
+                    = $this->discounts($business, $customer, $subtotal, $couponCode);
+                $manual = $this->manualDiscount($actor, round($subtotal - $billDiscount - $couponDiscount, 2), $discount);
+                $bill = $this->tax->compute($business, self::taxLines($priced['lines']), $billDiscount + $couponDiscount + $manual['amount'], $deliveryFee, $this->tax->modeFor($business));
+                $total = $bill['total'];
+                $fees = $this->fees->split($total, 0.0);
+                $stockTaken = $this->stock->deduct($priced['stockNeeds']);
+                $now = Carbon::now();
 
-            $order = Order::create([
-                'token' => $this->uniqueToken($business),
-                'serial' => Order::nextSerialFor($business->id),
-                'business_id' => $business->id,
-                'customer_id' => $customer?->id,
-                'source' => 'counter',
-                'customer_label' => $customerLabel !== null && trim($customerLabel) !== '' ? trim($customerLabel) : null,
-                'table_id' => $table?->id,
-                'status' => OrderStatus::Confirmed,
-                'kitchen_status' => $business->usesKitchen() ? KitchenStatus::Queued : null,
-                'payment_choice' => OrderPaymentService::CHOICE_COD,
-                'online_amount' => 0,
-                'convenience_fee' => 0,
-                'platform_fee' => $fees['platform'],
-                'gateway_fee' => $fees['gateway'],
-                'vendor_earning' => $fees['vendor'],
-                'service_type' => $serviceType,
-                'subtotal' => $subtotal,
-                'bill_discount' => $billDiscount,
-                'coupon_id' => $coupon?->id,
-                'coupon_discount' => $couponDiscount,
-                'coins_used' => 0,
-                'coin_discount' => 0,
-                'total' => $total,
-                'delivery_fee' => $deliveryFee,
-                'coins_earned' => 0,
-                'stock_deducted' => $stockTaken === [] ? null : $stockTaken,
-                'note' => $note,
-                'service_address' => $serviceAddress,
-                'delivery_phone' => $phone,
-                'placed_at' => $now,
-                'confirmed_at' => $now,
-                'created_by' => $actor->id,
-                'manual_discount' => $manual['amount'],
-                'manual_discount_percent' => $manual['percent'],
-                'discount_reason' => $manual['reason'],
-                'discount_by' => $manual['amount'] > 0 ? $actor->id : null,
-            ] + TaxService::orderColumns($bill));
+                $order = Order::create([
+                    'token' => $this->uniqueToken($business),
+                    'serial' => Order::nextSerialFor($business->id),
+                    'business_id' => $business->id,
+                    'customer_id' => $customer?->id,
+                    'source' => 'counter',
+                    'customer_label' => $customerLabel !== null && trim($customerLabel) !== '' ? trim($customerLabel) : null,
+                    'table_id' => $table?->id,
+                    'status' => OrderStatus::Confirmed,
+                    'kitchen_status' => $business->usesKitchen() ? KitchenStatus::Queued : null,
+                    'payment_choice' => OrderPaymentService::CHOICE_COD,
+                    'online_amount' => 0,
+                    'convenience_fee' => 0,
+                    'platform_fee' => $fees['platform'],
+                    'gateway_fee' => $fees['gateway'],
+                    'vendor_earning' => $fees['vendor'],
+                    'service_type' => $serviceType,
+                    'subtotal' => $subtotal,
+                    'bill_discount' => $billDiscount,
+                    'coupon_id' => $coupon?->id,
+                    'coupon_discount' => $couponDiscount,
+                    'coins_used' => 0,
+                    'coin_discount' => 0,
+                    'total' => $total,
+                    'delivery_fee' => $deliveryFee,
+                    'coins_earned' => 0,
+                    'stock_deducted' => $stockTaken === [] ? null : $stockTaken,
+                    'note' => $note,
+                    'service_address' => $serviceAddress,
+                    'delivery_phone' => $phone,
+                    'placed_at' => $now,
+                    'confirmed_at' => $now,
+                    'created_by' => $actor->id,
+                    'manual_discount' => $manual['amount'],
+                    'manual_discount_percent' => $manual['percent'],
+                    'discount_reason' => $manual['reason'],
+                    'discount_by' => $manual['amount'] > 0 ? $actor->id : null,
+                ] + TaxService::orderColumns($bill));
 
-            foreach (self::withTax($priced['lines'], $bill) as $line) {
-                $order->items()->create($line);
-            }
-            // The recipes' raw materials come off the kitchen's stock.
-            $this->raw->takeForOrder($order);
-
-            if ($manual['amount'] > 0) {
-                $this->discountAlert($order, $actor);
-            }
-
-            if ($coupon !== null) {
-                if ($customer !== null) {
-                    $this->rewards->redeem($coupon, $order, $customer, $couponDiscount);
-                } else {
-                    $coupon->increment('used_count');
+                foreach (self::withTax($priced['lines'], $bill) as $line) {
+                    $order->items()->create($line);
                 }
+                // The recipes' raw materials come off the kitchen's stock.
+                $this->raw->takeForOrder($order);
+
+                if ($manual['amount'] > 0) {
+                    $this->discountAlert($order, $actor);
+                }
+
+                if ($coupon !== null) {
+                    if ($customer !== null) {
+                        $this->rewards->redeem($coupon, $order, $customer, $couponDiscount);
+                    } else {
+                        $coupon->increment('used_count');
+                    }
+                }
+
+                return $order;
+            });
+
+            if ($paidWith !== null || ! empty($payments)) {
+                $order = $this->transition($order, OrderStatus::Paid, $actor, $paidWith, null, $payments);
             }
 
-            return $order;
-        });
+            // The mobile typed at the counter goes into the shop's customer book,
+            // and the bill can go on WhatsApp by itself (shop's setting): the paid
+            // bill, or a payment request for a takeaway "pay later".
+            app(ShopCustomerService::class)->rememberFromBill($business, $phone, $customer?->name ?? $order->customer_label);
+            $this->whatsapp->autoBill($order);
 
-        if ($paidWith !== null || ! empty($payments)) {
-            $order = $this->transition($order, OrderStatus::Paid, $actor, $paidWith, null, $payments);
-        }
-
-        // The mobile typed at the counter goes into the shop's customer book,
-        // and an unpaid bill can ask for payment on WhatsApp (shop's setting).
-        app(ShopCustomerService::class)->rememberFromBill($business, $phone, $customer?->name ?? $order->customer_label);
-        $this->whatsapp->paymentAfterBill($order);
-
-        return $order->load('items');
+            return $order->load('items');
         });
     }
 
@@ -576,7 +578,7 @@ class OrderService
                 $into->kitchen_changes = $changes === [] ? null : $changes;
             }
 
-            \App\Models\OrderItem::where('order_id', $from->id)->update(['order_id' => $into->id]);
+            OrderItem::where('order_id', $from->id)->update(['order_id' => $into->id]);
 
             $held = $into->stock_deducted ?? [];
             foreach ($from->stock_deducted ?? [] as $productId => $units) {
@@ -751,7 +753,7 @@ class OrderService
      *
      * @return array<int, int>
      */
-    private function unitsOf(\App\Models\OrderItem $line): array
+    private function unitsOf(OrderItem $line): array
     {
         if ($line->product_id !== null) {
             return [$line->product_id => 1];
@@ -1323,6 +1325,8 @@ class OrderService
         // no separate "Complete" step and the customer gets one message, not two.
         // Food still being made stays on the kitchen screen (see KitchenController).
         $order->update(['status' => OrderStatus::Completed, 'completed_at' => $order->paid_at]);
+        // A counter order paid at the end gets its paid bill on WhatsApp (shop's setting).
+        $this->whatsapp->autoBill($order);
 
         if ($order->customer) {
             $coins = $order->coins_earned > 0 ? " You earned {$order->coins_earned} coins." : '';

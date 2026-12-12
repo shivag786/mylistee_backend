@@ -278,13 +278,13 @@ Tap the button below to pay by UPI. Please ignore this if you have already paid.
             'forShops' => false,
             'event' => 'order_receipt',
             'header' => null,
-            'body' => 'Hi {{1}}, thank you for your order at {{3}}.
+            'body' => 'Hi {{1}}, thank you for your order at {{2}}.
 
-Your bill *{{2}}* of {{4}} is paid. Tap the button below to see your bill.',
+Your bill *{{3}}* of {{4}} is paid. Tap the button below to see your bill.',
             'bodyVars' => [
                 ['source' => 'customer_name'],
-                ['source' => 'order_token'],
                 ['source' => 'shop_name'],
+                ['source' => 'order_token'],
                 ['source' => 'order_total'],
             ],
             'footer' => 'Sent by Listee for the shop',

@@ -7,7 +7,8 @@ use App\Models\ShopCustomer;
 
 /**
  * A shop's customer book. The owner adds and edits rows by hand; a review left
- * through the shop's review link adds the reviewer automatically. Phones are
+ * through the shop's review link and a counter bill with a mobile add the
+ * customer automatically. Phones are
  * already normalized (ShopCustomer::normalizePhone) by the time they get here.
  */
 class ShopCustomerService
@@ -21,6 +22,7 @@ class ShopCustomerService
             'email' => $data['email'] ?? null,
             'city' => $data['city'] ?? null,
             'source' => 'manual',
+            'whatsapp_ok' => (bool) ($data['whatsappOk'] ?? false),
         ]);
     }
 
@@ -32,7 +34,7 @@ class ShopCustomerService
             'name' => $data['name'] ?? null,
             'email' => $data['email'] ?? null,
             'city' => $data['city'] ?? null,
-        ]);
+        ] + (array_key_exists('whatsappOk', $data) ? ['whatsapp_ok' => (bool) $data['whatsappOk']] : []));
 
         return $customer;
     }
@@ -53,6 +55,24 @@ class ShopCustomerService
         }
 
         return $customer;
+    }
+
+    /**
+     * A bill made at the counter with the customer's mobile puts them in the
+     * book (source "pos"), so the shop's list grows by itself. A name only
+     * fills a blank one; whether they want offers stays as the owner set it.
+     */
+    public function rememberFromBill(Business $business, ?string $phone, ?string $name): void
+    {
+        $phone = ShopCustomer::normalizePhone($phone);
+        if ($phone === null) {
+            return;
+        }
+        $name = $name !== null && trim($name) !== '' ? mb_substr(trim($name), 0, 80) : null;
+        $customer = $business->shopCustomers()->firstOrCreate(['phone' => $phone], ['name' => $name, 'source' => 'pos']);
+        if ($name !== null && $customer->name === null) {
+            $customer->update(['name' => $name]);
+        }
     }
 
     /**

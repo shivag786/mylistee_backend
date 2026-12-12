@@ -33,6 +33,7 @@ class WhatsAppSettings
         'order_ready' => ['label' => 'Order ready', 'to' => 'customer', 'hint' => 'Ready to collect / on its way'],
         'order_completed' => ['label' => 'Order completed', 'to' => 'customer', 'hint' => 'Thank-you after the order'],
         'order_cancelled' => ['label' => 'Order cancelled', 'to' => 'customer', 'hint' => 'The order was cancelled'],
+        'order_payment' => ['label' => 'Payment request — to the customer', 'to' => 'customer', 'hint' => 'Bill amount with a Pay button (shop sends it, or after a counter bill if the shop chose auto)'],
     ];
 
     /** Meta's billing categories the wallet keeps a rate for. */

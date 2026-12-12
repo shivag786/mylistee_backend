@@ -31,6 +31,7 @@ class WhatsAppTemplateService
         'order_total' => ['label' => 'Order total', 'for' => 'order', 'sample' => '₹340'],
         'order_items' => ['label' => 'Items count', 'for' => 'order', 'sample' => '3 items'],
         'order_service' => ['label' => 'Order type', 'for' => 'order', 'sample' => 'Home delivery'],
+        'order_pay_id' => ['label' => 'Bill link ending (for a Pay button)', 'for' => 'order', 'sample' => '9b2f3c1e-5d4a-4f7e-9c11-2a6b8d0e4f53'],
         'otp_code' => ['label' => 'One-time code', 'for' => 'otp', 'sample' => '482913'],
         'custom' => ['label' => 'Shop owner types it', 'for' => 'shop', 'sample' => ''],
         'fixed' => ['label' => 'Fixed text (set here)', 'for' => 'all', 'sample' => ''],
@@ -248,6 +249,26 @@ class WhatsAppTemplateService
             ],
             'footer' => null,
             'buttons' => [],
+        ],
+        [
+            'key' => 'order_payment',
+            'title' => 'Payment request (to customer)',
+            'name' => 'listee_bill_payment',
+            'category' => 'UTILITY',
+            'forShops' => false,
+            'event' => 'order_payment',
+            'header' => null,
+            'body' => "Hi {{1}}, your bill *{{2}}* at {{3}} is {{4}}.
+
+Tap the button below to pay by UPI. Please ignore this if you have already paid.",
+            'bodyVars' => [
+                ['source' => 'customer_name'],
+                ['source' => 'order_token'],
+                ['source' => 'shop_name'],
+                ['source' => 'order_total'],
+            ],
+            'footer' => 'Sent by Listee for the shop',
+            'buttons' => [['type' => 'URL', 'text' => 'Pay now', 'url' => 'https://listee.org/pay/{{1}}', 'var' => ['source' => 'order_pay_id']]],
         ],
     ];
 

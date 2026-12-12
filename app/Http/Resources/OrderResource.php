@@ -47,6 +47,8 @@ class OrderResource extends JsonResource
             'tableLabel' => $this->diningTable?->label,
             'serviceAddress' => $this->service_address,
             'deliveryPhone' => $this->delivery_phone,
+            // A number to send the bill to on WhatsApp: the customer's account or the counter mobile.
+            'hasMobile' => $this->customer_id !== null || filled($this->delivery_phone),
             'deliveryLocation' => $this->delivery_lat !== null && $this->delivery_lng !== null
                 ? ['lat' => (float) $this->delivery_lat, 'lng' => (float) $this->delivery_lng]
                 : null,

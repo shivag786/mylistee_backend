@@ -23,6 +23,8 @@ class ShopCustomerResource extends JsonResource
             'email' => $this->email,
             'city' => $this->city,
             'source' => $this->source,
+            // Agreed to get the shop's offers on WhatsApp.
+            'whatsappOk' => (bool) $this->whatsapp_ok,
             // Set by withCount('reviews') on the list endpoint.
             'reviewsCount' => (int) ($this->reviews_count ?? 0),
             'createdAt' => $this->created_at?->toIso8601String(),

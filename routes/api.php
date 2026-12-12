@@ -82,6 +82,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     Route::get('plans', [PlanController::class, 'index'])->name('plans.index');
     Route::get('businesses', [PublicBusinessController::class, 'index'])->name('businesses.index');
     Route::get('businesses/{slug}', [PublicBusinessController::class, 'show'])->name('businesses.show');
+    // The bill behind the "Pay now" button of a WhatsApp payment message.
+    Route::get('pay/{uuid}', [\App\Http\Controllers\Api\V1\BillPayController::class, 'show'])->middleware('throttle:60,1')->name('bill.pay');
     // Table booking from home: floor plan + rules, and free tables per time.
     Route::get('businesses/{slug}/booking', [\App\Http\Controllers\Api\V1\TableBookingController::class, 'show'])->name('businesses.booking');
     // Custom cakes: the shop's options, designs and open days.
@@ -440,6 +442,10 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             // Tables joined: one bill takes another's items. Split: some items to a new bill.
             Route::post('orders/{uuid}/merge', [OwnerOrderController::class, 'merge'])->name('orders.merge');
             Route::post('orders/{uuid}/split', [OwnerOrderController::class, 'split'])->name('orders.split');
+            // Payment message on WhatsApp: the shop's choice and the send button.
+            Route::get('payment-message', [\App\Http\Controllers\Api\V1\Business\PaymentMessageController::class, 'show'])->name('payment-message.show');
+            Route::put('payment-message', [\App\Http\Controllers\Api\V1\Business\PaymentMessageController::class, 'update'])->name('payment-message.update');
+            Route::post('orders/{uuid}/payment-message', [\App\Http\Controllers\Api\V1\Business\PaymentMessageController::class, 'send'])->middleware('throttle:20,1')->name('orders.payment-message');
             // Khata (udhaar book) — literal `entries` before {phone}.
             Route::get('khata', [\App\Http\Controllers\Api\V1\Business\KhataController::class, 'index'])->name('khata.index');
             Route::delete('khata/entries/{uuid}', [\App\Http\Controllers\Api\V1\Business\KhataController::class, 'destroy'])->name('khata.destroy');

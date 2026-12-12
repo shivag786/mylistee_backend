@@ -53,6 +53,7 @@ class SaveShopCustomerRequest extends FormRequest
             'name' => ['nullable', 'string', 'max:80'],
             'email' => ['nullable', 'email', 'max:120'],
             'city' => ['nullable', 'string', 'max:80'],
+            'whatsappOk' => ['sometimes', 'boolean'],
         ];
     }
 

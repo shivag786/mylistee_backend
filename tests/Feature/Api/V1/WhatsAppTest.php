@@ -490,7 +490,7 @@ class WhatsAppTest extends TestCase
         $this->connect();
         $this->fakeSend();
         foreach (['9111111111', '9222222222', '9333333333'] as $i => $phone) {
-            ShopCustomer::create(['business_id' => $business->id, 'phone' => $phone, 'name' => "C{$i}", 'source' => 'manual']);
+            ShopCustomer::create(['business_id' => $business->id, 'phone' => $phone, 'name' => "C{$i}", 'source' => 'manual', 'whatsapp_ok' => true]);
         }
 
         $this->token($owner)->getJson('/api/v1/business/whatsapp')
@@ -546,8 +546,8 @@ class WhatsAppTest extends TestCase
         [$owner, $business, $offer] = $this->offerShop(null);
         $this->connect();
         $this->fakeSend();
-        ShopCustomer::create(['business_id' => $business->id, 'phone' => '9111111111', 'name' => 'A', 'source' => 'manual']);
-        ShopCustomer::create(['business_id' => $business->id, 'phone' => '9222222222', 'name' => 'B', 'source' => 'manual']);
+        ShopCustomer::create(['business_id' => $business->id, 'phone' => '9111111111', 'name' => 'A', 'source' => 'manual', 'whatsapp_ok' => true]);
+        ShopCustomer::create(['business_id' => $business->id, 'phone' => '9222222222', 'name' => 'B', 'source' => 'manual', 'whatsapp_ok' => true]);
 
         $this->webhook([
             'contacts' => [['wa_id' => '919111111111', 'profile' => ['name' => 'A']]],

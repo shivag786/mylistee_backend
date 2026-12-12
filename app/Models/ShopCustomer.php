@@ -24,7 +24,13 @@ class ShopCustomer extends Model
         'email',
         'city',
         'source',
+        'whatsapp_ok',
     ];
+
+    protected function casts(): array
+    {
+        return ['whatsapp_ok' => 'boolean'];
+    }
 
     protected static function booted(): void
     {

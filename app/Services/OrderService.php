@@ -305,6 +305,11 @@ class OrderService
             $order = $this->transition($order, OrderStatus::Paid, $actor, $paidWith, null, $payments);
         }
 
+        // The mobile typed at the counter goes into the shop's customer book,
+        // and an unpaid bill can ask for payment on WhatsApp (shop's setting).
+        app(ShopCustomerService::class)->rememberFromBill($business, $phone, $customer?->name ?? $order->customer_label);
+        $this->whatsapp->paymentAfterBill($order);
+
         return $order->load('items');
         });
     }

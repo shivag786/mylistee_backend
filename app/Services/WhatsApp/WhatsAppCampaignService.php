@@ -29,7 +29,7 @@ use Illuminate\Validation\ValidationException;
  */
 class WhatsAppCampaignService
 {
-    public const AUDIENCES = ShopPushService::AUDIENCES + ['book' => 'Your customer book'];
+    public const AUDIENCES = ShopPushService::AUDIENCES + ['book' => 'Customer book (agreed to offers)'];
 
     /** Offers one number can get from one shop in a month. */
     public const PER_PHONE_PER_MONTH = 4;
@@ -135,7 +135,9 @@ class WhatsAppCampaignService
         if ($recipients->isEmpty()) {
             throw ValidationException::withMessages(['whatsapp' => [
                 $this->recipients($business, $data['audience'])->isEmpty()
-                    ? 'Nobody in this group has a mobile number yet.'
+                    ? ($data['audience'] === 'book'
+                        ? 'Nobody in your customer book has agreed to get offers on WhatsApp yet. Tick "Agreed to offers" on a customer first.'
+                        : 'Nobody in this group has a mobile number yet.')
                     : 'These customers already got all the offers they can this month.',
             ]]);
         }
@@ -169,7 +171,7 @@ class WhatsAppCampaignService
     public function recipients(Business $business, string $audience): Collection
     {
         $rows = $audience === 'book'
-            ? ShopCustomer::query()->where('business_id', $business->id)->latest('id')->get(['name', 'phone'])
+            ? ShopCustomer::query()->where('business_id', $business->id)->where('whatsapp_ok', true)->latest('id')->get(['name', 'phone'])
             : $this->push->audienceQuery($business, $audience)->whereNotNull('phone')->latest('id')->get(['name', 'phone']);
 
         return $rows

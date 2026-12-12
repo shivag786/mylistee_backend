@@ -26,6 +26,7 @@ class BusinessPosSetting extends Model
         'upi_name',
         'upi_qr_on_bill',
         'upi_qr_with_amount',
+        'pay_message',
         'day_start_hour',
         'alert_settings',
         'attendance_settings',
@@ -39,6 +40,7 @@ class BusinessPosSetting extends Model
         'round_off' => true,
         'upi_qr_on_bill' => false,
         'upi_qr_with_amount' => true,
+        'pay_message' => 'off',
         'day_start_hour' => 4,
     ];
 
@@ -57,6 +59,12 @@ class BusinessPosSetting extends Model
             'attendance_settings' => 'array',
         ];
     }
+
+    /**
+     * Payment message on WhatsApp after a bill: off, a send button on unpaid
+     * orders, or sent by itself when a counter bill with a mobile is saved unpaid.
+     */
+    public const PAY_MESSAGE_MODES = ['off', 'button', 'auto'];
 
     /** What the owner is alerted about, and the limits that trigger it. */
     public const ALERT_DEFAULTS = [

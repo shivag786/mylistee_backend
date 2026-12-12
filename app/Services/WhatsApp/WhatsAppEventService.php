@@ -231,9 +231,11 @@ class WhatsAppEventService
             'customer_name' => trim((string) ($business->owner?->name ?? $actor->name)) ?: null,
             'order_token' => 'TEST',
             'order_total' => '₹1',
+            'order_amount' => '1',
             'order_items' => '1 item',
             'order_service' => 'Test',
             'order_pay_id' => 'demo-'.$business->uuid,
+            'bill_pdf' => route('bill.pdf', ['uuid' => 'demo-'.$business->uuid]),
         ];
 
         return $this->sender->send($template, $phone, 'shop_test', $context, [], $business->id);
@@ -251,7 +253,9 @@ class WhatsAppEventService
         $order->loadMissing(['business.owner', 'customer:id,name,phone', 'items']);
         $context = WhatsAppSender::shopContext($order->business) + $this->orderContext($order);
         $amount = $kind === 'payment' ? $order->amountDue() : (float) $order->total;
-        $context['order_total'] = '₹'.rtrim(rtrim(number_format($amount, 2, '.', ''), '0'), '.');
+        $context['order_amount'] = rtrim(rtrim(number_format($amount, 2, '.', ''), '0'), '.');
+        $context['order_total'] = '₹'.$context['order_amount'];
+        $context['bill_pdf'] = route('bill.pdf', ['uuid' => $order->uuid]);
         $context['customer_name'] = $context['customer_name'] ?? (trim((string) $order->customer_label) ?: null);
 
         return $context;

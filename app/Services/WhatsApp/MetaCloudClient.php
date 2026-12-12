@@ -52,7 +52,7 @@ class MetaCloudClient
                 'parameters' => [match ($headerFormat) {
                     'IMAGE' => ['type' => 'image', 'image' => ['link' => $value]],
                     'VIDEO' => ['type' => 'video', 'video' => ['link' => $value]],
-                    'DOCUMENT' => ['type' => 'document', 'document' => ['link' => $value]],
+                    'DOCUMENT' => ['type' => 'document', 'document' => ['link' => $value, 'filename' => 'Bill.pdf']],
                     default => ['type' => 'text', 'text' => $value],
                 }],
             ];

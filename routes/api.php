@@ -136,6 +136,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     Route::get('businesses/{slug}', [PublicBusinessController::class, 'show'])->name('businesses.show');
     // The bill behind the "Pay now" button of a WhatsApp payment message.
     Route::get('pay/{uuid}', [BillPayController::class, 'show'])->middleware('throttle:60,1')->name('bill.pay');
+    // The bill as a PDF: the document Meta attaches to the WhatsApp bill message.
+    Route::get('pay/{uuid}/bill', [BillPayController::class, 'pdf'])->middleware('throttle:120,1')->name('bill.pdf');
     // WhatsApp recharge opened from the vendor app: Razorpay Checkout for one order, no sign-in.
     Route::get('recharge/{uuid}', [WhatsAppRechargeController::class, 'show'])->middleware('throttle:30,1')->name('whatsapp-recharge.show');
     Route::post('recharge/{uuid}/verify', [WhatsAppRechargeController::class, 'verify'])->middleware('throttle:20,1')->name('whatsapp-recharge.verify');

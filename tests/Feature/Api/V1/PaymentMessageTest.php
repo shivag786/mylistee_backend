@@ -285,6 +285,49 @@ class PaymentMessageTest extends TestCase
         $this->getJson('/api/v1/pay/'.Str::uuid())->assertNotFound();
     }
 
+    public function test_a_bill_template_with_a_document_attaches_the_bill_pdf(): void
+    {
+        [$owner, $business, $product] = $this->shop();
+        // Made in Meta's WhatsApp Manager: a PDF header and "Rs. {{4}}" in the text.
+        $template = WhatsAppTemplate::create([
+            'name' => 'listee_bill_payment', 'language' => 'en', 'category' => 'UTILITY', 'status' => 'APPROVED',
+            'header_format' => 'DOCUMENT',
+            'header_media_url' => 'https://scontent.whatsapp.net/expired.pdf',
+            'body' => 'Hi {{1}}, thank you for visiting {{2}}! Your bill no. {{3}} for Rs. {{4}} is attached.',
+            'variables' => [
+                'header' => ['source' => 'bill_pdf'],
+                'body' => [['source' => 'customer_name'], ['source' => 'shop_name'], ['source' => 'order_token'], ['source' => 'order_amount']],
+                'buttons' => [['source' => 'order_pay_id']],
+            ],
+        ]);
+        app(WhatsAppSettings::class)->update(['events' => ['order_payment' => $template->uuid]]);
+        $business->posSettings()->update(['pay_message' => 'button']);
+        $uuid = $this->bill($owner, $product, ['customerPhone' => '9876543210', 'customerName' => 'Ravi'])->json('data.id');
+
+        $this->as($owner)->postJson("/api/v1/business/orders/{$uuid}/payment-message")->assertOk();
+
+        $token = Order::first()->token;
+        $this->assertSame("Hi Ravi, thank you for visiting Chai Point! Your bill no. {$token} for Rs. 100 is attached.", WhatsAppMessage::sole()->body);
+        Http::assertSent(function (HttpRequest $r) use ($uuid) {
+            $header = collect($r->data()['template']['components'] ?? [])->firstWhere('type', 'header');
+
+            return ($header['parameters'][0]['document']['link'] ?? null) === route('bill.pdf', ['uuid' => $uuid])
+                && ! str_contains($r->body(), 'scontent.whatsapp.net');
+        });
+
+        // The link Meta downloads is a real PDF of the bill, open to anyone with it.
+        $pdf = $this->get("/api/v1/pay/{$uuid}/bill")->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $body = $pdf->getContent();
+        $this->assertStringStartsWith('%PDF-1.4', $body);
+        $this->assertStringContainsString('Chai Point', $body);
+        $this->assertStringContainsString('2 x Masala Chai', $body);
+        $this->assertStringContainsString('Pay by UPI to chaipoint@okaxis', $body);
+        $this->assertStringEndsWith('%%EOF
+', $body);
+        $this->get('/api/v1/pay/demo-'.$business->uuid.'/bill')->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->get('/api/v1/pay/'.Str::uuid().'/bill')->assertNotFound();
+    }
+
     public function test_counter_bills_fill_the_customer_book_and_offers_need_consent(): void
     {
         [$owner, $business, $product] = $this->shop();

@@ -29,6 +29,7 @@ class WhatsAppTemplateService
         'shop_phone' => ['label' => 'Shop phone', 'for' => 'all', 'sample' => '9876543210'],
         'order_token' => ['label' => 'Order number', 'for' => 'order', 'sample' => 'A12'],
         'order_total' => ['label' => 'Order total', 'for' => 'order', 'sample' => '₹340'],
+        'order_amount' => ['label' => 'Amount, number only (after "Rs.")', 'for' => 'order', 'sample' => '340'],
         'order_items' => ['label' => 'Items count', 'for' => 'order', 'sample' => '3 items'],
         'order_service' => ['label' => 'Order type', 'for' => 'order', 'sample' => 'Home delivery'],
         'order_pay_id' => ['label' => 'Bill link ending (for a Pay button)', 'for' => 'order', 'sample' => '9b2f3c1e-5d4a-4f7e-9c11-2a6b8d0e4f53'],
@@ -37,6 +38,7 @@ class WhatsAppTemplateService
         'fixed' => ['label' => 'Fixed text (set here)', 'for' => 'all', 'sample' => ''],
         'shop_image' => ['label' => "Shop's cover photo", 'for' => 'image', 'sample' => ''],
         'template_image' => ['label' => 'Image used at approval', 'for' => 'image', 'sample' => ''],
+        'bill_pdf' => ['label' => 'The bill as a PDF', 'for' => 'document', 'sample' => ''],
     ];
 
     /**
@@ -607,7 +609,7 @@ Your bill *{{3}}* of {{4}} is paid. Tap the button below to see your bill.',
             $header[] = $pick($vars['header'] ?? null, 'header');
         } elseif (in_array($template->header_format, ['IMAGE', 'VIDEO', 'DOCUMENT'], true)) {
             $source = $vars['header']['source'] ?? 'template_image';
-            $url = $source === 'shop_image' ? ($context['shop_image'] ?? null) : null;
+            $url = in_array($source, ['shop_image', 'bill_pdf'], true) ? ($context[$source] ?? null) : null;
             $header[] = $url ?: (string) $template->header_media_url;
         }
 
@@ -705,7 +707,10 @@ Your bill *{{3}}* of {{4}} is paid. Tap the button below to see your bill.',
         $header = null;
         if (($t['header_format'] ?? null) === 'TEXT' && WhatsAppTemplate::countVars($t['header'] ?? '') > 0) {
             $header = ['source' => 'custom', 'label' => 'Heading'];
-        } elseif (in_array($t['header_format'] ?? null, ['IMAGE', 'VIDEO', 'DOCUMENT'], true)) {
+        } elseif (($t['header_format'] ?? null) === 'DOCUMENT') {
+            // Meta's sample file link expires; a document header is the bill.
+            $header = ['source' => 'bill_pdf'];
+        } elseif (in_array($t['header_format'] ?? null, ['IMAGE', 'VIDEO'], true)) {
             $header = ['source' => 'template_image'];
         }
 

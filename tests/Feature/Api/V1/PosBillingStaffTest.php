@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Enums\UserRole;
+use App\Enums\UserStatus;
 use App\Models\Business;
 use App\Models\BusinessStaff;
 use App\Models\ModuleUsage;
@@ -118,7 +120,7 @@ class PosBillingStaffTest extends TestCase
         [$owner, $business, $product] = $this->shop();
         $business->update(['address' => 'MI Road', 'city' => 'Jaipur']);
         $this->gst($owner, ['legalName' => 'Tikka Foods Pvt Ltd', 'fssai' => '12345678901234']);
-        $customer = User::factory()->create(['role' => \App\Enums\UserRole::Customer, 'status' => \App\Enums\UserStatus::Active]);
+        $customer = User::factory()->create(['role' => UserRole::Customer, 'status' => UserStatus::Active]);
 
         $id = $this->as($customer)->postJson('/api/v1/orders', [
             'business' => $business->slug,
@@ -225,7 +227,7 @@ class PosBillingStaffTest extends TestCase
 
     public function test_turning_staff_off_signs_them_out(): void
     {
-        [$owner, , ] = $this->shop();
+        [$owner] = $this->shop();
         [$user, $row] = $this->staff($owner, 'cashier');
         $token = $user->createToken('staff')->plainTextToken;
 
@@ -255,6 +257,43 @@ class PosBillingStaffTest extends TestCase
         // A waiter can't discount at all.
         [$waiter] = $this->staff($owner, 'waiter');
         $this->counterOrder($waiter, $product, 1, ['discount' => ['type' => 'percent', 'value' => 5]])->assertStatus(422);
+    }
+
+    public function test_editing_a_bill_sets_the_customer_and_a_shop_discount(): void
+    {
+        [$owner, $business, $product] = $this->shop();
+        $uuid = $this->counterOrder($owner, $product, 2)->assertCreated()->json('data.id');
+
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$uuid}", [
+            'customerName' => '  Ravi Kumar ',
+            'customerPhone' => '+91 98765 43210',
+            'discount' => ['type' => 'percent', 'value' => 10, 'reason' => 'Regular'],
+        ])->assertOk()
+            ->assertJsonPath('data.customerName', 'Ravi Kumar')
+            ->assertJsonPath('data.deliveryPhone', '9876543210')
+            ->assertJsonPath('data.hasMobile', true)
+            ->assertJsonPath('data.manualDiscount', 20)
+            ->assertJsonPath('data.total', 180);
+        // The mobile lands in the shop's customer book.
+        $this->assertDatabaseHas('shop_customers', ['business_id' => $business->id, 'phone' => '9876543210']);
+
+        // A wrong number is refused; clearing both and the discount works.
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$uuid}", ['customerPhone' => '12345'])
+            ->assertStatus(422)->assertJsonValidationErrors('customerPhone');
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$uuid}", [
+            'customerName' => '', 'customerPhone' => '', 'discount' => ['type' => 'amount', 'value' => 0],
+        ])->assertOk()
+            ->assertJsonPath('data.deliveryPhone', null)
+            ->assertJsonPath('data.hasMobile', false)
+            ->assertJsonPath('data.manualDiscount', 0)
+            ->assertJsonPath('data.total', 200);
+
+        // A waiter without the discount right can fix the name, not discount.
+        [$waiter] = $this->staff($owner, 'waiter');
+        $this->as($waiter)->patchJson("/api/v1/business/orders/{$uuid}", ['customerName' => 'Table guest'])
+            ->assertOk()->assertJsonPath('data.customerName', 'Table guest');
+        $this->as($waiter)->patchJson("/api/v1/business/orders/{$uuid}", ['discount' => ['type' => 'percent', 'value' => 5]])
+            ->assertStatus(422);
     }
 
     public function test_staff_cancellation_and_removing_items_after_kot_alert_the_owner(): void
@@ -344,7 +383,7 @@ class PosBillingStaffTest extends TestCase
 
     public function test_a_cashier_without_reports_sees_only_the_cash_part(): void
     {
-        [$owner, , ] = $this->shop();
+        [$owner] = $this->shop();
         [$cashier] = $this->staff($owner, 'cashier');
         $this->as($cashier)->getJson('/api/v1/business/day-report')->assertOk()
             ->assertJsonMissingPath('data.sales')
@@ -356,7 +395,7 @@ class PosBillingStaffTest extends TestCase
     public function test_staff_check_in_with_selfie_and_gps_then_out(): void
     {
         Storage::fake('local');
-        [$owner, $business, ] = $this->shop();
+        [$owner, $business] = $this->shop();
         [$waiter, $row] = $this->staff($owner, 'waiter', ['shiftStart' => '13:30']);
 
         // 5 km away: refused.
@@ -395,7 +434,7 @@ class PosBillingStaffTest extends TestCase
     public function test_kiosk_punch_with_pin_and_month_summary_with_salary(): void
     {
         Storage::fake('local');
-        [$owner, $business, ] = $this->shop();
+        [$owner, $business] = $this->shop();
         [, $row] = $this->staff($owner, 'kitchen', ['monthlySalary' => 15000, 'weekOff' => [1], 'joinedOn' => '2026-11-01']);
 
         $this->as($owner)->post('/api/v1/business/attendance/kiosk', [
@@ -421,7 +460,7 @@ class PosBillingStaffTest extends TestCase
 
     public function test_late_staff_alert_from_the_scheduler(): void
     {
-        [$owner, $business, ] = $this->shop();
+        [$owner, $business] = $this->shop();
         $this->staff($owner, 'waiter', ['shiftStart' => '12:00']);
 
         $this->artisan('pos:alerts')->assertSuccessful();

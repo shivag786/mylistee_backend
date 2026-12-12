@@ -469,6 +469,29 @@ class OrderService
             $order->stock_deducted = $held === [] ? null : $held;
             $this->raw->adjustForOrder($order, $rawNeeds, $rawBack);
 
+            // Who the bill is for, typed at the counter. An order from a
+            // customer's own Listee account keeps their account's number.
+            if (array_key_exists('customerName', $changes)) {
+                $name = trim((string) $changes['customerName']);
+                $order->customer_label = $name !== '' ? mb_substr($name, 0, 80) : null;
+            }
+            if (array_key_exists('customerPhone', $changes)) {
+                $raw = trim((string) $changes['customerPhone']);
+                $phone = $this->counterPhone($raw);
+                if ($raw !== '' && $phone === null) {
+                    throw ValidationException::withMessages(['customerPhone' => ['Enter a 10-digit mobile number.']]);
+                }
+                if ($order->source !== 'counter' && $order->customer_id !== null && $phone !== $order->delivery_phone) {
+                    throw ValidationException::withMessages(['customerPhone' => ['This order came from the customer’s Listee account, so its number stays as it is.']]);
+                }
+                // A counter bill moved to another number stops counting as the old customer's.
+                if ($order->source === 'counter' && $phone !== $order->delivery_phone) {
+                    $order->customer_id = null;
+                }
+                $order->delivery_phone = $phone;
+            }
+            $customerChanged = $order->isDirty('customer_label') || $order->isDirty('delivery_phone');
+
             // A discount at the counter: set, changed, or taken off (value 0).
             $discountChanged = false;
             if (array_key_exists('discount', $changes) && $actor !== null) {
@@ -500,6 +523,10 @@ class OrderService
 
             if ($discountChanged && (float) $order->manual_discount > 0 && $actor !== null) {
                 $this->discountAlert($order, $actor);
+            }
+
+            if ($customerChanged && filled($order->delivery_phone)) {
+                app(ShopCustomerService::class)->rememberFromBill($business, $order->delivery_phone, $order->customer_label);
             }
 
             return [$order, $tableChanged, $itemsChanged];

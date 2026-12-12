@@ -281,9 +281,12 @@ class OrderController extends Controller
             'discount.type' => ['required_with:discount.value', Rule::in(['percent', 'amount'])],
             'discount.value' => ['nullable', 'numeric', 'min:0', 'max:9999999'],
             'discount.reason' => ['nullable', 'string', 'max:120'],
+            // The customer at the counter: name and mobile (empty clears).
+            'customerName' => ['sometimes', 'nullable', 'string', 'max:80'],
+            'customerPhone' => ['sometimes', 'nullable', 'string', 'max:20'],
         ]);
         $user = $request->user();
-        $editsOrder = array_intersect_key($validated, array_flip(['table', 'quantities', 'add'])) !== [];
+        $editsOrder = array_intersect_key($validated, array_flip(['table', 'quantities', 'add', 'customerName', 'customerPhone'])) !== [];
         if ($editsOrder && ! $user->canAtShop('take_orders') && ! $user->canAtShop('cancel_orders')) {
             return ApiResponse::error('You are not allowed to change orders. Please ask the owner.', status: 403);
         }

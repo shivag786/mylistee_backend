@@ -231,6 +231,9 @@ class WhatsAppEventService
             'customer_name' => trim((string) ($business->owner?->name ?? $actor->name)) ?: null,
             'order_token' => 'TEST',
             'order_total' => '₹1',
+            'bill_total' => '₹1',
+            'amount_due' => '₹1',
+            'order_item_list' => '1 x Test item',
             'order_amount' => '1',
             'order_items' => '1 item',
             'order_service' => 'Test',
@@ -255,6 +258,7 @@ class WhatsAppEventService
         $amount = $kind === 'payment' ? $order->amountDue() : (float) $order->total;
         $context['order_amount'] = rtrim(rtrim(number_format($amount, 2, '.', ''), '0'), '.');
         $context['order_total'] = '₹'.$context['order_amount'];
+        $context['amount_due'] = '₹'.rtrim(rtrim(number_format($kind === 'payment' ? $order->amountDue() : 0, 2, '.', ''), '0'), '.');
         $context['bill_pdf'] = route('bill.pdf', ['uuid' => $order->uuid]);
         $context['customer_name'] = $context['customer_name'] ?? (trim((string) $order->customer_label) ?: null);
 
@@ -274,16 +278,39 @@ class WhatsAppEventService
             ->exists();
     }
 
+    /**
+     * "2 x Masala Chai, 1 x Samosa" on one line — WhatsApp refuses line breaks
+     * inside a filled-in blank — cut short with "+3 more" when it runs long.
+     */
+    public static function itemList(Order $order, int $limit = 600): string
+    {
+        $parts = $order->items->map(fn ($i) => (int) $i->quantity.' x '.trim(preg_replace('/\s+/u', ' ', (string) $i->name) ?? ''))->values()->all();
+        $out = '';
+        foreach ($parts as $n => $part) {
+            $next = $out === '' ? $part : $out.', '.$part;
+            $left = count($parts) - $n - 1;
+            if (mb_strlen($next) > $limit - ($left > 0 ? 12 : 0)) {
+                return ($out === '' ? mb_substr($part, 0, $limit - 12) : $out).' +'.(count($parts) - $n).' more';
+            }
+            $out = $next;
+        }
+
+        return $out;
+    }
+
     /** @return array<string, string|null> */
     private function orderContext(Order $order): array
     {
         $type = $order->service_type instanceof ServiceType ? $order->service_type : ServiceType::tryFrom((string) $order->service_type);
         $items = (int) $order->items->sum('quantity');
+        $total = '₹'.rtrim(rtrim(number_format((float) $order->total, 2, '.', ''), '0'), '.');
 
         return [
             'customer_name' => trim((string) ($order->customer?->name ?? '')) ?: null,
             'order_token' => (string) $order->token,
-            'order_total' => '₹'.rtrim(rtrim(number_format((float) $order->total, 2, '.', ''), '0'), '.'),
+            'order_total' => $total,
+            'bill_total' => $total,
+            'order_item_list' => self::itemList($order),
             'order_items' => $items === 1 ? '1 item' : "{$items} items",
             'order_service' => $type === ServiceType::Delivery ? 'Home delivery' : $order->serviceLabel(),
             'order_pay_id' => (string) $order->uuid,

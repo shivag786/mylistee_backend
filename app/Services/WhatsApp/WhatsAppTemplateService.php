@@ -31,6 +31,9 @@ class WhatsAppTemplateService
         'order_total' => ['label' => 'Order total', 'for' => 'order', 'sample' => '₹340'],
         'order_amount' => ['label' => 'Amount, number only (after "Rs.")', 'for' => 'order', 'sample' => '340'],
         'order_items' => ['label' => 'Items count', 'for' => 'order', 'sample' => '3 items'],
+        'order_item_list' => ['label' => 'Items with quantity (one line)', 'for' => 'order', 'sample' => '2 x Masala Chai, 1 x Samosa'],
+        'bill_total' => ['label' => 'Bill total', 'for' => 'order', 'sample' => '₹120'],
+        'amount_due' => ['label' => 'Amount left to pay', 'for' => 'order', 'sample' => '₹120'],
         'order_service' => ['label' => 'Order type', 'for' => 'order', 'sample' => 'Home delivery'],
         'order_pay_id' => ['label' => 'Bill link ending (for a Pay button)', 'for' => 'order', 'sample' => '9b2f3c1e-5d4a-4f7e-9c11-2a6b8d0e4f53'],
         'otp_code' => ['label' => 'One-time code', 'for' => 'otp', 'sample' => '482913'],
@@ -255,19 +258,26 @@ class WhatsAppTemplateService
         [
             'key' => 'order_payment',
             'title' => 'Payment request (to customer)',
-            'name' => 'listee_bill_payment',
+            'name' => 'listee_bill_pay_now',
             'category' => 'UTILITY',
             'forShops' => false,
             'event' => 'order_payment',
             'header' => null,
-            'body' => 'Hi {{1}}, your bill *{{2}}* at {{3}} is {{4}}.
+            'body' => 'Hi {{1}}, thank you for your order at {{2}}.
 
-Tap the button below to pay by UPI. Please ignore this if you have already paid.',
+Bill no.: {{3}}
+Items: {{4}}
+Total: {{5}}
+To pay: *{{6}}*
+
+Tap Pay now to pay by UPI. Please ignore this if you have already paid.',
             'bodyVars' => [
                 ['source' => 'customer_name'],
-                ['source' => 'order_token'],
                 ['source' => 'shop_name'],
-                ['source' => 'order_total'],
+                ['source' => 'order_token'],
+                ['source' => 'order_item_list'],
+                ['source' => 'bill_total'],
+                ['source' => 'amount_due'],
             ],
             'footer' => 'Sent by Listee for the shop',
             'buttons' => [['type' => 'URL', 'text' => 'Pay now', 'url' => 'https://listee.org/pay/{{1}}', 'var' => ['source' => 'order_pay_id']]],
@@ -321,7 +331,9 @@ Your bill *{{3}}* of {{4}} is paid. Tap the button below to see your bill.',
         }
 
         $headerFormat = $data['headerFormat'] ?? null;
-        $body = trim((string) $data['body']);
+        $body = trim(str_replace('
+', '
+', (string) $data['body']));
         $bodyVars = array_values((array) ($data['bodyVars'] ?? []));
         $buttons = array_values((array) ($data['buttons'] ?? []));
 

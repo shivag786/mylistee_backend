@@ -4,13 +4,16 @@ namespace Tests\Feature\Api\V1;
 
 use App\Models\Business;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\ShopCustomer;
 use App\Models\User;
 use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppTemplate;
 use App\Services\WhatsApp\WhatsAppCampaignService;
+use App\Services\WhatsApp\WhatsAppEventService;
 use App\Services\WhatsApp\WhatsAppSettings;
+use App\Services\WhatsApp\WhatsAppTemplateService;
 use App\Services\WhatsApp\WhatsAppWalletService;
 use Database\Seeders\PlanSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -283,6 +286,58 @@ class PaymentMessageTest extends TestCase
         $this->as($owner)->patchJson("/api/v1/business/orders/{$uuid}/status", ['status' => 'paid', 'paymentMethod' => 'upi'])->assertOk();
         $this->getJson("/api/v1/pay/{$uuid}")->assertOk()->assertJsonPath('data.state', 'paid')->assertJsonPath('data.amountDue', 0);
         $this->getJson('/api/v1/pay/'.Str::uuid())->assertNotFound();
+    }
+
+    public function test_the_pay_now_bill_lists_the_items_and_what_is_left_to_pay(): void
+    {
+        [$owner, $business, $product] = $this->shop();
+        $preset = collect(WhatsAppTemplateService::PRESETS)->firstWhere('key', 'order_payment');
+        $template = WhatsAppTemplate::create([
+            'name' => $preset['name'], 'language' => 'en', 'category' => 'UTILITY', 'status' => 'APPROVED',
+            'body' => $preset['body'],
+            'variables' => ['header' => null, 'body' => $preset['bodyVars'], 'buttons' => [$preset['buttons'][0]['var']]],
+        ]);
+        app(WhatsAppSettings::class)->update(['events' => ['order_payment' => $template->uuid]]);
+        $business->posSettings()->update(['pay_message' => 'button']);
+        $samosa = Product::factory()->create(['business_id' => $business->id, 'name' => 'Samosa
+(2 pcs)', 'selling_price' => 20, 'stock_qty' => null]);
+        $uuid = $this->as($owner)->postJson('/api/v1/business/orders', [
+            'items' => [['type' => 'product', 'id' => $product->uuid, 'quantity' => 2], ['type' => 'product', 'id' => $samosa->uuid, 'quantity' => 1]],
+            'customerPhone' => '9876543210', 'customerName' => 'Ravi',
+        ])->assertCreated()->json('data.id');
+
+        $this->as($owner)->postJson("/api/v1/business/orders/{$uuid}/payment-message")->assertOk();
+
+        $token = Order::first()->token;
+        $this->assertSame(
+            str_replace('
+', '
+', "Hi Ravi, thank you for your order at Chai Point.
+
+Bill no.: {$token}
+Items: 2 x Masala Chai, 1 x Samosa (2 pcs)
+Total: ₹120
+To pay: *₹120*
+
+Tap Pay now to pay by UPI. Please ignore this if you have already paid."),
+            str_replace('
+', '
+', WhatsAppMessage::sole()->body),
+        );
+        // No file goes with it; the Pay now button opens this bill.
+        Http::assertSent(fn (HttpRequest $r) => collect($r->data()['template']['components'] ?? [])->firstWhere('type', 'header') === null
+            && str_contains($r->body(), $uuid));
+    }
+
+    public function test_a_long_item_list_is_cut_short_on_one_line(): void
+    {
+        $order = new Order;
+        $order->setRelation('items', collect(range(1, 40))->map(fn ($n) => new OrderItem(['name' => "Dish number {$n}", 'quantity' => 1])));
+        $list = WhatsAppEventService::itemList($order, 120);
+
+        $this->assertLessThanOrEqual(120, mb_strlen($list));
+        $this->assertStringStartsWith('1 x Dish number 1, 1 x Dish number 2', $list);
+        $this->assertMatchesRegularExpression('/ \+\d+ more$/', $list);
     }
 
     public function test_a_bill_template_with_a_document_attaches_the_bill_pdf(): void

@@ -66,6 +66,7 @@ use App\Http\Controllers\Api\V1\Business\QrController;
 use App\Http\Controllers\Api\V1\Business\RawMaterialController;
 use App\Http\Controllers\Api\V1\Business\RedemptionController;
 use App\Http\Controllers\Api\V1\Business\ReelController;
+use App\Http\Controllers\Api\V1\Business\ReportHistoryController;
 use App\Http\Controllers\Api\V1\Business\ReviewController as OwnerReviewController;
 use App\Http\Controllers\Api\V1\Business\RewardController;
 use App\Http\Controllers\Api\V1\Business\SalesReportController;
@@ -138,6 +139,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     Route::get('pay/{uuid}', [BillPayController::class, 'show'])->middleware('throttle:60,1')->name('bill.pay');
     // The bill as a PDF: the document Meta attaches to the WhatsApp bill message.
     Route::get('pay/{uuid}/bill', [BillPayController::class, 'pdf'])->middleware('throttle:120,1')->name('bill.pdf');
+    // A shop's report file (PDF / Excel); the sealed link is the key, for 15 minutes.
+    Route::get('reports/download', [ReportHistoryController::class, 'download'])->middleware('throttle:30,1')->name('reports.download');
     // WhatsApp recharge opened from the vendor app: Razorpay Checkout for one order, no sign-in.
     Route::get('recharge/{uuid}', [WhatsAppRechargeController::class, 'show'])->middleware('throttle:30,1')->name('whatsapp-recharge.show');
     Route::post('recharge/{uuid}/verify', [WhatsAppRechargeController::class, 'verify'])->middleware('throttle:20,1')->name('whatsapp-recharge.verify');
@@ -632,6 +635,9 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             });
             Route::get('day-report', [DayReportController::class, 'show'])->name('day-report');
             Route::get('sales-report', [SalesReportController::class, 'show'])->name('sales-report');
+            // Reports & history: every money entry with filters, day by day, PDF / Excel.
+            Route::get('reports/history', [ReportHistoryController::class, 'history'])->name('reports.history');
+            Route::post('reports/export', [ReportHistoryController::class, 'export'])->middleware('throttle:20,1')->name('reports.export');
             Route::get('day-close', [DayReportController::class, 'index'])->name('day-close.index');
             Route::post('day-close', [DayReportController::class, 'close'])->name('day-close.store');
             Route::post('cash-movements', [DayReportController::class, 'storeMovement'])->name('cash-movements.store');

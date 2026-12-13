@@ -81,12 +81,12 @@ return [
         'cash' => [
             'name' => 'Cash drawer & day close',
             'description' => 'Cash in / out of the drawer and the end-of-day cash count',
-            'routes' => ['business.day-report', 'business.day-close.*', 'business.cash-movements.*'],
+            'routes' => ['business.day-report', 'business.day-close.*', 'business.cash-movements.*', 'business.reports.*'],
         ],
         'reports' => [
             'name' => 'See sales & reports',
             'description' => 'Day-end report, analytics and sales numbers',
-            'routes' => ['business.day-report', 'business.day-close.index', 'business.analytics', 'business.sales-report'],
+            'routes' => ['business.day-report', 'business.day-close.index', 'business.analytics', 'business.sales-report', 'business.reports.*'],
         ],
         'staff' => [
             'name' => 'Manage staff & attendance',

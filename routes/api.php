@@ -506,6 +506,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::get('payment-message', [PaymentMessageController::class, 'show'])->name('payment-message.show');
             Route::put('payment-message', [PaymentMessageController::class, 'update'])->name('payment-message.update');
             Route::post('orders/{uuid}/payment-message', [PaymentMessageController::class, 'send'])->middleware('throttle:20,1')->name('orders.payment-message');
+            Route::get('orders/{uuid}/final-bill', [PaymentMessageController::class, 'finalBillPreview'])->name('orders.final-bill.preview');
             Route::post('orders/{uuid}/final-bill', [PaymentMessageController::class, 'finalBill'])->middleware('throttle:30,1')->name('orders.final-bill');
             // Khata (udhaar book) — literal `entries` before {phone}.
             Route::get('khata', [KhataController::class, 'index'])->name('khata.index');

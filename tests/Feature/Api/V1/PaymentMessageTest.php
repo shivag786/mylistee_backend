@@ -254,6 +254,41 @@ class PaymentMessageTest extends TestCase
         $this->assertSame(0, WhatsAppMessage::count());
     }
 
+    public function test_the_final_bill_box_shows_what_will_happen_and_follows_its_switches(): void
+    {
+        [$owner, $business, $product] = $this->shop();
+        $this->template();
+        $business->posSettings()->update(['pay_message' => 'button', 'bill_print' => true]);
+        $noMobile = $this->bill($owner, $product, ['serviceType' => 'dine_in'])->json('data.id');
+        $uuid = $this->bill($owner, $product, ['customerPhone' => '9876543210', 'serviceType' => 'dine_in'])->json('data.id');
+
+        // Before sending: print is on, WhatsApp can go, and why not when it can't.
+        $this->as($owner)->getJson("/api/v1/business/orders/{$uuid}/final-bill")->assertOk()
+            ->assertJsonPath('data.print', true)->assertJsonPath('data.mode', 'button')
+            ->assertJsonPath('data.whatsappBlocked', null)->assertJsonPath('data.balance', 50);
+        $this->as($owner)->getJson("/api/v1/business/orders/{$noMobile}/final-bill")->assertOk()
+            ->assertJsonPath('data.whatsappBlocked', 'This order has no customer mobile number.');
+
+        // Too little balance: the bill is still made, WhatsApp is skipped and says why.
+        $business->forceFill(['whatsapp_balance' => 0.1])->save();
+        $this->as($owner)->postJson("/api/v1/business/orders/{$uuid}/final-bill", ['print' => true, 'whatsapp' => true])->assertOk()
+            ->assertJsonPath('data.print', true)->assertJsonPath('data.whatsapp.sent', false)
+            ->assertJsonPath('data.whatsapp.skipped', true)->assertJsonPath('data.canSend', false);
+        $this->assertSame(0, WhatsAppMessage::count());
+
+        // With balance, the switches decide (even on "by a button").
+        $business->forceFill(['whatsapp_balance' => 50])->save();
+        $this->as($owner)->postJson("/api/v1/business/orders/{$uuid}/final-bill", ['print' => false, 'whatsapp' => true])->assertOk()
+            ->assertJsonPath('data.print', false)->assertJsonPath('data.whatsapp.sent', true);
+        $this->assertSame(1, WhatsAppMessage::count());
+
+        // WhatsApp off in Settings: the switch can't turn it on.
+        $business->posSettings()->update(['pay_message' => 'off']);
+        $this->as($owner)->postJson("/api/v1/business/orders/{$uuid}/final-bill", ['whatsapp' => true])->assertOk()
+            ->assertJsonPath('data.whatsapp', null);
+        $this->assertSame(1, WhatsAppMessage::count());
+    }
+
     public function test_the_owner_tests_on_their_own_mobile_with_a_sample_bill(): void
     {
         [$owner, $business] = $this->shop();

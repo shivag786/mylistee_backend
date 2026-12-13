@@ -87,6 +87,31 @@ class PaymentMessageController extends Controller
     }
 
     /**
+     * GET /business/orders/{uuid}/final-bill — what the final bill would do,
+     * for the screen to show before it is sent: print or not, and whether the
+     * WhatsApp bill can go (and if not, why: no number, low balance, off).
+     */
+    public function finalBillPreview(Request $request, string $uuid): JsonResponse
+    {
+        $business = $this->business($request);
+        $order = $business->orders()->where('uuid', $uuid)->first();
+        if ($order === null) {
+            return ApiResponse::error('Order not found.', status: 404);
+        }
+        $settings = $business->posSettings();
+        $mode = $settings->pay_message ?: 'off';
+
+        return ApiResponse::success([
+            'print' => (bool) ($settings->bill_print ?? true),
+            'mode' => $mode,
+            'whatsappBlocked' => $this->whatsapp->billBlockedReason($order),
+            'shopPays' => $this->shopWallet->enabled(),
+            'balance' => $this->shopWallet->balance($business),
+            'price' => $this->shopWallet->price('utility'),
+        ], 'Final bill preview.');
+    }
+
+    /**
      * POST /business/orders/{uuid}/final-bill — the table asked for the bill
      * (or the order is done). Sends the bill on WhatsApp when the shop chose
      * "by itself", and tells the screen whether to print.
@@ -102,22 +127,30 @@ class PaymentMessageController extends Controller
             return ApiResponse::error('This order is cancelled.', null, 422);
         }
 
+        $request->validate([
+            'print' => ['sometimes', 'boolean'],
+            'whatsapp' => ['sometimes', 'boolean'],
+        ]);
         $settings = $business->posSettings();
         $mode = $settings->pay_message ?: 'off';
+        // The final bill box sends its own switches; older apps leave them
+        // out and get the shop's settings.
+        $sendNow = $request->has('whatsapp') ? $mode !== 'off' && $request->boolean('whatsapp') : $mode === 'auto';
+        $print = $request->has('print') ? $request->boolean('print') : (bool) ($settings->bill_print ?? true);
         $whatsapp = null;
-        if ($mode === 'auto') {
+        if ($sendNow) {
             $result = $this->whatsapp->sendBill($order);
             $whatsapp = $result instanceof WhatsAppMessage
                 ? ['sent' => $result->status !== 'failed', 'message' => $result->status === 'failed' ? 'WhatsApp not sent: '.($result->error ?: 'WhatsApp did not take it.') : 'Bill sent on WhatsApp.']
-                : ['sent' => false, 'message' => 'WhatsApp not sent: '.$result];
+                : ['sent' => false, 'skipped' => true, 'message' => 'WhatsApp skipped: '.$result];
         }
 
         return ApiResponse::success([
             'order' => new OrderResource($order->fresh()->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name', 'latestWhatsApp'])),
-            'print' => (bool) ($settings->bill_print ?? true),
+            'print' => $print,
             'whatsapp' => $whatsapp,
             // "By a button": the screen offers the WhatsApp bill button instead.
-            'canSend' => $mode === 'button' && $this->whatsapp->billBlockedReason($order) === null,
+            'canSend' => ! $sendNow && $mode === 'button' && $this->whatsapp->billBlockedReason($order) === null,
         ], "Final bill #{$order->token}.");
     }
 

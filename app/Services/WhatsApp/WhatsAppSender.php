@@ -6,6 +6,7 @@ use App\Models\Business;
 use App\Models\ShopCustomer;
 use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppTemplate;
+use App\Support\Phone;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -60,6 +61,8 @@ class WhatsAppSender
         }
 
         $digits = ShopCustomer::normalizePhone($phone);
+        // A number from another country ("+971…"): sent as it is, never re-prefixed.
+        $international = $digits === null ? Phone::international($phone) : null;
         $category = strtolower((string) $template->category);
 
         $message = WhatsAppMessage::create([
@@ -67,20 +70,24 @@ class WhatsAppSender
             'business_id' => $businessId,
             'campaign_id' => $campaignId,
             'purpose' => $purpose,
-            'phone' => (string) ($digits ?? preg_replace('/\D+/', '', $phone)),
+            'phone' => (string) ($digits ?? ($international !== null ? '+'.$international : preg_replace('/\D+/', '', $phone))),
             'status' => 'queued',
             'category' => $category,
             'ref' => $ref,
             'order_id' => $orderId,
         ]);
 
-        $cost = $digits !== null ? $this->wallet->estimate($category, $this->windowOpen($digits)) : 0.0;
+        $cost = match (true) {
+            $digits !== null => $this->wallet->estimate($category, $this->windowOpen($digits)),
+            $international !== null => $this->wallet->estimate($category, false),
+            default => 0.0,
+        };
 
         $error = match (true) {
             ! $this->settings->active() => 'WhatsApp is switched off.',
             ! $template->isApproved() => 'The template is not approved yet.',
-            $digits === null => 'Not a valid mobile number.',
-            $category === 'marketing' && $this->optedOut($digits) => 'This number asked not to get offers (STOP).',
+            $digits === null && $international === null => 'Not a valid mobile number.',
+            $category === 'marketing' && $this->optedOut((string) ($digits ?? '+'.$international)) => 'This number asked not to get offers (STOP).',
             default => $this->wallet->blockedReason($cost, $businessId, $purpose),
         };
         // The shop pays for its own messages: take the price before it goes.
@@ -104,7 +111,7 @@ class WhatsAppSender
         try {
             $values = $this->templates->resolve($template, $context, $typed);
             $id = $this->client->sendTemplate(
-                to: $this->settings->countryDigits().$digits,
+                to: $international ?? $this->settings->countryDigits().$digits,
                 name: $template->name,
                 language: $template->language,
                 headerFormat: $template->header_format,

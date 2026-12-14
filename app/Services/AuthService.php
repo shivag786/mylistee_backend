@@ -6,9 +6,11 @@ use App\Enums\CoinSource;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\User;
+use App\Support\Phone;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
  * Owns the authentication flow (document/phase/12 §Firebase Login Flow).
@@ -30,7 +32,7 @@ class AuthService
      * @return array{user: User, token: string}
      *
      * @throws ValidationException when the token cannot be verified
-     * @throws \Symfony\Component\HttpKernel\Exception\HttpException when suspended
+     * @throws HttpException when suspended
      */
     public function loginWithGoogle(string $idToken): array
     {
@@ -55,13 +57,19 @@ class AuthService
      * @return array{user: User, token: string}
      *
      * @throws ValidationException on bad credentials
-     * @throws \Symfony\Component\HttpKernel\Exception\HttpException when suspended
+     * @throws HttpException when suspended
      */
-    public function loginWithPin(string $identifier, string $pin, ?string $ip = null): array
+    public function loginWithPin(string $identifier, string $pin, ?string $ip = null, ?string $country = null): array
     {
+        $identifier = trim($identifier);
+        $isEmail = str_contains($identifier, '@');
+        // The number as it is stored (country code included), so "98765 43210",
+        // "+91 98765 43210" and "09876543210" are all the same account.
+        $phone = $isEmail ? null : Phone::normalize($country, $identifier);
+
         // Per-account lockout: 5 failed attempts locks that identifier for 15
         // minutes (brute-force protection — flagged in SECURITY_AUDIT.md).
-        $key = 'pin-login:'.mb_strtolower(trim($identifier));
+        $key = 'pin-login:'.mb_strtolower($phone ?? $identifier);
 
         // Per-address cap on failures. The per-account lockout above never trips
         // for one guess tried against many numbers, which is how common PINs are
@@ -81,9 +89,14 @@ class AuthService
             ]);
         }
 
-        $user = User::where('phone', $identifier)
-            ->orWhere('email', $identifier)
-            ->first();
+        // Bound parameters only; the input never becomes part of the SQL.
+        $user = match (true) {
+            $isEmail => User::where('email', $identifier)->first(),
+            $phone !== null => User::whereIn('phone', Phone::variants($phone))
+                ->orderByRaw('phone = ? desc', [$phone])
+                ->first(),
+            default => User::where('phone', $identifier)->first(),
+        };
 
         if ($user === null || $user->pin === null || ! Hash::check($pin, $user->pin)) {
             RateLimiter::hit($key, self::PIN_DECAY_SECONDS);
@@ -222,7 +235,7 @@ class AuthService
      * passed-in user, and only a `customer` may upgrade — an admin is never
      * silently downgraded, and an existing owner is a no-op (idempotent).
      *
-     * @throws \Symfony\Component\HttpKernel\Exception\HttpException when the role is not upgradeable
+     * @throws HttpException when the role is not upgradeable
      */
     public function becomeOwner(User $user): User
     {
@@ -313,6 +326,61 @@ class AuthService
      *
      * @return array{user: User, token: string}
      */
+    /**
+     * Change the signed-in user's sign-in mobile and/or PIN. The current PIN is
+     * checked first (same lockout as changing the PIN), the number must not be
+     * anyone else's, and every other device is signed out.
+     */
+    public function updateSignIn(User $user, string $currentPin, ?string $phone, ?string $newPin, ?int $keepTokenId): User
+    {
+        $key = 'pin-change:'.$user->id;
+        if (RateLimiter::tooManyAttempts($key, self::PIN_MAX_ATTEMPTS)) {
+            throw ValidationException::withMessages([
+                'currentPin' => [$this->lockoutMessage(RateLimiter::availableIn($key))],
+            ]);
+        }
+        if ($user->pin === null || ! Hash::check($currentPin, $user->pin)) {
+            RateLimiter::hit($key, self::PIN_DECAY_SECONDS);
+            throw ValidationException::withMessages(['currentPin' => ['That is not your current PIN.']]);
+        }
+        RateLimiter::clear($key);
+
+        $changes = [];
+        if ($phone !== null && $phone !== $user->phone) {
+            $taken = User::whereIn('phone', Phone::variants($phone))->where('id', '!=', $user->id)->exists();
+            if ($taken) {
+                throw ValidationException::withMessages(['mobile' => ['Another account already uses this mobile number.']]);
+            }
+            $changes['phone'] = $phone;
+        }
+        if ($newPin !== null) {
+            if (Hash::check($newPin, $user->pin)) {
+                throw ValidationException::withMessages(['newPin' => ['Your new PIN must be different from the current one.']]);
+            }
+            $changes['pin'] = $newPin;
+            $changes['pin_plain'] = $user->role === UserRole::BusinessOwner ? $newPin : null;
+        }
+        if ($changes === []) {
+            throw ValidationException::withMessages(['mobile' => ['Nothing to change.']]);
+        }
+
+        $user->forceFill($changes)->save();
+        $user->tokens()->when($keepTokenId !== null, fn ($q) => $q->where('id', '!=', $keepTokenId))->delete();
+
+        return $user->refresh();
+    }
+
+    /**
+     * A new session for a user whose identity was proven some other way (a
+     * one-time code).
+     *
+     * @return array{user: User, token: string}
+     */
+    public function sessionFor(User $user): array
+    {
+        return $this->issueSession($user);
+    }
+
     private function issueSession(User $user): array
     {
         abort_if(! $user->isActive(), 403, 'Your account has been suspended.');

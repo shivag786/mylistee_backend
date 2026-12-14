@@ -3,9 +3,9 @@
 namespace App\Services\WhatsApp;
 
 use App\Enums\UserRole;
-use App\Models\ShopCustomer;
 use App\Models\User;
-use Illuminate\Support\Facades\Cache;
+use App\Support\Phone;
+use App\Support\SecureCache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
@@ -37,14 +37,14 @@ class WhatsAppOtpService
         return $this->events->templateFor('otp') !== null;
     }
 
-    public function send(string $phoneInput): void
+    public function send(string $phoneInput, ?string $country = null): void
     {
         $template = $this->events->templateFor('otp');
         if ($template === null) {
             throw ValidationException::withMessages(['mobile' => ['Resetting the PIN by WhatsApp is not available right now. Ask support to reset it.']]);
         }
 
-        $phone = $this->normalize($phoneInput);
+        $phone = $this->normalize($phoneInput, $country);
         $key = "pin-otp-send:{$phone}";
         if (RateLimiter::tooManyAttempts($key, self::MAX_SENDS)) {
             $minutes = (int) ceil(RateLimiter::availableIn($key) / 60);
@@ -58,17 +58,17 @@ class WhatsAppOtpService
         }
 
         $code = (string) random_int(100000, 999999);
-        Cache::put($this->cacheKey($phone), ['hash' => Hash::make($code), 'tries' => 0], now()->addMinutes(self::TTL_MINUTES));
+        SecureCache::store()->put($this->cacheKey($phone), ['hash' => Hash::make($code), 'tries' => 0], now()->addMinutes(self::TTL_MINUTES));
 
         $this->sender->send($template, $phone, 'otp', ['otp_code' => $code, 'customer_name' => $user->name]);
     }
 
     /** Check the code and set the new PIN. */
-    public function reset(string $phoneInput, string $code, string $pin): User
+    public function reset(string $phoneInput, string $code, string $pin, ?string $country = null): User
     {
-        $phone = $this->normalize($phoneInput);
+        $phone = $this->normalize($phoneInput, $country);
         $key = $this->cacheKey($phone);
-        $entry = Cache::get($key);
+        $entry = SecureCache::store()->get($key);
         $wrong = ValidationException::withMessages(['code' => ['That code is wrong or has expired. Ask for a new one.']]);
 
         if (! is_array($entry) || $entry['tries'] >= self::MAX_TRIES) {
@@ -76,7 +76,7 @@ class WhatsAppOtpService
         }
         if (! Hash::check($code, $entry['hash'])) {
             $entry['tries']++;
-            Cache::put($key, $entry, now()->addMinutes(self::TTL_MINUTES));
+            SecureCache::store()->put($key, $entry, now()->addMinutes(self::TTL_MINUTES));
             throw $wrong;
         }
 
@@ -85,7 +85,7 @@ class WhatsAppOtpService
             throw $wrong;
         }
 
-        Cache::forget($key);
+        SecureCache::store()->forget($key);
         $user->forceFill([
             'pin' => $pin,
             'pin_plain' => $user->role === UserRole::BusinessOwner ? $pin : null,
@@ -97,11 +97,11 @@ class WhatsAppOtpService
         return $user;
     }
 
-    private function normalize(string $input): string
+    private function normalize(string $input, ?string $country): string
     {
-        $phone = ShopCustomer::normalizePhone($input);
+        $phone = Phone::normalize($country, $input);
         if ($phone === null) {
-            throw ValidationException::withMessages(['mobile' => ['Enter a valid 10-digit mobile number.']]);
+            throw ValidationException::withMessages(['mobile' => ['Enter a valid mobile number for the country picked.']]);
         }
 
         return $phone;
@@ -110,7 +110,7 @@ class WhatsAppOtpService
     private function findUser(string $phone): ?User
     {
         return User::query()
-            ->whereIn('phone', [$phone, "+91{$phone}", "91{$phone}", "0{$phone}"])
+            ->whereIn('phone', Phone::variants($phone))
             ->whereNotNull('pin')
             ->first();
     }

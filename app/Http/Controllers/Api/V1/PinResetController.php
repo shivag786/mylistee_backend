@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Rules\StrongPin;
 use App\Services\WhatsApp\WhatsAppOtpService;
 use App\Support\ApiResponse;
+use App\Support\Phone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -20,8 +21,11 @@ class PinResetController extends Controller
     /** POST /auth/pin/forgot */
     public function send(Request $request): JsonResponse
     {
-        $data = $request->validate(['mobile' => ['required', 'string', 'max:20']]);
-        $this->otp->send($data['mobile']);
+        $data = $request->validate([
+            'mobile' => ['required', 'string', 'max:20'],
+            'country' => ['nullable', 'string', Phone::countryRule()],
+        ]);
+        $this->otp->send($data['mobile'], $data['country'] ?? null);
 
         return ApiResponse::success(message: 'If this number has a Listee account, a code is on its way on WhatsApp.');
     }
@@ -31,14 +35,15 @@ class PinResetController extends Controller
     {
         $data = $request->validate([
             'mobile' => ['required', 'string', 'max:20'],
+            'country' => ['nullable', 'string', Phone::countryRule()],
             'code' => ['required', 'string', 'digits:6'],
-            'pin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/', new StrongPin()],
+            'pin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/', new StrongPin],
         ], [
             'code.digits' => 'Enter the 6-digit code from WhatsApp.',
             'pin.regex' => 'Your PIN must be digits only.',
         ]);
 
-        $this->otp->reset($data['mobile'], $data['code'], $data['pin']);
+        $this->otp->reset($data['mobile'], $data['code'], $data['pin'], $data['country'] ?? null);
 
         return ApiResponse::success(message: 'PIN changed. Sign in with your new PIN.');
     }

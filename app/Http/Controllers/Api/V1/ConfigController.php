@@ -4,8 +4,12 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\FeatureFlag;
+use App\Services\Auth\LoginOtpService;
+use App\Services\LoyaltyService;
 use App\Services\RazorpayService;
 use App\Services\SettingService;
+use App\Services\VendorAppThemeService;
+use App\Services\WhatsApp\WhatsAppOtpService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 
@@ -70,7 +74,7 @@ class ConfigController extends Controller
             // whether shop menu cards are tinted with each dish's colours.
             'theme' => $this->settings->theme(),
             // The Listee Business phone app's own look (admin → Settings → Business app).
-            'vendorApp' => app(\App\Services\VendorAppThemeService::class)->get(),
+            'vendorApp' => app(VendorAppThemeService::class)->get(),
             // Admin-arranged home page sections; null = the built-in order.
             'homeLayout' => $this->settings->get('homeLayout'),
             // What `/` shows signed-out visitors ('shops' | 'landing'), the
@@ -109,12 +113,14 @@ class ConfigController extends Controller
                 'google' => (bool) $this->settings->get('loginGoogle', true),
                 'mobile' => (bool) $this->settings->get('loginMobile', false),
                 // "Forgot PIN?" by a WhatsApp code — only when an OTP template is set.
-                'whatsappOtp' => app(\App\Services\WhatsApp\WhatsAppOtpService::class)->available(),
+                'whatsappOtp' => app(WhatsAppOtpService::class)->available(),
+                // Customers can sign in with a one-time WhatsApp code too.
+                'otp' => app(LoginOtpService::class)->available(),
             ],
             // So the home page can say what coins are worth in rupees.
             'coins' => [
                 // Customers see coins only while the admin's "Loyalty coins" switch is on.
-                'enabled' => app(\App\Services\LoyaltyService::class)->isEnabled(),
+                'enabled' => app(LoyaltyService::class)->isEnabled(),
                 'value' => (int) config('loyalty.coin_value', 1),
                 'welcome' => (int) config('loyalty.earn.welcome', 0),
             ],

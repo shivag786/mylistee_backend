@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\AccountController;
+use App\Http\Controllers\Api\V1\Admin\AdminAccountController;
 use App\Http\Controllers\Api\V1\Admin\AiCreditAdminController;
 use App\Http\Controllers\Api\V1\Admin\AuditLogController;
 use App\Http\Controllers\Api\V1\Admin\BroadcastController;
@@ -91,6 +92,7 @@ use App\Http\Controllers\Api\V1\HealthController;
 use App\Http\Controllers\Api\V1\HomePopularController;
 use App\Http\Controllers\Api\V1\HomeSpotlightController;
 use App\Http\Controllers\Api\V1\LandingStatsController;
+use App\Http\Controllers\Api\V1\LoginOtpController;
 use App\Http\Controllers\Api\V1\LoyaltyController as CustomerLoyaltyController;
 use App\Http\Controllers\Api\V1\MyOrderCountsController;
 use App\Http\Controllers\Api\V1\NotificationController;
@@ -214,6 +216,17 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
         Route::post('pin-login', [AuthController::class, 'pinLogin'])
             ->middleware('throttle:10,1')
             ->name('auth.pin-login');
+
+        // Customer sign-in with a one-time WhatsApp code, then their own PIN.
+        Route::post('otp/send', [LoginOtpController::class, 'send'])
+            ->middleware('throttle:10,1')
+            ->name('auth.otp.send');
+        Route::post('otp/verify', [LoginOtpController::class, 'verify'])
+            ->middleware('throttle:20,1')
+            ->name('auth.otp.verify');
+        Route::post('otp/complete', [LoginOtpController::class, 'complete'])
+            ->middleware('throttle:10,1')
+            ->name('auth.otp.complete');
 
         // Public business-owner sign-up (mobile + PIN).
         // Customer sign-up with mobile + PIN (only while an admin has it on).
@@ -691,6 +704,11 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
         ->group(function (): void {
             Route::get('dashboard', [AdminDashboardController::class, 'index'])->name('dashboard');
             Route::get('fraud', [AdminDashboardController::class, 'fraud'])->name('fraud');
+
+            // The admin's own sign-in mobile and PIN.
+            Route::post('account/sign-in', [AdminAccountController::class, 'update'])
+                ->middleware('throttle:10,1')
+                ->name('account.sign-in');
 
             // Business management
             Route::get('businesses', [AdminBusinessController::class, 'index'])->name('businesses.index');

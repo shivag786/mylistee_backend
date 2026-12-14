@@ -6,10 +6,13 @@ use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\GoogleLoginRequest;
 use App\Http\Resources\UserResource;
+use App\Models\User;
 use App\Rules\StrongPin;
 use App\Services\AuthService;
 use App\Services\SettingService;
+use App\Services\StaffService;
 use App\Support\ApiResponse;
+use App\Support\Phone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\App;
@@ -43,11 +46,21 @@ class AuthController extends Controller
     public function pinLogin(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'identifier' => ['required', 'string', 'max:120'],
+            // A mobile number (digits, spaces, + - and brackets) or an email; anything else is turned away.
+            'identifier' => ['required', 'string', 'max:120', function (string $attribute, mixed $value, \Closure $fail): void {
+                $ok = str_contains((string) $value, '@')
+                    ? filter_var($value, FILTER_VALIDATE_EMAIL) !== false
+                    : preg_match('/^[0-9 +\-()]{6,20}$/', (string) $value) === 1;
+                if (! $ok) {
+                    $fail('Enter a valid mobile number.');
+                }
+            }],
             'pin' => ['required', 'string', 'max:32'],
+            // Country of the mobile number (ISO code); India when left out.
+            'country' => ['nullable', 'string', Phone::countryRule()],
         ]);
 
-        $session = $this->auth->loginWithPin($validated['identifier'], $validated['pin'], $request->ip());
+        $session = $this->auth->loginWithPin($validated['identifier'], $validated['pin'], $request->ip(), $validated['country'] ?? null);
 
         return ApiResponse::success(
             data: $this->sessionPayload($session),
@@ -66,7 +79,7 @@ class AuthController extends Controller
             'pin' => ['required', 'string', 'max:8'],
         ]);
 
-        $session = app(\App\Services\StaffService::class)->login($validated['shopCode'], $validated['mobile'], $validated['pin']);
+        $session = app(StaffService::class)->login($validated['shopCode'], $validated['mobile'], $validated['pin']);
 
         return ApiResponse::success(
             data: $this->sessionPayload($session),
@@ -83,7 +96,7 @@ class AuthController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'mobile' => ['required', 'string', 'digits:10', 'unique:users,phone'],
-            'pin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/', new StrongPin()],
+            'pin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/', new StrongPin],
         ], [
             'mobile.digits' => 'Enter a valid 10-digit mobile number.',
             'mobile.unique' => 'An account with this mobile number already exists. Please sign in.',
@@ -120,7 +133,7 @@ class AuthController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'mobile' => ['required', 'string', 'digits:10', 'unique:users,phone'],
-            'pin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/', new StrongPin()],
+            'pin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/', new StrongPin],
         ], [
             'mobile.digits' => 'Enter a valid 10-digit mobile number.',
             'mobile.unique' => 'An account with this mobile number already exists. Please sign in.',
@@ -164,7 +177,7 @@ class AuthController extends Controller
     {
         $validated = $request->validate([
             'currentPin' => ['required', 'string', 'max:32'],
-            'newPin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/', new StrongPin()],
+            'newPin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/', new StrongPin],
         ], [
             'newPin.regex' => 'Your PIN must be digits only.',
         ]);
@@ -222,7 +235,7 @@ class AuthController extends Controller
     }
 
     /**
-     * @param  array{user: \App\Models\User, token: string}  $session
+     * @param  array{user: User, token: string}  $session
      * @return array<string, mixed>
      */
     private function sessionPayload(array $session): array

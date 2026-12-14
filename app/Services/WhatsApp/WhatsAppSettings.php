@@ -35,6 +35,8 @@ class WhatsAppSettings
         'order_cancelled' => ['label' => 'Order cancelled', 'to' => 'customer', 'hint' => 'The order was cancelled'],
         'order_payment' => ['label' => 'Payment request — to the customer', 'to' => 'customer', 'hint' => 'Bill amount with a Pay now button (shop pays from its WhatsApp balance)'],
         'order_receipt' => ['label' => 'Paid bill — to the customer', 'to' => 'customer', 'hint' => 'Thank-you with the paid bill and a View bill button (shop pays from its WhatsApp balance)'],
+        'shop_order_alert' => ['label' => 'Order alert — to the shop (shop pays)', 'to' => 'shop', 'hint' => 'New online order and every cake step, with a View order button. Only for categories with "WhatsApp orders" on, and shops that keep it on'],
+        'order_update_customer' => ['label' => 'Cake order update — to the customer (shop pays)', 'to' => 'customer', 'hint' => 'Every step of a cake order, with a View details button. Same category and shop switches'],
     ];
 
     /** What a shop pays per message by default (₹, GST included) until the admin sets prices. */

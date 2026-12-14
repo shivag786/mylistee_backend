@@ -37,6 +37,8 @@ class AdminCategoryResource extends JsonResource
             'businessType' => ($this->business_type ?? BusinessType::Food)->value,
             // Shops in this category get the custom-cakes module.
             'customCakes' => $this->custom_cakes !== false,
+            // Order messages on WhatsApp, paid from the shop's balance.
+            'whatsappOrders' => (bool) $this->whatsapp_orders,
             'businessCount' => $this->when(isset($this->businesses_count), fn () => (int) $this->businesses_count),
             'createdAt' => $this->created_at?->toIso8601String(),
             'updatedAt' => $this->updated_at?->toIso8601String(),

@@ -372,6 +372,12 @@ class Business extends Model
             && FeatureFlag::isEnabled('owner_custom_cakes', true);
     }
 
+    /** The admin lets this shop's category get order messages on WhatsApp (paid from the shop's balance). */
+    public function whatsappOrdersAvailable(): bool
+    {
+        return (bool) ($this->category?->whatsapp_orders ?? false);
+    }
+
     /** "Rewards & coupons" setup. @return HasOne<ShopRewardSetting, $this> */
     public function rewardSetting(): HasOne
     {

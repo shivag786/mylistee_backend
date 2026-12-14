@@ -47,6 +47,8 @@ class PaymentMessageController extends Controller
         $data = $request->validate([
             'mode' => ['sometimes', Rule::in(BusinessPosSetting::PAY_MESSAGE_MODES)],
             'billPrint' => ['sometimes', 'boolean'],
+            'orderAlerts' => ['sometimes', 'boolean'],
+            'customerUpdates' => ['sometimes', 'boolean'],
         ]);
 
         $changes = [];
@@ -55,6 +57,12 @@ class PaymentMessageController extends Controller
         }
         if (array_key_exists('billPrint', $data)) {
             $changes['bill_print'] = (bool) $data['billPrint'];
+        }
+        if (array_key_exists('orderAlerts', $data)) {
+            $changes['wa_order_alerts'] = (bool) $data['orderAlerts'];
+        }
+        if (array_key_exists('customerUpdates', $data)) {
+            $changes['wa_customer_updates'] = (bool) $data['customerUpdates'];
         }
         if ($changes !== []) {
             $business->posSettings()->update($changes);
@@ -170,6 +178,15 @@ class PaymentMessageController extends Controller
             'shopPays' => $this->shopWallet->enabled(),
             'balance' => $this->shopWallet->balance($business),
             'price' => $this->shopWallet->price('utility'),
+            // Order messages on WhatsApp (paid from the balance): only for
+            // categories the admin switched on.
+            'orderWhatsApp' => [
+                'available' => $business->whatsappOrdersAvailable(),
+                'alerts' => (bool) $settings->wa_order_alerts,
+                'customerUpdates' => (bool) $settings->wa_customer_updates,
+                'alertsReady' => $this->whatsapp->templateFor('shop_order_alert') !== null,
+                'customerReady' => $this->whatsapp->templateFor('order_update_customer') !== null,
+            ],
         ];
     }
 }

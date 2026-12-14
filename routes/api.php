@@ -289,6 +289,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
         Route::post('cake-orders/{uuid}/pay', [CakeOrderController::class, 'pay'])->middleware('throttle:10,1')->name('cake-orders.pay');
         Route::post('cake-orders/{uuid}/verify', [CakeOrderController::class, 'verify'])->middleware('throttle:20,1')->name('cake-orders.verify');
         Route::post('cake-orders/{uuid}/confirm', [CakeOrderController::class, 'confirm'])->name('cake-orders.confirm');
+        Route::post('cake-orders/{uuid}/edit', [CakeOrderController::class, 'edit'])->middleware('throttle:10,1')->name('cake-orders.edit');
         Route::post('cake-orders/{uuid}/cancel', [CakeOrderController::class, 'cancel'])->name('cake-orders.cancel');
         Route::post('cake-orders/{uuid}/react', [CakeOrderController::class, 'react'])->middleware('throttle:10,1')->name('cake-orders.react');
         // Numbers on the Orders | Cakes | Table bookings tabs.

@@ -100,7 +100,8 @@ class CustomCakeTest extends TestCase
 
     public function test_shop_accepts_customer_pays_advance_at_shop_then_it_is_made_and_handed_over(): void
     {
-        [$owner, $business] = $this->shop();
+        // The old way: the shop takes the advance itself (not Listee Pay).
+        [$owner, $business] = $this->shop(['advanceVia' => 'shop']);
         $customer = User::factory()->create();
         $id = $this->order($business, $customer)->assertCreated()->json('data.id');
 
@@ -150,7 +151,7 @@ class CustomCakeTest extends TestCase
 
     public function test_a_full_day_is_closed_to_new_orders_and_late_cancel_keeps_the_advance(): void
     {
-        [$owner, $business] = $this->shop();
+        [$owner, $business] = $this->shop(['advanceVia' => 'shop']);
         $customer = User::factory()->create();
         foreach (range(1, 2) as $i) {
             $id = $this->order($business, $customer)->json('data.id');

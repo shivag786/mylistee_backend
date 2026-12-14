@@ -27,6 +27,7 @@ class BusinessCategory extends Model
         'show_in_search',
         'business_type',
         'custom_cakes',
+        'whatsapp_orders',
     ];
 
     protected function casts(): array
@@ -36,6 +37,7 @@ class BusinessCategory extends Model
             'show_in_search' => 'boolean',
             'business_type' => BusinessType::class,
             'custom_cakes' => 'boolean',
+            'whatsapp_orders' => 'boolean',
         ];
     }
 

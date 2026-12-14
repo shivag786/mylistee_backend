@@ -107,6 +107,36 @@ class CakeOrderController extends Controller
         return ApiResponse::success($this->cakes->present($order), 'Cake order sent. The shop will reply soon.', 201);
     }
 
+    /** POST /cake-orders/{uuid}/edit — change the order before the advance is paid. */
+    public function edit(Request $request, string $uuid): JsonResponse
+    {
+        $order = $this->mine($request, $uuid);
+        $v = $request->validate([
+            'flavour' => ['sometimes', 'nullable', 'string', 'max:60'],
+            'weight' => ['sometimes', 'nullable', 'numeric', 'min:0.25', 'max:50'],
+            'eggless' => ['sometimes', 'boolean'],
+            'message' => ['sometimes', 'nullable', 'string', 'max:80'],
+            'note' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'fulfilment' => ['sometimes', Rule::in(['pickup', 'delivery', 'midnight'])],
+            'address' => ['sometimes', 'nullable', 'string', 'max:400'],
+            'date' => ['sometimes', 'date_format:Y-m-d'],
+            'slot' => ['sometimes', 'string', 'regex:/^\d{2}:\d{2}-\d{2}:\d{2}$/'],
+            'photos' => ['nullable', 'array', 'max:3'],
+            'photos.*' => ['image', 'mimes:jpeg,jpg,png,webp', 'max:10240'],
+        ], [
+            'photos.*.image' => 'Each photo must be a picture (JPG, PNG or WebP).',
+            'photos.*.max' => 'Each photo can be up to 10 MB.',
+        ]);
+        if ($request->has('eggless')) {
+            $v['eggless'] = $request->boolean('eggless');
+        }
+        unset($v['photos']);
+
+        $order = $this->cakes->update($order, $v, array_values($request->file('photos', [])));
+
+        return ApiResponse::success($this->cakes->present($order), 'Changes sent. The shop will send the price again.');
+    }
+
     private function mine(Request $request, string $uuid): CakeOrder
     {
         return CakeOrder::where('uuid', $uuid)->where('customer_id', $request->user()->id)->with('business')->firstOrFail();

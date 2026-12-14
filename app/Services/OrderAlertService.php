@@ -6,6 +6,7 @@ use App\Enums\NotificationType;
 use App\Enums\ServiceType;
 use App\Models\Order;
 use App\Models\User;
+use App\Services\WhatsApp\OrderWhatsAppService;
 use App\Services\WhatsApp\WhatsAppEventService;
 use Illuminate\Support\Facades\DB;
 
@@ -23,13 +24,17 @@ class OrderAlertService
     public function __construct(
         private readonly NotificationService $notifications,
         private readonly WhatsAppEventService $whatsapp,
+        private readonly OrderWhatsAppService $orderWhatsApp,
     ) {}
 
     /** @param  string|null  $paymentLine  e.g. "₹200 paid online in full." */
     public function newOrder(Order $order, ?string $paymentLine = null): void
     {
         // WhatsApp both ways, when the admin set templates for them.
-        $this->whatsapp->order('order_placed_owner', $order);
+        // The shop's own paid alert (category + shop switch) replaces Listee's.
+        if (! $this->orderWhatsApp->newOrder($order)) {
+            $this->whatsapp->order('order_placed_owner', $order);
+        }
         $this->whatsapp->order('order_placed', $order);
 
         $order->loadMissing(['business.owner', 'customer:id,name', 'items', 'diningTable']);

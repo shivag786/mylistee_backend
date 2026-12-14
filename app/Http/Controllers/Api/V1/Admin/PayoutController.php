@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
 use App\Models\Payment;
+use App\Services\Payouts\CakePaySettings;
 use App\Services\Payouts\RouteService;
 use App\Services\Payouts\RouteSettings;
 use App\Support\ApiResponse;
@@ -20,12 +21,19 @@ class PayoutController extends Controller
     public function __construct(
         private readonly RouteService $route,
         private readonly RouteSettings $settings,
+        private readonly CakePaySettings $cakePay,
     ) {}
+
+    /** @return array<string, mixed> */
+    private function state(): array
+    {
+        return $this->route->adminState() + ['cakePay' => $this->cakePay->all()];
+    }
 
     /** GET /admin/payouts */
     public function index(): JsonResponse
     {
-        return ApiResponse::success($this->route->adminState(), 'Shop payouts.');
+        return ApiResponse::success($this->state(), 'Shop payouts.');
     }
 
     /** PUT /admin/payouts/settings */
@@ -35,10 +43,21 @@ class PayoutController extends Controller
             'enabled' => ['sometimes', 'boolean'],
             'keepPercent' => ['sometimes', 'numeric', 'min:0', 'max:20'],
             'holdCakes' => ['sometimes', 'boolean'],
+            // Listee Pay fee on cake payments: who bears it, the percent and GST on it.
+            'cakePay' => ['sometimes', 'array'],
+            'cakePay.payer' => ['sometimes', 'in:'.implode(',', CakePaySettings::PAYERS)],
+            'cakePay.percent' => ['sometimes', 'numeric', 'min:0', 'max:10'],
+            'cakePay.gstPercent' => ['sometimes', 'numeric', 'min:0', 'max:28'],
         ]);
-        $this->settings->update($v);
+        if (isset($v['cakePay'])) {
+            $this->cakePay->save($v['cakePay']);
+            unset($v['cakePay']);
+        }
+        if ($v !== []) {
+            $this->settings->update($v);
+        }
 
-        return ApiResponse::success($this->route->adminState(), 'Saved.');
+        return ApiResponse::success($this->state(), 'Saved.');
     }
 
     /** POST /admin/payouts/accounts/{business}/refresh */

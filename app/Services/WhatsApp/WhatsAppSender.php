@@ -138,6 +138,8 @@ class WhatsAppSender
         return match ($purpose) {
             'order_payment' => 'Payment request',
             'order_receipt' => 'Paid bill',
+            'shop_order_alert' => 'Order alert to you',
+            'order_update_customer' => 'Order update to customer',
             'campaign' => 'Offer',
             'shop_test' => 'Test message',
             'otp' => 'Login code',

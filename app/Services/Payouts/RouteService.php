@@ -318,13 +318,14 @@ class RouteService
      * once the database has committed. $base is the part of the payment that
      * belongs to the shop (a convenience fee on top stays with Listee).
      */
-    public function afterCapture(Payment $payment, float $base, bool $hold = false): void
+    public function afterCapture(Payment $payment, float $base, bool $hold = false, ?float $share = null): void
     {
         if (! $this->on()) {
             return;
         }
         $id = $payment->id;
-        $share = $this->shopShare($base);
+        // A cake payment already worked out the shop's part (less the Listee Pay fee).
+        $share = $share !== null ? max(0, round($share, 2)) : $this->shopShare($base);
         DB::afterCommit(function () use ($id, $share, $hold): void {
             $payment = Payment::find($id);
             if ($payment !== null && $payment->transfer_status === null) {

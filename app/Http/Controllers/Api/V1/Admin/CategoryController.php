@@ -83,6 +83,7 @@ class CategoryController extends Controller
             'show_on_homepage' => ['nullable', 'boolean'],
             'show_in_search' => ['nullable', 'boolean'],
             'custom_cakes' => ['nullable', 'boolean'],
+            'whatsapp_orders' => ['nullable', 'boolean'],
         ]);
 
         $category = $this->categories->setVisibility(
@@ -90,6 +91,7 @@ class CategoryController extends Controller
             array_key_exists('show_on_homepage', $validated) ? (bool) $validated['show_on_homepage'] : null,
             array_key_exists('show_in_search', $validated) ? (bool) $validated['show_in_search'] : null,
             array_key_exists('custom_cakes', $validated) ? (bool) $validated['custom_cakes'] : null,
+            array_key_exists('whatsapp_orders', $validated) ? (bool) $validated['whatsapp_orders'] : null,
         );
         $this->audit->log($request->user(), 'category.visibility', $category, "Updated visibility for {$category->name}");
 
@@ -148,6 +150,7 @@ class CategoryController extends Controller
             'show_in_search' => ['nullable', 'boolean'],
             'business_type' => ['nullable', Rule::in(\App\Enums\BusinessType::values())],
             'custom_cakes' => ['nullable', 'boolean'],
+            'whatsapp_orders' => ['nullable', 'boolean'],
             'image' => ['nullable', 'image', 'max:4096'],
         ]);
     }

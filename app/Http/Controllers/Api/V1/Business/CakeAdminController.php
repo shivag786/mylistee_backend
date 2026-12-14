@@ -88,6 +88,7 @@ class CakeAdminController extends Controller
             'slots.*' => ['string', 'regex:/^\d{2}:\d{2}-\d{2}:\d{2}$/'],
             'cancelHours' => ['sometimes', 'integer', 'min:0', 'max:168'],
             'advanceMode' => ['sometimes', Rule::in(BusinessCakeSetting::ADVANCE_MODES)],
+            'advanceVia' => ['sometimes', Rule::in(['listee', 'shop'])],
             'pickup' => ['sometimes', 'boolean'],
             'delivery' => ['sometimes', 'boolean'],
             'deliveryFee' => ['sometimes', 'numeric', 'min:0', 'max:5000'],
@@ -103,7 +104,7 @@ class CakeAdminController extends Controller
             'egglessExtra' => 'eggless_extra', 'styles' => 'styles', 'shapes' => 'shapes', 'extras' => 'extras',
             'leadHours' => 'lead_hours', 'slowLeadHours' => 'slow_lead_hours', 'maxPerDay' => 'max_per_day',
             'maxDaysAhead' => 'max_days_ahead', 'closedDates' => 'closed_dates', 'slots' => 'slots',
-            'cancelHours' => 'cancel_hours', 'advanceMode' => 'advance_mode', 'pickup' => 'pickup',
+            'cancelHours' => 'cancel_hours', 'advanceMode' => 'advance_mode', 'advanceVia' => 'advance_via', 'pickup' => 'pickup',
             'delivery' => 'delivery', 'deliveryFee' => 'delivery_fee', 'midnight' => 'midnight',
             'midnightFee' => 'midnight_fee', 'priceMode' => 'price_mode', 'messageMax' => 'message_max', 'note' => 'note',
         ];

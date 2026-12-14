@@ -32,7 +32,7 @@ class CakeOrder extends Model
         'note', 'fulfilment', 'address', 'due_date', 'slot', 'due_at', 'breakdown', 'estimate', 'price',
         'delivery_fee', 'price_changed', 'advance_amount', 'advance_status', 'advance_method', 'balance_method',
         'status', 'reason', 'finished_photo_path', 'finished_thumb_path', 'reaction', 'change_note', 'source',
-        'accepted_at', 'confirmed_at', 'ready_at', 'completed_at',
+        'accepted_at', 'confirmed_at', 'ready_at', 'completed_at', 'edited_at',
     ];
 
     protected function casts(): array
@@ -57,6 +57,7 @@ class CakeOrder extends Model
             'confirmed_at' => 'datetime',
             'ready_at' => 'datetime',
             'completed_at' => 'datetime',
+            'edited_at' => 'datetime',
         ];
     }
 

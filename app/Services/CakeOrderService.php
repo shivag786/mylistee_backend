@@ -10,8 +10,10 @@ use App\Models\CakeDesign;
 use App\Models\CakeOrder;
 use App\Models\Payment;
 use App\Models\User;
+use App\Services\Payouts\CakePaySettings;
 use App\Services\Payouts\RouteService;
 use App\Services\Payouts\RouteSettings;
+use App\Services\WhatsApp\OrderWhatsAppService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -68,6 +70,9 @@ class CakeOrderService
             'midnightSlot' => BusinessCakeSetting::MIDNIGHT_SLOT,
             'cancelHours' => $s->cancel_hours,
             'advanceMode' => $s->advance_mode,
+            // listee: the advance is paid online through Listee Pay; shop: the shop takes it itself.
+            'advanceVia' => $s->advance_via === 'shop' ? 'shop' : 'listee',
+            'listeePay' => app(CakePaySettings::class)->all(),
             'pickup' => (bool) $s->pickup,
             'delivery' => (bool) $s->delivery,
             'deliveryFee' => (float) $s->delivery_fee,
@@ -383,15 +388,142 @@ class CakeOrderService
         });
 
         $this->alert($order, 'New cake order · '.$order->name,
-            $this->summary($order).' · '.$this->when($order).' · '.($quick ? 'set your price' : OwnerAlertService::money($order->estimate)).' — accept or decline in Cake orders.', 'warning');
+            $this->summary($order).' · '.$this->when($order).' · '.($quick ? 'set your price' : OwnerAlertService::money($order->estimate)).' — accept or decline in Cake orders.', 'warning',
+            'new', 'you have a new cake order. Open it, set your price and send it to the customer.');
+        $this->tell($order, 'Cake order sent · '.$business->name, 'The shop will check it and send you the price.',
+            'placed', 'your cake order has reached the shop. They will check it and send you the price.');
 
         return $order->fresh('business');
     }
 
-    /** Whether this shop's customers can pay the advance online right now. */
+    /**
+     * Whether this shop's customers can pay the advance online right now.
+     * With "advance through Listee Pay" (the default) it only needs Listee's
+     * gateway (and, with Route on, the shop's bank account); the old way
+     * follows the shop's own online-payment switch.
+     */
     public function onlineAdvance(Business $business): bool
     {
+        if ($this->viaListee($business)) {
+            return $this->razorpay->isConfigured() && app(RouteService::class)->onlineAllowed($business);
+        }
+
         return (bool) (app(OrderPaymentService::class)->optionsFor($business)['onlineAvailable'] ?? false);
+    }
+
+    /** The shop takes cake advances through Listee Pay (not by hand). */
+    public function viaListee(Business $business): bool
+    {
+        return $business->cakeSettings()->advance_via !== 'shop';
+    }
+
+    /**
+     * An online cake payment of $amount: the Listee Pay fee and GST, what the
+     * customer pays and what the shop gets (admin → Payouts → cake fee).
+     *
+     * @return array<string, mixed>
+     */
+    public function feeSplit(float $amount): array
+    {
+        return app(CakePaySettings::class)->split($amount);
+    }
+
+    /** "₹500" or, when the customer bears the fee, "₹500 + ₹17.70 Listee Pay fee". */
+    private function payText(CakeOrder $order, float $amount): string
+    {
+        $split = $this->feeSplit($amount);
+        if ($split['payer'] === 'customer' && $split['feeTotal'] > 0 && $this->onlineAdvance($order->business)) {
+            return OwnerAlertService::money($amount).' (+ '.OwnerAlertService::money($split['feeTotal']).' Listee Pay fee)';
+        }
+
+        return OwnerAlertService::money($amount);
+    }
+
+    /**
+     * The customer changes their order before the advance is paid: the day,
+     * pickup or delivery, flavour, size, message, a note, or more photos. The
+     * order goes back to the shop as new, and the shop sends the price again.
+     *
+     * @param  array<string, mixed>  $data
+     * @param  list<UploadedFile>  $photos  photos to add (up to 3 in all)
+     */
+    public function update(CakeOrder $order, array $data, array $photos): CakeOrder
+    {
+        if (! $this->canEdit($order)) {
+            throw ValidationException::withMessages(['status' => ['This order is booked now — call the shop to change it.']]);
+        }
+        $order->loadMissing(['business', 'design']);
+        $business = $order->business;
+        $s = $business->cakeSettings();
+        $quick = $order->kind === 'quick';
+        $fulfilment = (string) ($data['fulfilment'] ?? $order->fulfilment);
+        $merged = [
+            'flavour' => $data['flavour'] ?? $order->flavour,
+            'weight' => $data['weight'] ?? $order->weight,
+            'eggless' => array_key_exists('eggless', $data) ? (bool) $data['eggless'] : (bool) $order->eggless,
+            'style' => $order->style,
+            'shape' => $order->shape,
+            'extras' => $order->extras ?? [],
+            'fulfilment' => $fulfilment,
+        ];
+        if ($quick) {
+            ['fee' => $fee, 'line' => $feeLine] = $this->fulfilmentFee($s, $fulfilment);
+            $priced = [
+                'breakdown' => $feeLine ? [$feeLine] : [], 'estimate' => 0.0, 'deliveryFee' => $fee, 'leadHours' => $s->lead_hours,
+                'flavour' => filled($merged['flavour']) ? mb_substr(trim((string) $merged['flavour']), 0, 60) : null,
+            ];
+        } else {
+            $priced = $this->price($s, $merged, $order->design);
+        }
+        $address = array_key_exists('address', $data) ? trim((string) $data['address']) : (string) $order->address;
+        if ($fulfilment !== 'pickup' && $address === '') {
+            throw ValidationException::withMessages(['address' => ['Add the delivery address.']]);
+        }
+        $message = array_key_exists('message', $data) ? trim((string) $data['message']) : (string) $order->message;
+        if (mb_strlen($message) > $s->message_max) {
+            throw ValidationException::withMessages(['message' => ["Keep the message to {$s->message_max} letters."]]);
+        }
+        $date = (string) ($data['date'] ?? $order->due_date->format('Y-m-d'));
+        $slot = (string) ($data['slot'] ?? $order->slot);
+        $start = $this->checkWhen($business, $s, $date, $slot, $fulfilment, $priced['leadHours']);
+
+        $kept = $order->photos ?? [];
+        $room = max(0, 3 - count($kept));
+        $dir = 'cakes/'.$business->id.'/orders';
+        $added = array_map(fn (UploadedFile $f) => $this->images->storeWithThumb($f, $dir), array_slice($photos, 0, $room));
+        $note = array_key_exists('note', $data) ? trim((string) $data['note']) : (string) $order->note;
+
+        $order->forceFill([
+            'flavour' => $priced['flavour'],
+            'weight' => $quick ? (isset($data['weight']) && (float) $data['weight'] > 0 ? round((float) $data['weight'], 2) : $order->weight) : round((float) $merged['weight'], 2),
+            'eggless' => $merged['eggless'],
+            'message' => $message !== '' ? $message : null,
+            'note' => $note !== '' ? mb_substr($note, 0, 1000) : null,
+            'fulfilment' => $fulfilment,
+            'address' => $fulfilment !== 'pickup' ? mb_substr($address, 0, 400) : null,
+            'due_date' => $date,
+            'slot' => $slot,
+            'due_at' => $start->copy()->utc(),
+            'breakdown' => $priced['breakdown'],
+            'estimate' => $priced['estimate'],
+            'delivery_fee' => $priced['deliveryFee'],
+            'photos' => array_merge($kept, $added) ?: null,
+            'design_name' => $order->design_name ?? (count($added) > 0 ? 'My own design' : null),
+            // Back to the shop: it checks the change and sends the price again.
+            'status' => 'requested',
+            'price' => null,
+            'price_changed' => false,
+            'advance_amount' => 0,
+            'advance_status' => 'none',
+            'accepted_at' => null,
+            'edited_at' => now(),
+        ])->save();
+
+        $this->alert($order, 'Cake order changed · '.$order->code(), $order->name.' changed the order · '.$this->when($order).' — check it and send the price again.', 'warning',
+            'edited', 'the customer changed their cake order. Check the changes and send the price again.');
+        $this->tell($order, 'Changes sent · '.$business->name, 'The shop will check your changes and send the price again.');
+
+        return $order->fresh('business');
     }
 
     /** The customer agrees to the shop's price when there is no advance to pay. */
@@ -401,7 +533,8 @@ class CakeOrderService
             throw ValidationException::withMessages(['status' => ['Nothing to confirm for this order.']]);
         }
         $order->forceFill(['status' => 'confirmed', 'confirmed_at' => now(), 'price_changed' => false])->save();
-        $this->alert($order, 'Cake order confirmed · '.$order->code(), $order->name.' agreed to '.OwnerAlertService::money($order->total()).' · '.$this->when($order), 'info');
+        $this->alert($order, 'Cake order confirmed · '.$order->code(), $order->name.' agreed to '.OwnerAlertService::money($order->total()).' · '.$this->when($order), 'info',
+            'agreed', 'the customer agreed to your price. The order is confirmed.');
 
         return $order->fresh('business');
     }
@@ -416,8 +549,17 @@ class CakeOrderService
         $order->forceFill(['status' => 'cancelled', 'reason' => 'Cancelled by customer'])->save();
         $this->settleAdvance($order, $free);
         $this->refundBalance($order);
+        $giveBack = $order->advance_status === 'return' ? ' Give back the '.OwnerAlertService::money($order->advance_amount).' advance.' : '';
         $this->alert($order, 'Cake order cancelled · '.$order->code(), $order->name.' · '.$this->when($order)
-            .($order->advance_status === 'return' ? ' · Give back the '.OwnerAlertService::money($order->advance_amount).' advance.' : ''), 'info');
+            .($giveBack !== '' ? ' ·'.$giveBack : ''), 'info',
+            'cancelled', 'the customer cancelled this cake order.'.$giveBack);
+        $this->tell($order, 'Cake order cancelled · '.$order->business->name, 'You cancelled this order.',
+            'cancelled', 'you cancelled this cake order.'.match ($order->advance_status) {
+                'refunded' => ' Your advance is being refunded.',
+                'kept' => ' The advance stays with the shop as it was cancelled late.',
+                'return' => ' The shop will give back your advance.',
+                default => '',
+            });
 
         return $order->fresh('business');
     }
@@ -430,8 +572,10 @@ class CakeOrderService
         }
         $order->forceFill(['reaction' => $reaction, 'change_note' => $reaction === 'change' ? mb_substr(trim((string) $note), 0, 300) : null])->save();
         $reaction === 'change'
-            ? $this->alert($order, 'Change asked · '.$order->code(), $order->name.': '.($order->change_note ?: 'please call the customer'), 'warning')
-            : $this->alert($order, 'Customer loves the cake · '.$order->code(), $order->name.' approved the photo.', 'info');
+            ? $this->alert($order, 'Change asked · '.$order->code(), $order->name.': '.($order->change_note ?: 'please call the customer'), 'warning',
+                'change', 'the customer asked for a change: '.($order->change_note ?: 'please call them').'.')
+            : $this->alert($order, 'Customer loves the cake · '.$order->code(), $order->name.' approved the photo.', 'info',
+                'loved', 'the customer loved the photo of the cake.');
 
         return $order->fresh('business');
     }
@@ -510,23 +654,34 @@ class CakeOrderService
                     $changed => 'The shop’s price is '.OwnerAlertService::money($price).'. Tap to confirm your order.',
                     default => 'Confirmed for '.$this->when($order).'. Pay '.OwnerAlertService::money($price).' at '.($order->fulfilment === 'pickup' ? 'pickup' : 'delivery').'.',
                 };
-                $this->tell($order, ($confirmed ? 'Cake order confirmed · ' : 'Cake order accepted · ').$order->business->name, $body);
+                $this->tell($order, ($confirmed ? 'Cake order confirmed · ' : 'Cake order accepted · ').$order->business->name, $body,
+                    'price', match (true) {
+                        $advance > 0 => 'the shop has set the price at '.OwnerAlertService::money($price).'. Pay the '.$this->payText($order, $advance).' advance to book your cake.',
+                        $changed => 'the shop has set the price at '.OwnerAlertService::money($price).'. Open the order to confirm it.',
+                        default => 'your cake order is confirmed. Pay '.OwnerAlertService::money($price).' at '.($order->fulfilment === 'pickup' ? 'pickup' : 'delivery').'.',
+                    });
                 break;
 
             case 'decline':
                 $order->forceFill(['status' => 'declined', 'reason' => mb_substr((string) ($data['reason'] ?? 'The shop can’t make this cake.'), 0, 200)])->save();
-                $this->tell($order, 'Cake order not possible · '.$order->business->name, (string) $order->reason);
+                $this->tell($order, 'Cake order not possible · '.$order->business->name, (string) $order->reason,
+                    'declined', 'sorry, the shop can’t take this cake order. Reason: '.$order->reason);
                 break;
 
             case 'advance':
+                if ($s->advance_via === 'listee') {
+                    throw ValidationException::withMessages(['action' => ['The advance comes through Listee Pay. The customer pays it in the app or on the website.']]);
+                }
                 $method = in_array($data['method'] ?? null, ['cash', 'upi', 'card'], true) ? $data['method'] : 'cash';
                 $order->forceFill(['advance_status' => 'paid', 'advance_method' => $method, 'status' => 'confirmed', 'confirmed_at' => now(), 'price_changed' => false])->save();
-                $this->tell($order, 'Advance received · '.$order->business->name, 'Your cake is booked for '.$this->when($order).'. Balance '.OwnerAlertService::money($order->balance()).'.');
+                $this->tell($order, 'Advance received · '.$order->business->name, 'Your cake is booked for '.$this->when($order).'. Balance '.OwnerAlertService::money($order->balance()).'.',
+                    'booked', 'the shop received your advance. Your cake is booked. Balance to pay: '.OwnerAlertService::money($order->balance()).'.');
                 break;
 
             case 'confirm':
                 $order->forceFill(['advance_status' => 'none', 'advance_amount' => 0, 'status' => 'confirmed', 'confirmed_at' => now(), 'price_changed' => false])->save();
-                $this->tell($order, 'Cake order confirmed · '.$order->business->name, 'Booked for '.$this->when($order).'. Pay '.OwnerAlertService::money($order->total()).' at '.($order->fulfilment === 'pickup' ? 'pickup' : 'delivery').'.');
+                $this->tell($order, 'Cake order confirmed · '.$order->business->name, 'Booked for '.$this->when($order).'. Pay '.OwnerAlertService::money($order->total()).' at '.($order->fulfilment === 'pickup' ? 'pickup' : 'delivery').'.',
+                    'confirmed', 'your cake order is confirmed. Pay '.OwnerAlertService::money($order->total()).' at '.($order->fulfilment === 'pickup' ? 'pickup' : 'delivery').'.');
                 break;
 
             case 'making':
@@ -541,7 +696,8 @@ class CakeOrderService
                     : '';
                 $this->tell($order, 'Your cake is ready 🎉', $order->fulfilment === 'pickup'
                     ? 'Pick it up '.$this->when($order).'.'.$due
-                    : 'It will reach you '.$this->when($order).'.'.$due);
+                    : 'It will reach you '.$this->when($order).'.'.$due,
+                    'ready', 'your cake is ready'.($order->fulfilment === 'pickup' ? ' to pick up.' : ' and will reach you soon.').$due);
                 break;
 
             case 'complete':
@@ -553,14 +709,16 @@ class CakeOrderService
                 ])->save();
                 // The cake is handed over: held money goes on to the shop.
                 $this->releaseHolds($order);
-                $this->tell($order, 'Enjoy your cake! 🎂', 'Thank you for ordering from '.$order->business->name.'.');
+                $this->tell($order, 'Enjoy your cake! 🎂', 'Thank you for ordering from '.$order->business->name.'.',
+                    'completed', 'thank you! Your cake order is complete. Enjoy your cake.');
                 break;
 
             case 'cancel':
                 $order->forceFill(['status' => 'cancelled', 'reason' => mb_substr((string) ($data['reason'] ?? 'Cancelled by the shop'), 0, 200)])->save();
                 $this->settleAdvance($order, true);
                 $this->refundBalance($order);
-                $this->tell($order, 'Cake order cancelled · '.$order->business->name, $order->reason.($order->advance_status === 'refunded' ? ' Your advance is being refunded.' : ''));
+                $this->tell($order, 'Cake order cancelled · '.$order->business->name, $order->reason.($order->advance_status === 'refunded' ? ' Your advance is being refunded.' : ''),
+                    'cancelled', 'the shop cancelled your cake order. Reason: '.$order->reason.($order->advance_status === 'refunded' ? ' Your advance is being refunded.' : ''));
                 break;
         }
 
@@ -580,7 +738,8 @@ class CakeOrderService
         }
         $order->forceFill(['finished_photo_path' => $stored['path'], 'finished_thumb_path' => $stored['thumb'], 'reaction' => null, 'change_note' => null])->save();
         $order->loadMissing('business');
-        $this->tell($order, 'See your cake 📸', $order->business->name.' added a photo of your cake. Tap to see it.');
+        $this->tell($order, 'See your cake 📸', $order->business->name.' added a photo of your cake. Tap to see it.',
+            'photo', 'the shop added a photo of your cake. Open the order to see it and tell them if you like it.');
 
         return $order->fresh('business');
     }
@@ -683,7 +842,10 @@ class CakeOrderService
             $amount = (float) $order->advance_amount;
         }
         $purpose = $balance ? 'cake_balance' : 'cake_order';
-        $paise = $this->razorpay->toPaise($amount);
+        // The Listee Pay fee: on top for the customer, or out of the shop's share.
+        $split = $this->feeSplit($amount);
+        $charge = (float) $split['customerPays'];
+        $paise = $this->razorpay->toPaise($charge);
         $remote = $this->razorpay->createOrder($paise, 'INR', 'cake_'.$order->business_id.'_'.$order->number.($balance ? '_bal' : ''), [
             'purpose' => $purpose,
             'cake_order_uuid' => (string) $order->uuid,
@@ -698,7 +860,8 @@ class CakeOrderService
             'gateway_order_id' => (string) $remote['id'],
             'receipt' => (string) ($remote['receipt'] ?? ''),
             'status' => PaymentStatus::Created,
-            'amount' => $amount,
+            'amount' => $charge,
+            'fee_amount' => $split['feeTotal'],
             'amount_paise' => $paise,
             'currency' => 'INR',
         ]);
@@ -760,8 +923,10 @@ class CakeOrderService
         } else {
             $this->markAdvancePaid($order);
         }
+        // The shop's share is what was paid less the Listee Pay fee (+ GST).
         app(RouteService::class)->afterCapture($payment, (float) $payment->amount,
-            app(RouteSettings::class)->holdCakes() && $order->status !== 'completed');
+            app(RouteSettings::class)->holdCakes() && $order->status !== 'completed',
+            round((float) $payment->amount - (float) $payment->fee_amount, 2));
     }
 
     private function markAdvancePaid(CakeOrder $order): void
@@ -779,13 +944,17 @@ class CakeOrderService
     {
         $order->loadMissing('business');
         if ($balance) {
-            $this->alert($order, 'Cake balance paid · '.$order->code(), $order->name.' paid the balance online · '.$this->when($order), 'info');
-            $this->tell($order, 'Balance paid · '.$order->business->name, 'All paid. Just '.($order->fulfilment === 'pickup' ? 'pick up' : 'receive').' your cake '.$this->when($order).'.');
+            $this->alert($order, 'Cake balance paid · '.$order->code(), $order->name.' paid the balance online · '.$this->when($order), 'info',
+                'balance_paid', 'the customer paid the balance through Listee Pay. Nothing is left to collect.');
+            $this->tell($order, 'Balance paid · '.$order->business->name, 'All paid. Just '.($order->fulfilment === 'pickup' ? 'pick up' : 'receive').' your cake '.$this->when($order).'.',
+                'balance_paid', 'your balance payment is received. Nothing is left to pay.');
 
             return;
         }
-        $this->alert($order, 'Cake advance paid · '.$order->code(), $order->name.' paid '.OwnerAlertService::money($order->advance_amount).' online · '.$this->when($order), 'info');
-        $this->tell($order, 'Cake booked · '.$order->business->name, 'Advance paid. Your cake is booked for '.$this->when($order).'.');
+        $this->alert($order, 'Cake advance paid · '.$order->code(), $order->name.' paid '.OwnerAlertService::money($order->advance_amount).' online · '.$this->when($order), 'info',
+            'advance_paid', 'the customer paid the '.OwnerAlertService::money($order->advance_amount).' advance through Listee Pay. The order is booked.');
+        $this->tell($order, 'Cake booked · '.$order->business->name, 'Advance paid. Your cake is booked for '.$this->when($order).'.',
+            'advance_paid', 'your advance is paid and your cake is booked. Balance to pay: '.OwnerAlertService::money($order->balance()).'.');
     }
 
     /**
@@ -868,9 +1037,13 @@ class CakeOrderService
         return $p1 === $p2 ? "{$t1}–{$t2} {$p2}" : "{$t1} {$p1}–{$t2} {$p2}";
     }
 
-    private function alert(CakeOrder $order, string $title, string $body, string $severity): void
+    /** Tell the shop (in-app alert + push), and on WhatsApp when $wa is given. */
+    private function alert(CakeOrder $order, string $title, string $body, string $severity, ?string $step = null, ?string $wa = null): void
     {
         $order->loadMissing('business');
+        if ($step !== null && $wa !== null) {
+            app(OrderWhatsAppService::class)->cakeToShop($order, $step, $wa);
+        }
         try {
             $this->alerts->raise($order->business, 'cake_order', $title, $body, $severity, [
                 'cakeOrderId' => $order->uuid,
@@ -881,9 +1054,13 @@ class CakeOrderService
         }
     }
 
-    private function tell(CakeOrder $order, string $title, string $body): void
+    /** Tell the customer (in-app + push), and on WhatsApp when $wa is given. */
+    private function tell(CakeOrder $order, string $title, string $body, ?string $step = null, ?string $wa = null): void
     {
         $order->loadMissing('customer');
+        if ($step !== null && $wa !== null) {
+            app(OrderWhatsAppService::class)->cakeToCustomer($order, $step, $wa);
+        }
         if ($order->customer === null) {
             return;
         }
@@ -983,6 +1160,10 @@ class CakeOrderService
             'upiId' => ! $forOwner && $owesAdvance ? ($o->business->posSettings()->upi_id ?: null) : null,
             // Customer side: the balance can be paid online before pickup.
             'payBalanceOnline' => ! $forOwner && $this->canPayBalance($o) ? $this->onlineAdvance($o->business) : null,
+            // Listee Pay: how the advance is taken and what the fee does to it.
+            'pay' => $this->presentPay($o, $forOwner),
+            'editedAt' => $o->edited_at?->toIso8601String(),
+            'canEdit' => ! $forOwner ? $this->canEdit($o) : null,
             'business' => $forOwner ? null : [
                 'slug' => $o->business->slug,
                 'name' => $o->business->name,
@@ -991,5 +1172,41 @@ class CakeOrderService
                 'address' => $o->business->address,
             ],
         ], fn ($v) => $v !== null);
+    }
+
+    /**
+     * Listee Pay for one order: advance via Listee Pay or by hand, and the fee
+     * on the advance and on the balance, as the shop or the customer sees it.
+     *
+     * @return array<string, mixed>
+     */
+    private function presentPay(CakeOrder $o, bool $forOwner): array
+    {
+        $o->loadMissing('business');
+        $online = $this->onlineAdvance($o->business);
+        $advance = (float) $o->advance_amount;
+        $balance = $o->balance();
+        $paid = Payment::query()->where('cake_order_id', $o->id)->where('status', PaymentStatus::Captured)
+            ->selectRaw('COALESCE(SUM(amount),0) as amount, COALESCE(SUM(fee_amount),0) as fee')->first();
+        $s = app(CakePaySettings::class)->all();
+
+        return [
+            'via' => $this->viaListee($o->business) ? 'listee' : 'shop',
+            'online' => $online,
+            'feePayer' => $s['payer'],
+            'feePercent' => $s['percent'],
+            'gstPercent' => $s['gstPercent'],
+            'advance' => $advance > 0 ? $this->feeSplit($advance) : null,
+            'balance' => $balance > 0 ? $this->feeSplit($balance) : null,
+            // What already came in online, and the fee inside it.
+            'paidOnline' => round((float) ($paid->amount ?? 0), 2),
+            'feePaid' => round((float) ($paid->fee ?? 0), 2),
+        ];
+    }
+
+    /** The customer can still change the order: before the advance is paid and the cake is booked. */
+    public function canEdit(CakeOrder $o): bool
+    {
+        return in_array($o->status, ['requested', 'accepted'], true) && $o->advance_status !== 'paid';
     }
 }

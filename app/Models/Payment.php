@@ -44,6 +44,7 @@ class Payment extends Model
         'receipt',
         'status',
         'amount',
+        'fee_amount',
         'amount_paise',
         'currency',
         'method',
@@ -61,6 +62,7 @@ class Payment extends Model
         return [
             'status' => PaymentStatus::class,
             'amount' => 'decimal:2',
+            'fee_amount' => 'decimal:2',
             'amount_paise' => 'integer',
             'refunded_amount' => 'decimal:2',
             'meta' => 'array',

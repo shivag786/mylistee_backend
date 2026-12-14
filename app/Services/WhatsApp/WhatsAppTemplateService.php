@@ -37,6 +37,11 @@ class WhatsAppTemplateService
         'order_service' => ['label' => 'Order type', 'for' => 'order', 'sample' => 'Home delivery'],
         'order_pay_id' => ['label' => 'Bill link ending (for a Pay button)', 'for' => 'order', 'sample' => '9b2f3c1e-5d4a-4f7e-9c11-2a6b8d0e4f53'],
         'otp_code' => ['label' => 'One-time code', 'for' => 'otp', 'sample' => '482913'],
+        'status_line' => ['label' => 'What happened (one line)', 'for' => 'order', 'sample' => 'the shop has set the price. Pay the ₹500 advance to book your cake.'],
+        'order_details' => ['label' => 'Order details (one line)', 'for' => 'order', 'sample' => 'Chocolate truffle cake, 1 kg, eggless'],
+        'order_when' => ['label' => 'Date and time', 'for' => 'order', 'sample' => 'Sat 20 Dec, 5–7 PM, pickup'],
+        'shop_order_link' => ['label' => "Order link ending for the shop's View order button", 'for' => 'order', 'sample' => 'cake-9b2f3c1e-5d4a-4f7e-9c11-2a6b8d0e4f53'],
+        'customer_order_link' => ['label' => "Order link ending for the customer's View details button", 'for' => 'order', 'sample' => '9b2f3c1e-5d4a-4f7e-9c11-2a6b8d0e4f53'],
         'custom' => ['label' => 'Shop owner types it', 'for' => 'shop', 'sample' => ''],
         'fixed' => ['label' => 'Fixed text (set here)', 'for' => 'all', 'sample' => ''],
         'shop_image' => ['label' => "Shop's cover photo", 'for' => 'image', 'sample' => ''],
@@ -301,6 +306,65 @@ Your bill *{{3}}* of {{4}} is paid. Tap the button below to see your bill.',
             ],
             'footer' => 'Sent by Listee for the shop',
             'buttons' => [['type' => 'URL', 'text' => 'View bill', 'url' => 'https://listee.org/pay/{{1}}', 'var' => ['source' => 'order_pay_id']]],
+        ],
+        [
+            'key' => 'shop_order_alert',
+            'title' => 'Order alert (to shop, shop pays)',
+            'name' => 'listee_shop_order_alert',
+            'category' => 'UTILITY',
+            'forShops' => false,
+            'event' => 'shop_order_alert',
+            'header' => null,
+            'body' => 'Hello {{1}}, {{2}}
+
+Order: *{{3}}*
+Customer: {{4}}
+Details: {{5}}
+Date and time: {{6}}
+Amount: {{7}}
+
+Tap View order to see the full order in Listee Business.',
+            'bodyVars' => [
+                ['source' => 'shop_name'],
+                ['source' => 'status_line'],
+                ['source' => 'order_token'],
+                ['source' => 'customer_name'],
+                ['source' => 'order_details'],
+                ['source' => 'order_when'],
+                ['source' => 'order_total'],
+            ],
+            'footer' => 'Listee Business',
+            'buttons' => [['type' => 'URL', 'text' => 'View order', 'url' => 'https://listee.org/biz/{{1}}', 'var' => ['source' => 'shop_order_link']]],
+        ],
+        [
+            'key' => 'order_update_customer',
+            'title' => 'Cake order update (to customer, shop pays)',
+            'name' => 'listee_order_status_update',
+            'category' => 'UTILITY',
+            'forShops' => false,
+            'event' => 'order_update_customer',
+            'header' => null,
+            'body' => 'Hi {{1}}, {{2}}
+
+Shop: {{3}}
+Order: *{{4}}*
+Details: {{5}}
+Date and time: {{6}}
+Amount: {{7}}
+
+Tap View details to see your full order. For any help, call the shop on {{8}}.',
+            'bodyVars' => [
+                ['source' => 'customer_name'],
+                ['source' => 'status_line'],
+                ['source' => 'shop_name'],
+                ['source' => 'order_token'],
+                ['source' => 'order_details'],
+                ['source' => 'order_when'],
+                ['source' => 'order_total'],
+                ['source' => 'shop_phone'],
+            ],
+            'footer' => 'Sent by Listee for the shop',
+            'buttons' => [['type' => 'URL', 'text' => 'View details', 'url' => 'https://listee.org/cake-orders/{{1}}', 'var' => ['source' => 'customer_order_link']]],
         ],
     ];
 

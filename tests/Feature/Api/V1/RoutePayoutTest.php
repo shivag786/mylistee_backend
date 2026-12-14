@@ -369,7 +369,8 @@ class RoutePayoutTest extends TestCase
         $this->assertNotNull($advance, 'the cake payment keeps its order');
         $this->assertSame(PaymentStatus::Captured, $advance->status);
         $this->assertTrue($advance->transfer_on_hold);
-        $this->assertEquals(485.00, (float) $advance->transfer_amount);
+        // ₹500 less the Listee Pay fee: 3% (₹15) + 18% GST on it (₹2.70).
+        $this->assertEquals(482.30, (float) $advance->transfer_amount);
         Http::assertSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/payments/pay_T1/transfers') && $r['transfers'][0]['on_hold'] === true);
 
         // The rest, online too, before pickup.

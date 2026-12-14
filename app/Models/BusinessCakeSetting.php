@@ -58,7 +58,7 @@ class BusinessCakeSetting extends Model
     protected $fillable = [
         'business_id', 'enabled', 'flavours', 'weights', 'eggless', 'eggless_extra', 'styles', 'shapes', 'extras',
         'lead_hours', 'slow_lead_hours', 'max_per_day', 'max_days_ahead', 'closed_dates', 'slots', 'cancel_hours',
-        'advance_mode', 'pickup', 'delivery', 'delivery_fee', 'midnight', 'midnight_fee', 'price_mode',
+        'advance_mode', 'advance_via', 'pickup', 'delivery', 'delivery_fee', 'midnight', 'midnight_fee', 'price_mode',
         'message_max', 'note',
     ];
 
@@ -73,6 +73,7 @@ class BusinessCakeSetting extends Model
         'max_days_ahead' => 30,
         'cancel_hours' => 24,
         'advance_mode' => 'half',
+        'advance_via' => 'listee',
         'pickup' => true,
         'delivery' => false,
         'delivery_fee' => 40,

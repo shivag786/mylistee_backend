@@ -58,7 +58,9 @@ class WhatsAppCampaignService
     /** @return array<string, mixed> everything the owner's WhatsApp screen needs */
     public function summary(Business $business): array
     {
-        $limit = $business->currentPlan()?->whatsapp_per_month;
+        // Open to every shop, whatever its plan: the shop's own WhatsApp
+        // balance pays for each offer.
+        $limit = null;
         $used = $this->usedThisMonth($business);
 
         $audiences = [];
@@ -71,10 +73,10 @@ class WhatsAppCampaignService
             'quota' => ['limit' => $limit, 'used' => $used, 'remaining' => $limit === null ? null : max(0, $limit - $used)],
             'perPhoneLimit' => self::PER_PHONE_PER_MONTH,
             // The shop pays per offer from its WhatsApp balance.
-            'shopPays' => $this->shopWallet->enabled(),
+            'shopPays' => true,
             'balance' => $this->shopWallet->balance($business),
             'price' => $this->shopWallet->price('marketing'),
-            'affordable' => $this->shopWallet->enabled() ? $this->shopWallet->messagesLeft($business, 'marketing') : null,
+            'affordable' => $this->shopWallet->messagesLeft($business, 'marketing'),
             'shop' => WhatsAppSender::shopContext($business),
             'templates' => $this->shopTemplates()->map(fn (WhatsAppTemplate $t) => [
                 'id' => $t->uuid,
@@ -119,7 +121,7 @@ class WhatsAppCampaignService
      */
     public function send(Business $business, User $actor, array $data): WhatsAppCampaign
     {
-        $limit = $business->currentPlan()?->whatsapp_per_month;
+        $limit = null;
         $used = $this->usedThisMonth($business);
         if (($reason = $this->blockedReason($business, $limit, $used)) !== null) {
             throw ValidationException::withMessages(['whatsapp' => [$reason]]);
@@ -140,10 +142,8 @@ class WhatsAppCampaignService
             $values[$field['key']] = mb_substr(preg_replace('/\s+/', ' ', $value), 0, 200);
         }
 
-        $cap = min($limit === null ? PHP_INT_MAX : $limit - $used, $this->wallet->messagesLeft('marketing'));
-        if ($this->shopWallet->enabled()) {
-            $cap = min($cap, $this->shopWallet->messagesLeft($business, 'marketing'));
-        }
+        // Never more than the shop's balance pays for.
+        $cap = min($this->wallet->messagesLeft('marketing'), $this->shopWallet->messagesLeft($business, 'marketing'));
         $take = min($cap, max(1, (int) ($data['limit'] ?? PHP_INT_MAX)));
         $capped = $this->capped($business)->flip();
         $pool = $this->audiencePool($business, $data);
@@ -526,11 +526,11 @@ class WhatsAppCampaignService
         if ($this->wallet->messagesLeft('marketing') < 1) {
             return 'WhatsApp offers are paused for now. Please try again later.';
         }
-        if (! $this->access->allows($business, 'whatsapp')) {
-            return 'Your plan does not include WhatsApp offers. Upgrade to send them.';
-        }
-        if (($low = $this->shopWallet->lowReason($business, 'marketing')) !== null) {
-            return $low;
+        // Every shop can send; its WhatsApp balance pays.
+        $price = $this->shopWallet->price('marketing');
+        $balance = $this->shopWallet->balance($business);
+        if ($balance + 0.0001 < $price) {
+            return 'Recharge your WhatsApp balance to send offers (₹'.WhatsAppShopWalletService::money($price).' a message). Balance now ₹'.WhatsAppShopWalletService::money($balance).'.';
         }
         if ($this->shopTemplates()->isEmpty()) {
             return 'No WhatsApp templates are ready yet. They appear here once approved.';

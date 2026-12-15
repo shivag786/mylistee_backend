@@ -485,7 +485,7 @@ class WhatsAppTest extends TestCase
         return [$owner, $business, $offer];
     }
 
-    public function test_a_shop_sends_an_offer_to_its_customer_book_within_its_plan(): void
+    public function test_a_shop_sends_an_offer_to_its_customer_book_from_its_balance(): void
     {
         [$owner, $business, $offer] = $this->offerShop(2);
         $this->connect();
@@ -497,7 +497,9 @@ class WhatsAppTest extends TestCase
         $this->token($owner)->getJson('/api/v1/business/whatsapp')
             ->assertOk()
             ->assertJsonPath('data.blockedReason', null)
-            ->assertJsonPath('data.quota.remaining', 2)
+            // No plan limit: the balance decides (₹100 / ₹1.50).
+            ->assertJsonPath('data.quota.limit', null)
+            ->assertJsonPath('data.affordable', 66)
             ->assertJsonPath('data.templates.0.fields.0.label', 'Discount');
 
         $this->token($owner)->postJson('/api/v1/business/whatsapp', ['template' => $offer->uuid, 'audience' => 'book'])
@@ -507,20 +509,19 @@ class WhatsAppTest extends TestCase
             'template' => $offer->uuid,
             'audience' => 'book',
             'values' => ['body.1' => '20% off'],
-        ])->assertCreated()->assertJsonPath('data.recipients', 2);
+        ])->assertCreated()->assertJsonPath('data.recipients', 3);
 
         $sent = $this->sends();
-        $this->assertCount(2, $sent);
+        $this->assertCount(3, $sent);
         $this->assertSame(['C2', '20% off', 'Sharma Sweets'], $this->bodyValues($sent[0]));
         $button = collect($sent[0]['template']['components'])->firstWhere('type', 'button');
         $this->assertSame($business->slug, $button['parameters'][0]['text']);
-        // Two offers at ₹1.50 each came out of the shop's balance.
-        $this->assertEquals(97.0, (float) $business->fresh()->whatsapp_balance);
+        // Three offers at ₹1.50 each came out of the shop's balance.
+        $this->assertEquals(95.5, (float) $business->fresh()->whatsapp_balance);
 
-        // Quota used up; and only one send a day anyway.
+        // Only one send a day.
         $this->token($owner)->getJson('/api/v1/business/whatsapp')
-            ->assertJsonPath('data.quota.remaining', 0)
-            ->assertJsonPath('data.blockedReason', 'All 2 WhatsApp messages your plan allows this month are used.');
+            ->assertJsonPath('data.blockedReason', 'One WhatsApp offer a day keeps customers from blocking you. Send again tomorrow.');
     }
 
     public function test_offers_pause_when_the_wallet_cannot_pay(): void
@@ -533,15 +534,19 @@ class WhatsAppTest extends TestCase
             ->assertJsonPath('data.blockedReason', 'WhatsApp offers are paused for now. Please try again later.');
     }
 
-    public function test_a_plan_without_whatsapp_cannot_send(): void
+    public function test_any_plan_can_send_but_the_balance_must_pay(): void
     {
         Plan::factory()->create(['is_default' => true, 'modules' => ['ordering' => ['on' => true]]]);
         $owner = User::factory()->businessOwner()->create();
-        Business::factory()->create(['owner_id' => $owner->id]);
+        $business = Business::factory()->create(['owner_id' => $owner->id, 'whatsapp_balance' => 0]);
         $this->connect();
+        $this->template(['name' => 'listee_shop_offer_t', 'category' => 'MARKETING', 'body' => 'Hi {{1}}', 'variables' => ['body' => [['source' => 'customer_name']]], 'for_shops' => true]);
 
         $this->token($owner)->getJson('/api/v1/business/whatsapp')
-            ->assertJsonPath('data.blockedReason', 'Your plan does not include WhatsApp offers. Upgrade to send them.');
+            ->assertJsonPath('data.blockedReason', 'Recharge your WhatsApp balance to send offers (₹1.5 a message). Balance now ₹0.');
+
+        $business->forceFill(['whatsapp_balance' => 10])->save();
+        $this->token($owner)->getJson('/api/v1/business/whatsapp')->assertJsonPath('data.blockedReason', null);
     }
 
     public function test_numbers_that_replied_stop_get_no_offers(): void

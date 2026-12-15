@@ -40,6 +40,7 @@ class Product extends Model
         'stock_qty',
         'is_visible',
         'position',
+        'pairs_with',
         'created_by',
         'updated_by',
     ];
@@ -51,6 +52,7 @@ class Product extends Model
             'mrp' => 'decimal:2',
             'selling_price' => 'decimal:2',
             'options' => 'array',
+            'pairs_with' => 'array',
             'is_todays_special' => 'boolean',
             'is_bestseller' => 'boolean',
             'is_recommended' => 'boolean',

@@ -48,7 +48,12 @@ class BusinessServiceSetting extends Model
         'show_countdown',
         'pickup_later',
         'late_ring',
+        'upsell',
+        'wait_items',
     ];
+
+    /** Kinds of suggestion a shop can switch off (all on by default). */
+    public const UPSELL_KINDS = ['addons', 'upgrade', 'pairs', 'together', 'target', 'wait'];
 
     protected function casts(): array
     {
@@ -61,6 +66,8 @@ class BusinessServiceSetting extends Model
             'show_countdown' => 'boolean',
             'pickup_later' => 'boolean',
             'late_ring' => 'boolean',
+            'upsell' => 'array',
+            'wait_items' => 'array',
         ];
     }
 
@@ -74,6 +81,18 @@ class BusinessServiceSetting extends Model
     public function prepMinutes(): int
     {
         return max(self::PREP_MIN, min(self::PREP_MAX, (int) ($this->prep_minutes ?: 15)));
+    }
+
+    /** @return array<string, bool> each suggestion kind on or off */
+    public function upsellSwitches(): array
+    {
+        $saved = (array) ($this->upsell ?? []);
+        $out = [];
+        foreach (self::UPSELL_KINDS as $kind) {
+            $out[$kind] = (bool) ($saved[$kind] ?? true);
+        }
+
+        return $out;
     }
 
     public function isPartial(): bool

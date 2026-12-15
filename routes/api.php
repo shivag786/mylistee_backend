@@ -98,6 +98,8 @@ use App\Http\Controllers\Api\V1\MyOrderCountsController;
 use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\OrderController;
 use App\Http\Controllers\Api\V1\OrderPaymentController;
+use App\Http\Controllers\Api\V1\UpsellController;
+use App\Http\Controllers\Api\V1\Business\UpsellSetupController;
 use App\Http\Controllers\Api\V1\PageController;
 use App\Http\Controllers\Api\V1\PinResetController;
 use App\Http\Controllers\Api\V1\PlanController;
@@ -153,6 +155,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     Route::get('businesses/{slug}/booking/availability', [TableBookingController::class, 'availability'])->middleware('throttle:60,1')->name('businesses.booking.availability');
     // What a cart costs with the shop's rewards and a coupon — guests too.
     Route::post('orders/quote', [OrderController::class, 'quote'])->name('orders.quote');
+    // Suggestions in the cart (add-ons, bigger size, goes well with...) — guests too.
+    Route::post('orders/suggest', [UpsellController::class, 'cart'])->middleware('throttle:60,1')->name('orders.suggest');
     Route::get('businesses/{slug}/reviews', [ReviewController::class, 'index'])->name('businesses.reviews');
 
     // A shop's public review link — no account, mobile number only. Submitting
@@ -338,6 +342,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
         Route::get('orders/{uuid}', [OrderController::class, 'show'])->name('orders.show');
         // The customer adds more to an order still new or being made.
         Route::post('orders/{uuid}/items', [OrderController::class, 'addItems'])->middleware('throttle:20,1')->name('orders.items');
+        Route::get('orders/{uuid}/suggestions', [UpsellController::class, 'waiting'])->name('orders.suggestions');
 
         // Paying for an order online. Opening Checkout is throttled harder than
         // the rest: each call creates a real order at Razorpay.
@@ -516,6 +521,9 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             // Kitchen screen: queued -> preparing -> ready, and the shop's switch.
             Route::patch('orders/{uuid}/kitchen', [OwnerOrderController::class, 'kitchen'])->name('orders.kitchen');
             Route::patch('orders/{uuid}/timer', [OwnerOrderController::class, 'timer'])->name('orders.timer');
+            // Suggestions the shop sets up once.
+            Route::get('upsell', [UpsellSetupController::class, 'show'])->name('upsell.show');
+            Route::put('upsell', [UpsellSetupController::class, 'update'])->name('upsell.update');
             // Tables joined: one bill takes another's items. Split: some items to a new bill.
             Route::post('orders/{uuid}/merge', [OwnerOrderController::class, 'merge'])->name('orders.merge');
             Route::post('orders/{uuid}/split', [OwnerOrderController::class, 'split'])->name('orders.split');

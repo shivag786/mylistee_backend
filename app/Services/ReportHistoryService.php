@@ -405,7 +405,7 @@ class ReportHistoryService
             $pdf->heading('Day by day');
             $columns = $full
                 ? [['Date', 1.3, 'l'], ['Bills', 0.6, 'r'], ['Sales', 1.1, 'r'], ['Cash', 1, 'r'], ['UPI', 1, 'r'], ['Card', 0.9, 'r'], ['App', 0.9, 'r'], ['Khata', 0.9, 'r'], ['Disc.', 0.8, 'r'], ['Cash in', 0.9, 'r'], ['Cash out', 0.9, 'r'], ['Counted', 1, 'r'], ['Diff.', 0.8, 'r']]
-                : [['Date', 1.3, 'l'], ['Opening', 1, 'r'], ['Cash sales', 1, 'r'], ['Cash in', 1, 'r'], ['Cash out', 1, 'r'], ['Expected', 1, 'r'], ['Counted', 1, 'r'], ['Difference', 1, 'r'], ['Closed by', 1.4, 'l']];
+                : [['Date', 1.3, 'l'], ['Opening', 1, 'r'], ['Cash sales', 1, 'r'], ['Cash in', 1, 'r'], ['Cash out', 1, 'r'], ['Counted', 1, 'r'], ['Difference', 1, 'r'], ['Closed by', 1.4, 'l']];
             $rows = [];
             foreach ($data['days'] as $d) {
                 $date = Carbon::parse($d['date'])->format('D, d M Y');
@@ -413,7 +413,7 @@ class ReportHistoryService
                 $diff = $d['difference'] !== null ? $money($d['difference']) : '-';
                 $rows[] = $full
                     ? [$date, (string) $d['orders'], $money($d['sales']), $money($d['cash']), $money($d['upi']), $money($d['card']), $money($d['app']), $money($d['credit']), $money($d['discounts']), $money($d['cashIn']), $money($d['cashOut']), $counted, $diff]
-                    : [$date, $money($d['opening']), $money($d['cash']), $money($d['cashIn']), $money($d['cashOut']), $money($d['expected']), $counted, $diff, (string) ($d['closedBy'] ?? '')];
+                    : [$date, $money($d['opening']), $money($d['cash']), $money($d['cashIn']), $money($d['cashOut']), $counted, $diff, (string) ($d['closedBy'] ?? '')];
             }
             $t = fn (string $k) => $money(array_sum(array_column($data['days'], $k)));
             $diffs = array_filter(array_column($data['days'], 'difference'), fn ($v) => $v !== null);
@@ -468,12 +468,12 @@ class ReportHistoryService
         $xlsx->sheet('Transactions', $tx, [12, 16, 15, 22, 14, 36, 15, 12, 12, 12, 12, 18]);
 
         $daily = $full
-            ? [['Date', 'Bills', 'Sales', 'Cash', 'UPI', 'Card', 'Paid in app', 'Other online', 'Khata given', 'Discounts', 'GST', 'Cancelled', 'Cancelled amount', 'Opening cash', 'Cash in', 'Cash out', 'Expected cash', 'Counted cash', 'Difference', 'Closed by']]
-            : [['Date', 'Opening cash', 'Cash sales', 'Cash in', 'Cash out', 'Expected cash', 'Counted cash', 'Difference', 'Closed by']];
+            ? [['Date', 'Bills', 'Sales', 'Cash', 'UPI', 'Card', 'Paid in app', 'Other online', 'Khata given', 'Discounts', 'GST', 'Cancelled', 'Cancelled amount', 'Opening cash', 'Cash in', 'Cash out', 'Counted cash', 'Difference', 'Closed by']]
+            : [['Date', 'Opening cash', 'Cash sales', 'Cash in', 'Cash out', 'Counted cash', 'Difference', 'Closed by']];
         foreach ($data['days'] as $d) {
             $daily[] = $full
-                ? [$d['date'], $d['orders'], (float) $d['sales'], (float) $d['cash'], (float) $d['upi'], (float) $d['card'], (float) $d['app'], (float) $d['online'], (float) $d['credit'], (float) $d['discounts'], (float) $d['tax'], $d['cancelled'], (float) $d['cancelledAmount'], (float) $d['opening'], (float) $d['cashIn'], (float) $d['cashOut'], (float) $d['expected'], $d['counted'], $d['difference'], $d['closedBy']]
-                : [$d['date'], (float) $d['opening'], (float) $d['cash'], (float) $d['cashIn'], (float) $d['cashOut'], (float) $d['expected'], $d['counted'], $d['difference'], $d['closedBy']];
+                ? [$d['date'], $d['orders'], (float) $d['sales'], (float) $d['cash'], (float) $d['upi'], (float) $d['card'], (float) $d['app'], (float) $d['online'], (float) $d['credit'], (float) $d['discounts'], (float) $d['tax'], $d['cancelled'], (float) $d['cancelledAmount'], (float) $d['opening'], (float) $d['cashIn'], (float) $d['cashOut'], $d['counted'], $d['difference'], $d['closedBy']]
+                : [$d['date'], (float) $d['opening'], (float) $d['cash'], (float) $d['cashIn'], (float) $d['cashOut'], $d['counted'], $d['difference'], $d['closedBy']];
         }
         $xlsx->sheet('Daily', $daily, array_fill(0, count($daily[0]), 13));
 

@@ -599,6 +599,37 @@ class WhatsAppTest extends TestCase
             ->assertOk()->assertJsonCount(0, 'data.messages');
     }
 
+    public function test_a_shop_keeps_offers_before_and_after_approval(): void
+    {
+        [$owner, $business, $offer] = $this->offerShop(null);
+        $this->connect();
+        $this->fakeSend();
+        ShopCustomer::create(['business_id' => $business->id, 'phone' => '9111111111', 'name' => 'A', 'source' => 'manual', 'whatsapp_ok' => true]);
+
+        $kinds = collect($this->token($owner)->getJson('/api/v1/business/whatsapp')->assertOk()->json('data.kinds'))->keyBy('key');
+        // Approved: ready to send. Not sent to WhatsApp yet: can still be filled in and kept.
+        $this->assertSame('ready', $kinds['listee_shop_discount']['status']);
+        $this->assertSame('soon', $kinds['listee_new_arrival']['status']);
+        $this->assertSame(['body.2', 'body.3'], array_column($kinds['listee_new_arrival']['fields'], 'key'));
+
+        $this->token($owner)->postJson('/api/v1/business/whatsapp/drafts', [
+            'kind' => 'listee_new_arrival', 'values' => ['body.2' => 'Kaju roll', 'body.3' => 'Fresh today'], 'audience' => 'book',
+        ])->assertCreated();
+        $this->assertSame('Kaju roll', $this->token($owner)->getJson('/api/v1/business/whatsapp')->json('data.drafts.0.values')['body.2']);
+        $this->token($owner)->postJson('/api/v1/business/whatsapp/drafts', ['kind' => 'not_a_message', 'audience' => 'book'])
+            ->assertStatus(422);
+
+        $draft = $this->token($owner)->postJson('/api/v1/business/whatsapp/drafts', [
+            'kind' => 'listee_shop_discount', 'values' => ['body.1' => '20% off'], 'audience' => 'book',
+        ])->json('data.drafts.0.id');
+        $this->token($owner)->postJson('/api/v1/business/whatsapp', [
+            'template' => $offer->uuid, 'audience' => 'book', 'values' => ['body.1' => '20% off'], 'draft' => $draft,
+        ])->assertCreated();
+        $this->token($owner)->getJson('/api/v1/business/whatsapp')->assertJsonPath('data.drafts.0.timesSent', 1);
+
+        $this->token($owner)->deleteJson("/api/v1/business/whatsapp/drafts/{$draft}")->assertOk()->assertJsonCount(1, 'data.drafts');
+    }
+
     public function test_meta_checks_the_webhook_url_with_the_verify_token(): void
     {
         $this->connect([], ['verifyToken' => 'listee_verify_123']);

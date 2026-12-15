@@ -8,6 +8,7 @@ use App\Models\ShopCustomer;
 use App\Models\User;
 use App\Models\WhatsAppCampaign;
 use App\Models\WhatsAppMessage;
+use App\Models\WhatsAppOfferDraft;
 use App\Models\WhatsAppTemplate;
 use App\Services\PlanAccessService;
 use App\Services\ShopPushService;
@@ -92,6 +93,10 @@ class WhatsAppCampaignService
                 'fields' => $this->templates->ownerFields($t),
             ])->values()->all(),
             'audiences' => $audiences,
+            // Every kind of offer a shop can send, approved or not yet, and
+            // the offers the shop filled in and kept.
+            'kinds' => $this->kinds(),
+            'drafts' => $this->drafts($business),
             'recent' => WhatsAppCampaign::query()->with('template:id,name,display_name')
                 ->where('business_id', $business->id)->latest('id')->limit(10)->get()
                 ->map(fn (WhatsAppCampaign $c) => [
@@ -170,6 +175,11 @@ class WhatsAppCampaignService
         ]);
 
         SendWhatsAppCampaign::dispatchAfterResponse($campaign->id, $recipients->all());
+
+        if (! empty($data['draft'])) {
+            WhatsAppOfferDraft::query()->where('business_id', $business->id)->where('uuid', $data['draft'])
+                ->update(['times_sent' => DB::raw('times_sent + 1'), 'last_sent_at' => now()]);
+        }
 
         return $campaign;
     }
@@ -321,6 +331,150 @@ class WhatsAppCampaignService
                 'at' => $m->updated_at?->toIso8601String(),
             ])->all(),
         ];
+    }
+
+    /**
+     * The offer messages shops can send: Listee's ready-made ones (whether
+     * WhatsApp approved them yet or not) and any other approved shop template.
+     * `status`: ready | pending (with WhatsApp) | rejected | soon (not sent for approval).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function kinds(): array
+    {
+        $presets = collect(WhatsAppTemplateService::PRESETS)->where('forShops', true)->keyBy('name');
+        $made = WhatsAppTemplate::query()->whereIn('name', $presets->keys())->orWhere('for_shops', true)->get()->keyBy('name');
+        $out = [];
+
+        foreach ($presets as $name => $p) {
+            $t = $made->get($name);
+            $status = $t === null ? 'soon'
+                : ($t->status === 'APPROVED' && $t->for_shops ? 'ready'
+                    : ($t->status === 'REJECTED' ? 'rejected' : 'pending'));
+            $out[] = $status === 'ready' ? $this->kindFromTemplate($t) : $this->kindFromPreset($p, $status, $t);
+        }
+        foreach ($this->shopTemplates() as $t) {
+            if (! $presets->has($t->name)) {
+                $out[] = $this->kindFromTemplate($t);
+            }
+        }
+
+        return $out;
+    }
+
+    /** @return array<string, mixed> */
+    private function kindFromTemplate(WhatsAppTemplate $t): array
+    {
+        return [
+            'key' => $t->name,
+            'templateId' => $t->uuid,
+            'title' => $t->display_name ?: $t->name,
+            'status' => 'ready',
+            'headerFormat' => $t->header_format,
+            'header' => $t->header,
+            'headerMediaUrl' => $t->header_media_url,
+            'body' => $t->body,
+            'footer' => $t->footer,
+            'buttons' => $t->buttons ?? [],
+            'variables' => [
+                'header' => $t->variables['header'] ?? null,
+                'body' => array_values((array) ($t->variables['body'] ?? [])),
+                'buttons' => (object) ($t->variables['buttons'] ?? []),
+            ],
+            'fields' => $this->templates->ownerFields($t),
+        ];
+    }
+
+    /**
+     * A ready-made message WhatsApp has not approved yet: the same blanks, so
+     * the shop can fill it in and keep it until it is approved.
+     *
+     * @param  array<string, mixed>  $p
+     * @return array<string, mixed>
+     */
+    private function kindFromPreset(array $p, string $status, ?WhatsAppTemplate $t): array
+    {
+        $fields = [];
+        if (($p['header']['var']['source'] ?? null) === 'custom') {
+            $fields[] = ['key' => 'header', 'label' => (string) ($p['header']['var']['label'] ?? 'Heading'), 'sample' => (string) ($p['header']['var']['sample'] ?? '')];
+        }
+        foreach (array_values($p['bodyVars']) as $i => $v) {
+            if (($v['source'] ?? null) === 'custom') {
+                $fields[] = ['key' => "body.{$i}", 'label' => (string) ($v['label'] ?? 'Value '.($i + 1)), 'sample' => (string) ($v['sample'] ?? '')];
+            }
+        }
+        $buttonVars = [];
+        foreach (array_values($p['buttons'] ?? []) as $i => $b) {
+            if (isset($b['var'])) {
+                $buttonVars[(string) $i] = $b['var'];
+            }
+        }
+
+        return [
+            'key' => $p['name'],
+            'templateId' => null,
+            'title' => $p['title'],
+            'status' => $status,
+            'headerFormat' => $p['header'] ? 'TEXT' : null,
+            'header' => $p['header']['text'] ?? null,
+            'headerMediaUrl' => null,
+            'body' => $p['body'],
+            'footer' => $p['footer'] ?? null,
+            'buttons' => array_map(fn ($b) => array_diff_key($b, ['var' => true]), $p['buttons'] ?? []),
+            'variables' => [
+                'header' => $p['header']['var'] ?? null,
+                'body' => array_values($p['bodyVars']),
+                'buttons' => (object) $buttonVars,
+            ],
+            'fields' => $fields,
+        ];
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function drafts(Business $business): array
+    {
+        return WhatsAppOfferDraft::query()->where('business_id', $business->id)->latest('updated_at')->limit(50)->get()
+            ->map(fn (WhatsAppOfferDraft $d) => [
+                'id' => $d->uuid,
+                'kind' => $d->kind,
+                'values' => (object) ($d->values ?? []),
+                'audience' => $d->audience,
+                'phones' => $d->phones ?? [],
+                'timesSent' => $d->times_sent,
+                'lastSentAt' => $d->last_sent_at?->toIso8601String(),
+                'updatedAt' => $d->updated_at?->toIso8601String(),
+            ])->all();
+    }
+
+    /**
+     * Keep an offer the shop filled in (new, or changing one of its own).
+     *
+     * @param  array{kind: string, values?: array<string, string|null>, audience: string, phones?: list<string>}  $data
+     */
+    public function saveDraft(Business $business, ?string $uuid, array $data): WhatsAppOfferDraft
+    {
+        if (! collect($this->kinds())->contains('key', $data['kind'])) {
+            throw ValidationException::withMessages(['kind' => ['Pick one of the offer messages.']]);
+        }
+        $draft = $uuid === null
+            ? new WhatsAppOfferDraft(['business_id' => $business->id])
+            : WhatsAppOfferDraft::query()->where('business_id', $business->id)->where('uuid', $uuid)->firstOrFail();
+        $values = collect((array) ($data['values'] ?? []))
+            ->map(fn ($v) => mb_substr(trim(preg_replace('/\s+/', ' ', (string) $v)), 0, 200))
+            ->filter(fn ($v) => $v !== '')->all();
+        $draft->fill([
+            'kind' => $data['kind'],
+            'values' => $values,
+            'audience' => $data['audience'],
+            'phones' => $data['audience'] === self::PICKED ? array_values(array_unique((array) ($data['phones'] ?? []))) : null,
+        ])->save();
+
+        return $draft;
+    }
+
+    public function deleteDraft(Business $business, string $uuid): bool
+    {
+        return WhatsAppOfferDraft::query()->where('business_id', $business->id)->where('uuid', $uuid)->delete() > 0;
     }
 
     private function audienceLabel(string $audience): string

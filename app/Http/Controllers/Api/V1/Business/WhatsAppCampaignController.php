@@ -35,6 +35,7 @@ class WhatsAppCampaignController extends Controller
             'values' => ['nullable', 'array'],
             'values.*' => ['nullable', 'string', 'max:200'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:100000'],
+            'draft' => ['nullable', 'string', 'max:64'],
         ]);
 
         $campaign = $this->campaigns->send($business, $request->user(), $data);
@@ -44,6 +45,32 @@ class WhatsAppCampaignController extends Controller
             "Sending on WhatsApp to {$campaign->recipients} customers.",
             201,
         );
+    }
+
+    /** POST /business/whatsapp/drafts · PUT /business/whatsapp/drafts/{uuid} */
+    public function saveDraft(Request $request, ?string $uuid = null): JsonResponse
+    {
+        $data = $request->validate([
+            'kind' => ['required', 'string', 'max:100'],
+            'values' => ['nullable', 'array'],
+            'values.*' => ['nullable', 'string', 'max:200'],
+            'audience' => ['required', Rule::in([...array_keys(WhatsAppCampaignService::AUDIENCES), WhatsAppCampaignService::PICKED])],
+            'phones' => ['nullable', 'array', 'max:'.WhatsAppCampaignService::MAX_PICKED],
+            'phones.*' => ['string', 'max:20'],
+        ]);
+        $business = $this->business($request);
+        $this->campaigns->saveDraft($business, $uuid, $data);
+
+        return ApiResponse::success(['drafts' => $this->campaigns->drafts($business)], 'Offer saved.', $uuid === null ? 201 : 200);
+    }
+
+    /** DELETE /business/whatsapp/drafts/{uuid} */
+    public function deleteDraft(Request $request, string $uuid): JsonResponse
+    {
+        $business = $this->business($request);
+        $this->campaigns->deleteDraft($business, $uuid);
+
+        return ApiResponse::success(['drafts' => $this->campaigns->drafts($business)], 'Offer deleted.');
     }
 
     /** GET /business/whatsapp/people — everyone an offer can go to, to tick. */

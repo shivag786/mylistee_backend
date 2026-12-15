@@ -601,6 +601,9 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             // WhatsApp offers: admin-approved templates sent to the shop's customers (plan-capped).
             Route::get('whatsapp', [WhatsAppCampaignController::class, 'show'])->name('whatsapp.show');
             Route::get('whatsapp/people', [WhatsAppCampaignController::class, 'people'])->name('whatsapp.people');
+            Route::post('whatsapp/drafts', [WhatsAppCampaignController::class, 'saveDraft'])->name('whatsapp.drafts.store');
+            Route::put('whatsapp/drafts/{uuid}', [WhatsAppCampaignController::class, 'saveDraft'])->name('whatsapp.drafts.update');
+            Route::delete('whatsapp/drafts/{uuid}', [WhatsAppCampaignController::class, 'deleteDraft'])->name('whatsapp.drafts.destroy');
             Route::get('whatsapp/report', [WhatsAppCampaignController::class, 'report'])->name('whatsapp.report');
             Route::get('whatsapp/report/{uuid}', [WhatsAppCampaignController::class, 'detail'])->name('whatsapp.report.show');
             // The shop's WhatsApp balance: recharge packs, test message, message status (owner only).

@@ -61,7 +61,8 @@ class WhatsAppTemplateService
             'name' => 'listee_shop_offer',
             'category' => 'MARKETING',
             'forShops' => true,
-            'header' => ['format' => 'TEXT', 'text' => 'Special offer at {{1}} 🎉', 'var' => ['source' => 'shop_name']],
+            // Meta allows no emoji in a heading.
+            'header' => ['format' => 'TEXT', 'text' => 'Special offer at {{1}}', 'var' => ['source' => 'shop_name']],
             'body' => "Hi {{1}},\n\n{{2}} has a special offer for you:\n*{{3}}*\n\nValid till {{4}}. Visit us or order on Listee.",
             'bodyVars' => [
                 ['source' => 'customer_name'],
@@ -96,7 +97,8 @@ class WhatsAppTemplateService
             'category' => 'MARKETING',
             'forShops' => true,
             'header' => null,
-            'body' => "Hi {{1}},\n\nSomething new just arrived at {{2}}: *{{3}}* ✨\n\n{{4}}",
+            // Meta rejects a message that ends on a blank, so it closes with text.
+            'body' => "Hi {{1}},\n\nSomething new just arrived at {{2}}: *{{3}}* ✨\n{{4}}\n\nCome and try it, or order on Listee.",
             'bodyVars' => [
                 ['source' => 'customer_name'],
                 ['source' => 'shop_name'],

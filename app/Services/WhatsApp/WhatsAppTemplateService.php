@@ -107,6 +107,23 @@ class WhatsAppTemplateService
             'buttons' => [['type' => 'URL', 'text' => 'Have a look', 'url' => 'https://listee.org/b/{{1}}', 'var' => ['source' => 'shop_slug']]],
         ],
         [
+            'key' => 'shop_new_combo',
+            'title' => 'New combo',
+            'name' => 'listee_new_combo',
+            'category' => 'MARKETING',
+            'forShops' => true,
+            'header' => null,
+            'body' => "Hi {{1}},\n\nNew combo at {{2}} 🍱\n*{{3}}* for just *{{4}}*.\n\nOrder now on Listee.",
+            'bodyVars' => [
+                ['source' => 'customer_name'],
+                ['source' => 'shop_name'],
+                ['source' => 'custom', 'label' => 'Combo', 'sample' => 'Burger + Fries + Cold drink'],
+                ['source' => 'custom', 'label' => 'Price', 'sample' => '₹149'],
+            ],
+            'footer' => 'Reply STOP to stop offers',
+            'buttons' => [['type' => 'URL', 'text' => 'Order now', 'url' => 'https://listee.org/b/{{1}}', 'var' => ['source' => 'shop_slug']]],
+        ],
+        [
             'key' => 'shop_festival',
             'title' => 'Festival greeting',
             'name' => 'listee_festival_offer',

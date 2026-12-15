@@ -566,6 +566,39 @@ class WhatsAppTest extends TestCase
         $this->assertSame('919222222222', $this->sends()[0]['to']);
     }
 
+    public function test_a_shop_sends_to_chosen_customers_and_sees_the_report(): void
+    {
+        [$owner, $business, $offer] = $this->offerShop(null);
+        $this->connect();
+        $this->fakeSend();
+        foreach (['9111111111', '9222222222', '9333333333'] as $i => $phone) {
+            ShopCustomer::create(['business_id' => $business->id, 'phone' => $phone, 'name' => "C{$i}", 'source' => 'manual', 'whatsapp_ok' => true]);
+        }
+
+        $this->token($owner)->getJson('/api/v1/business/whatsapp/people')
+            ->assertOk()->assertJsonCount(3, 'data.people')
+            ->assertJsonPath('data.people.0.groups', ['book']);
+
+        // Only the shop's own people: a stranger's number is dropped.
+        $this->token($owner)->postJson('/api/v1/business/whatsapp', [
+            'template' => $offer->uuid, 'audience' => 'picked', 'values' => ['body.1' => '10% off'],
+            'phones' => ['9222222222', '9999999999'],
+        ])->assertCreated()->assertJsonPath('data.recipients', 1);
+        $this->assertSame('919222222222', $this->sends()[0]['to']);
+
+        $report = $this->token($owner)->getJson('/api/v1/business/whatsapp/report')
+            ->assertOk()
+            ->assertJsonPath('data.totals.campaigns', 1)
+            ->assertJsonPath('data.totals.sent', 1)
+            ->assertJsonPath('data.campaigns.0.audience', 'Chosen customers')
+            ->assertJsonPath('data.campaigns.0.values', ['10% off']);
+
+        $this->token($owner)->getJson('/api/v1/business/whatsapp/report/'.$report->json('data.campaigns.0.id'))
+            ->assertOk()->assertJsonCount(1, 'data.messages')->assertJsonPath('data.messages.0.name', 'C1');
+        $this->token($owner)->getJson('/api/v1/business/whatsapp/report/'.$report->json('data.campaigns.0.id').'?status=failed')
+            ->assertOk()->assertJsonCount(0, 'data.messages');
+    }
+
     public function test_meta_checks_the_webhook_url_with_the_verify_token(): void
     {
         $this->connect([], ['verifyToken' => 'listee_verify_123']);

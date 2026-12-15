@@ -349,9 +349,12 @@ class DayReportService
     /** @return array<string, mixed> */
     private function cash(Business $business, string $date, float $cashSales): array
     {
+        // Only the day just before hands its "left for tomorrow" over. A count
+        // from weeks ago (with days in between never closed) is no longer what
+        // is in the drawer, so it is not carried on and on.
         $previous = DayClosing::where('business_id', $business->id)
-            ->whereDate('business_date', '<', $date)
-            ->orderByDesc('business_date')->first();
+            ->whereDate('business_date', Carbon::parse($date)->subDay()->toDateString())
+            ->first();
         $opening = (float) ($previous?->cash_left ?? 0);
 
         $movements = CashMovement::where('business_id', $business->id)->whereDate('business_date', $date)->with('user:id,name')->oldest()->get();

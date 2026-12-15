@@ -306,8 +306,9 @@ class ReportHistoryService
         $closings = DayClosing::where('business_id', $business->id)
             ->whereDate('business_date', '>=', $from)->whereDate('business_date', '<=', $to)
             ->with('closer:id,name')->get()->keyBy(fn ($c) => $c->business_date->toDateString());
-        $before = DayClosing::where('business_id', $business->id)->whereDate('business_date', '<', $from)
-            ->orderByDesc('business_date')->first();
+        // Cash left at a close carries to the next day only (see DayReportService::cash).
+        $before = DayClosing::where('business_id', $business->id)
+            ->whereDate('business_date', Carbon::parse($from)->subDay()->toDateString())->first();
         $carry = (float) ($before?->cash_left ?? 0);
 
         $paidByDay = $paid->groupBy(fn (Order $o) => $business->businessDateOf($o->paid_at));
@@ -352,7 +353,7 @@ class ReportHistoryService
                 'closed' => $closing !== null,
                 'closedBy' => $closing?->closer?->name,
             ];
-            $carry = $closing !== null ? (float) $closing->cash_left : $carry;
+            $carry = $closing !== null ? (float) $closing->cash_left : 0.0;
         }
 
         return array_reverse($out);
@@ -403,7 +404,7 @@ class ReportHistoryService
         if ($report === 'daily') {
             $pdf->heading('Day by day');
             $columns = $full
-                ? [['Date', 1.3, 'l'], ['Bills', 0.6, 'r'], ['Sales', 1.1, 'r'], ['Cash', 1, 'r'], ['UPI', 1, 'r'], ['Card', 0.9, 'r'], ['App', 0.9, 'r'], ['Khata', 0.9, 'r'], ['Disc.', 0.8, 'r'], ['Cash in', 0.9, 'r'], ['Cash out', 0.9, 'r'], ['Expected', 1, 'r'], ['Counted', 1, 'r'], ['Diff.', 0.8, 'r']]
+                ? [['Date', 1.3, 'l'], ['Bills', 0.6, 'r'], ['Sales', 1.1, 'r'], ['Cash', 1, 'r'], ['UPI', 1, 'r'], ['Card', 0.9, 'r'], ['App', 0.9, 'r'], ['Khata', 0.9, 'r'], ['Disc.', 0.8, 'r'], ['Cash in', 0.9, 'r'], ['Cash out', 0.9, 'r'], ['Counted', 1, 'r'], ['Diff.', 0.8, 'r']]
                 : [['Date', 1.3, 'l'], ['Opening', 1, 'r'], ['Cash sales', 1, 'r'], ['Cash in', 1, 'r'], ['Cash out', 1, 'r'], ['Expected', 1, 'r'], ['Counted', 1, 'r'], ['Difference', 1, 'r'], ['Closed by', 1.4, 'l']];
             $rows = [];
             foreach ($data['days'] as $d) {
@@ -411,14 +412,14 @@ class ReportHistoryService
                 $counted = $d['counted'] !== null ? $money($d['counted']) : 'Not closed';
                 $diff = $d['difference'] !== null ? $money($d['difference']) : '-';
                 $rows[] = $full
-                    ? [$date, (string) $d['orders'], $money($d['sales']), $money($d['cash']), $money($d['upi']), $money($d['card']), $money($d['app']), $money($d['credit']), $money($d['discounts']), $money($d['cashIn']), $money($d['cashOut']), $money($d['expected']), $counted, $diff]
+                    ? [$date, (string) $d['orders'], $money($d['sales']), $money($d['cash']), $money($d['upi']), $money($d['card']), $money($d['app']), $money($d['credit']), $money($d['discounts']), $money($d['cashIn']), $money($d['cashOut']), $counted, $diff]
                     : [$date, $money($d['opening']), $money($d['cash']), $money($d['cashIn']), $money($d['cashOut']), $money($d['expected']), $counted, $diff, (string) ($d['closedBy'] ?? '')];
             }
             $t = fn (string $k) => $money(array_sum(array_column($data['days'], $k)));
             $diffs = array_filter(array_column($data['days'], 'difference'), fn ($v) => $v !== null);
             $rows[] = $full
-                ? ['=Total', (string) array_sum(array_column($data['days'], 'orders')), $t('sales'), $t('cash'), $t('upi'), $t('card'), $t('app'), $t('credit'), $t('discounts'), $t('cashIn'), $t('cashOut'), '', '', $diffs === [] ? '' : $money(array_sum($diffs))]
-                : ['=Total', '', $t('cash'), $t('cashIn'), $t('cashOut'), '', '', $diffs === [] ? '' : $money(array_sum($diffs)), ''];
+                ? ['=Total', (string) array_sum(array_column($data['days'], 'orders')), $t('sales'), $t('cash'), $t('upi'), $t('card'), $t('app'), $t('credit'), $t('discounts'), $t('cashIn'), $t('cashOut'), '', $diffs === [] ? '' : $money(array_sum($diffs))]
+                : ['=Total', '', $t('cash'), $t('cashIn'), $t('cashOut'), '', $diffs === [] ? '' : $money(array_sum($diffs)), ''];
             $pdf->table($columns, $rows);
         } else {
             $pdf->heading('Transactions ('.count($data['rows']).')');

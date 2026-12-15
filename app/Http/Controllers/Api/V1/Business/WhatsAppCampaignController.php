@@ -29,7 +29,9 @@ class WhatsAppCampaignController extends Controller
         $business = $this->business($request);
         $data = $request->validate([
             'template' => ['required', 'string', 'uuid'],
-            'audience' => ['required', Rule::in(array_keys(WhatsAppCampaignService::AUDIENCES))],
+            'audience' => ['required', Rule::in([...array_keys(WhatsAppCampaignService::AUDIENCES), WhatsAppCampaignService::PICKED])],
+            'phones' => ['required_if:audience,'.WhatsAppCampaignService::PICKED, 'array', 'max:'.WhatsAppCampaignService::MAX_PICKED],
+            'phones.*' => ['string', 'max:20'],
             'values' => ['nullable', 'array'],
             'values.*' => ['nullable', 'string', 'max:200'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:100000'],
@@ -42,5 +44,35 @@ class WhatsAppCampaignController extends Controller
             "Sending on WhatsApp to {$campaign->recipients} customers.",
             201,
         );
+    }
+
+    /** GET /business/whatsapp/people — everyone an offer can go to, to tick. */
+    public function people(Request $request): JsonResponse
+    {
+        return ApiResponse::success(['people' => $this->campaigns->people($this->business($request))], 'Customers.');
+    }
+
+    /** GET /business/whatsapp/report?from&to&template&page */
+    public function report(Request $request): JsonResponse
+    {
+        $filters = $request->validate([
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'template' => ['nullable', 'string', 'max:64'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        return ApiResponse::success($this->campaigns->report($this->business($request), $filters), 'WhatsApp report.');
+    }
+
+    /** GET /business/whatsapp/report/{uuid}?status */
+    public function detail(Request $request, string $uuid): JsonResponse
+    {
+        $data = $request->validate(['status' => ['nullable', Rule::in(['sent', 'delivered', 'read', 'failed', 'queued'])]]);
+        $detail = $this->campaigns->detail($this->business($request), $uuid, $data['status'] ?? null);
+
+        return $detail === null
+            ? ApiResponse::error('Not found.', status: 404)
+            : ApiResponse::success($detail, 'WhatsApp send.');
     }
 }

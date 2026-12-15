@@ -31,6 +31,12 @@ class WhatsAppCampaignService
 {
     public const AUDIENCES = ShopPushService::AUDIENCES + ['book' => 'Customer book (agreed to offers)'];
 
+    /** Customers the owner ticks one by one. */
+    public const PICKED = 'picked';
+
+    /** Most numbers one "chosen customers" send can name. */
+    public const MAX_PICKED = 2000;
+
     /** Offers one number can get from one shop in a month. */
     public const PER_PHONE_PER_MONTH = 4;
 
@@ -91,7 +97,7 @@ class WhatsAppCampaignService
                 ->map(fn (WhatsAppCampaign $c) => [
                     'id' => $c->uuid,
                     'template' => $c->template?->display_name ?: $c->template?->name,
-                    'audience' => self::AUDIENCES[$c->audience] ?? $c->audience,
+                    'audience' => $this->audienceLabel($c->audience),
                     'recipients' => $c->recipients,
                     'sent' => $c->sent,
                     'failed' => $c->failed,
@@ -104,7 +110,7 @@ class WhatsAppCampaignService
     /**
      * Send an offer. Delivery runs after the response.
      *
-     * @param  array{template: string, audience: string, values?: array<string, string>, limit?: ?int}  $data
+     * @param  array{template: string, audience: string, values?: array<string, string>, limit?: ?int, phones?: list<string>}  $data
      */
     public function send(Business $business, User $actor, array $data): WhatsAppCampaign
     {
@@ -135,7 +141,8 @@ class WhatsAppCampaignService
         }
         $take = min($cap, max(1, (int) ($data['limit'] ?? PHP_INT_MAX)));
         $capped = $this->capped($business)->flip();
-        $recipients = $this->recipients($business, $data['audience'])
+        $pool = $this->audiencePool($business, $data);
+        $recipients = $pool
             ->reject(fn ($r) => $capped->has($r['phone']))
             ->reject(fn ($r) => $this->sender->optedOut($r['phone']))
             ->take($take)
@@ -143,10 +150,12 @@ class WhatsAppCampaignService
 
         if ($recipients->isEmpty()) {
             throw ValidationException::withMessages(['whatsapp' => [
-                $this->recipients($business, $data['audience'])->isEmpty()
-                    ? ($data['audience'] === 'book'
+                $pool->isEmpty()
+                    ? ($data['audience'] === self::PICKED
+                        ? 'Pick at least one customer with a mobile number.'
+                        : ($data['audience'] === 'book'
                         ? 'Nobody in your customer book has agreed to get offers on WhatsApp yet. Tick "Agreed to offers" on a customer first.'
-                        : 'Nobody in this group has a mobile number yet.')
+                        : 'Nobody in this group has a mobile number yet.'))
                     : 'These customers already got all the offers they can this month.',
             ]]);
         }
@@ -163,6 +172,160 @@ class WhatsAppCampaignService
         SendWhatsAppCampaign::dispatchAfterResponse($campaign->id, $recipients->all());
 
         return $campaign;
+    }
+
+    /**
+     * Who a send goes to: a group, or the customers the owner ticked. Ticked
+     * numbers must be the shop's own people, never any number typed in.
+     *
+     * @param  array<string, mixed>  $data
+     * @return Collection<int, array{phone: string, name: ?string}>
+     */
+    private function audiencePool(Business $business, array $data): Collection
+    {
+        if ($data['audience'] !== self::PICKED) {
+            return $this->recipients($business, $data['audience']);
+        }
+        $wanted = collect((array) ($data['phones'] ?? []))
+            ->map(fn ($p) => ShopCustomer::normalizePhone((string) $p))->filter()->flip();
+
+        return collect($this->people($business))
+            ->filter(fn ($p) => $wanted->has($p['phone']))
+            ->map(fn ($p) => ['phone' => $p['phone'], 'name' => $p['name']])
+            ->values();
+    }
+
+    /**
+     * Everyone the shop can send an offer to, one row per number, with the
+     * groups they are in (for the owner's filters and ticks).
+     *
+     * @return list<array{phone: string, name: ?string, groups: list<string>, optedOut: bool}>
+     */
+    public function people(Business $business): array
+    {
+        $rows = [];
+        foreach (['followers', 'customers', 'lapsed', 'occasions', 'book'] as $group) {
+            foreach ($this->recipients($business, $group) as $r) {
+                $rows[$r['phone']] ??= ['phone' => $r['phone'], 'name' => $r['name'], 'groups' => []];
+                $rows[$r['phone']]['name'] ??= $r['name'];
+                $rows[$r['phone']]['groups'][] = $group;
+            }
+        }
+        $capped = $this->capped($business)->flip();
+
+        return collect($rows)
+            ->map(fn ($r) => $r + [
+                'optedOut' => $this->sender->optedOut($r['phone']),
+                'monthFull' => $capped->has($r['phone']),
+            ])
+            ->sortBy(fn ($r) => mb_strtolower((string) ($r['name'] ?? '~'.$r['phone'])))
+            ->values()->all();
+    }
+
+    /**
+     * Sends so far, for the owner's report: filter by dates and message, and
+     * how each went (sent, delivered, read, failed, cost).
+     *
+     * @param  array{from?: ?string, to?: ?string, template?: ?string, page?: ?int}  $filters
+     * @return array<string, mixed>
+     */
+    public function report(Business $business, array $filters): array
+    {
+        $zone = config('app.business_timezone', 'Asia/Kolkata');
+        $from = Carbon::parse($filters['from'] ?? now($zone)->subDays(29)->toDateString(), $zone)->startOfDay()->utc();
+        $to = Carbon::parse($filters['to'] ?? now($zone)->toDateString(), $zone)->endOfDay()->utc();
+
+        $query = WhatsAppCampaign::query()->with('template:id,uuid,name,display_name')
+            ->where('business_id', $business->id)
+            ->whereBetween('created_at', [$from, $to])
+            ->when($filters['template'] ?? null, fn ($q, $t) => $q->whereHas('template', fn ($w) => $w->where('uuid', $t)));
+
+        $ids = (clone $query)->pluck('id');
+        $byStatus = DB::table('whatsapp_messages')->whereIn('campaign_id', $ids)
+            ->selectRaw('campaign_id, status, COUNT(*) as n, COALESCE(SUM(shop_charge), 0) as cost')
+            ->groupBy('campaign_id', 'status')->get()->groupBy('campaign_id');
+        $tally = function ($rows): array {
+            $n = fn (string $k) => (int) ($rows?->firstWhere('status', $k)?->n ?? 0);
+
+            return [
+                'sent' => $n('sent') + $n('delivered') + $n('read'),
+                'delivered' => $n('delivered') + $n('read'),
+                'read' => $n('read'),
+                'failed' => $n('failed'),
+                'waiting' => $n('queued'),
+                'cost' => round((float) ($rows?->sum('cost') ?? 0), 2),
+            ];
+        };
+
+        $page = $query->latest('id')->paginate(20, ['*'], 'page', max(1, (int) ($filters['page'] ?? 1)));
+        $all = collect($ids)->map(fn ($id) => $tally($byStatus->get($id)));
+
+        return [
+            'from' => $from->copy()->timezone($zone)->toDateString(),
+            'to' => $to->copy()->timezone($zone)->toDateString(),
+            'totals' => [
+                'campaigns' => $ids->count(),
+                'recipients' => (int) (clone $query)->sum('recipients'),
+                'sent' => $all->sum('sent'),
+                'delivered' => $all->sum('delivered'),
+                'read' => $all->sum('read'),
+                'failed' => $all->sum('failed'),
+                'cost' => round($all->sum('cost'), 2),
+            ],
+            'templates' => $this->shopTemplates()->map(fn (WhatsAppTemplate $t) => ['id' => $t->uuid, 'name' => $t->display_name ?: $t->name])->values()->all(),
+            'campaigns' => collect($page->items())->map(fn (WhatsAppCampaign $c) => [
+                'id' => $c->uuid,
+                'template' => $c->template?->display_name ?: $c->template?->name,
+                'audience' => $this->audienceLabel($c->audience),
+                'values' => array_values((array) $c->values),
+                'recipients' => $c->recipients,
+                'finished' => $c->finished_at !== null,
+                'createdAt' => $c->created_at?->toIso8601String(),
+            ] + $tally($byStatus->get($c->id)))->all(),
+            'meta' => ['page' => $page->currentPage(), 'lastPage' => $page->lastPage(), 'total' => $page->total()],
+        ];
+    }
+
+    /**
+     * One send, number by number: who got it and how far it got.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function detail(Business $business, string $uuid, ?string $status): ?array
+    {
+        $campaign = WhatsAppCampaign::query()->with('template:id,name,display_name')
+            ->where('business_id', $business->id)->where('uuid', $uuid)->first();
+        if ($campaign === null) {
+            return null;
+        }
+        $names = collect($this->people($business))->pluck('name', 'phone');
+        $messages = WhatsAppMessage::query()->where('campaign_id', $campaign->id)
+            ->when($status === 'sent', fn ($q) => $q->whereIn('status', ['sent', 'delivered', 'read']))
+            ->when(in_array($status, ['delivered', 'read', 'failed', 'queued'], true), fn ($q) => $status === 'delivered'
+                ? $q->whereIn('status', ['delivered', 'read'])
+                : $q->where('status', $status))
+            ->latest('id')->limit(2000)->get(['phone', 'status', 'error', 'shop_charge', 'created_at', 'updated_at']);
+
+        return [
+            'id' => $campaign->uuid,
+            'template' => $campaign->template?->display_name ?: $campaign->template?->name,
+            'audience' => $this->audienceLabel($campaign->audience),
+            'values' => array_values((array) $campaign->values),
+            'createdAt' => $campaign->created_at?->toIso8601String(),
+            'messages' => $messages->map(fn (WhatsAppMessage $m) => [
+                'phone' => $m->phone,
+                'name' => $names[$m->phone] ?? $names[ShopCustomer::normalizePhone($m->phone)] ?? null,
+                'status' => $m->status,
+                'error' => $m->error,
+                'cost' => (float) $m->shop_charge,
+                'at' => $m->updated_at?->toIso8601String(),
+            ])->all(),
+        ];
+    }
+
+    private function audienceLabel(string $audience): string
+    {
+        return $audience === self::PICKED ? 'Chosen customers' : (self::AUDIENCES[$audience] ?? $audience);
     }
 
     /** Approved marketing templates the admin made available to shops. @return Collection<int, WhatsAppTemplate> */

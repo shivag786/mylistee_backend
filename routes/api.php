@@ -336,6 +336,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
         Route::get('orders', [OrderController::class, 'index'])->name('orders.index');
         Route::post('orders', [OrderController::class, 'store'])->name('orders.store');
         Route::get('orders/{uuid}', [OrderController::class, 'show'])->name('orders.show');
+        // The customer adds more to an order still new or being made.
+        Route::post('orders/{uuid}/items', [OrderController::class, 'addItems'])->middleware('throttle:20,1')->name('orders.items');
 
         // Paying for an order online. Opening Checkout is throttled harder than
         // the rest: each call creates a real order at Razorpay.
@@ -513,6 +515,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::patch('orders/{uuid}', [OwnerOrderController::class, 'update'])->name('orders.update');
             // Kitchen screen: queued -> preparing -> ready, and the shop's switch.
             Route::patch('orders/{uuid}/kitchen', [OwnerOrderController::class, 'kitchen'])->name('orders.kitchen');
+            Route::patch('orders/{uuid}/timer', [OwnerOrderController::class, 'timer'])->name('orders.timer');
             // Tables joined: one bill takes another's items. Split: some items to a new bill.
             Route::post('orders/{uuid}/merge', [OwnerOrderController::class, 'merge'])->name('orders.merge');
             Route::post('orders/{uuid}/split', [OwnerOrderController::class, 'split'])->name('orders.split');

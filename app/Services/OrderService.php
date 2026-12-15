@@ -10,14 +10,17 @@ use App\Enums\PaymentMethod;
 use App\Enums\RewardStatus;
 use App\Enums\ServiceType;
 use App\Models\Business;
+use App\Models\BusinessServiceSetting;
 use App\Models\BusinessTable;
 use App\Models\Combo;
 use App\Models\Coupon;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\Payment;
 use App\Models\Product;
 use App\Models\Reward;
 use App\Models\User;
+use App\Services\Payouts\RouteService;
 use App\Services\WhatsApp\WhatsAppEventService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -72,6 +75,7 @@ class OrderService
         ?string $paymentChoice = null,
         ?string $couponCode = null,
         ?array $delivery = null,
+        ?string $pickupAt = null,
     ): Order {
         if ($items === []) {
             throw ValidationException::withMessages(['items' => ['Your cart is empty.']]);
@@ -91,13 +95,14 @@ class OrderService
         [$serviceType, $table, $serviceAddress] = $this->resolveService($business, $serviceType, $tableUuid, $serviceAddress);
         $delivery = $serviceType === ServiceType::Delivery ? $this->resolveDelivery($customer, $delivery ?? []) : [];
         $deliveryFee = $serviceType === ServiceType::Delivery ? $business->deliveryFee() : 0.0;
+        $pickupTime = $this->pickupTime($business, $serviceType, $pickupAt);
 
         // No choice sent means a client from before online payment existed: cash,
         // exactly as every order was until now. split() refuses it with a clear
         // message if this shop no longer takes cash.
         $paymentChoice ??= OrderPaymentService::CHOICE_COD;
 
-        return DB::transaction(function () use ($business, $customer, $items, $coinsToUse, $note, $serviceType, $table, $serviceAddress, $deliveryFee, $paymentChoice, $couponCode, $delivery): Order {
+        return DB::transaction(function () use ($business, $customer, $items, $coinsToUse, $note, $serviceType, $table, $serviceAddress, $deliveryFee, $paymentChoice, $couponCode, $delivery, $pickupTime): Order {
             $priced = $this->priceItems($business, $items);
             $subtotal = $priced['subtotal'];
 
@@ -157,6 +162,7 @@ class OrderService
                 'delivery_phone' => $delivery['phone'] ?? null,
                 'delivery_lat' => $delivery['lat'] ?? null,
                 'delivery_lng' => $delivery['lng'] ?? null,
+                'pickup_at' => $pickupTime,
                 'placed_at' => Carbon::now(),
             ] + TaxService::orderColumns($bill));
 
@@ -274,6 +280,8 @@ class OrderService
                     'delivery_phone' => $phone,
                     'placed_at' => $now,
                     'confirmed_at' => $now,
+                    'prep_minutes' => $business->serviceSetting?->prepMinutes() ?? 15,
+                    'ready_by' => $now->copy()->addMinutes($business->serviceSetting?->prepMinutes() ?? 15),
                     'created_by' => $actor->id,
                     'manual_discount' => $manual['amount'],
                     'manual_discount_percent' => $manual['percent'],
@@ -361,7 +369,7 @@ class OrderService
      *
      * @throws ValidationException
      */
-    public function edit(Order $order, array $changes, ?User $actor = null): Order
+    public function edit(Order $order, array $changes, ?User $actor = null, bool $byCustomer = false): Order
     {
         if (! in_array($order->status, [OrderStatus::Placed, OrderStatus::Confirmed], true)) {
             throw ValidationException::withMessages([
@@ -370,7 +378,7 @@ class OrderService
         }
         $removed = [];
 
-        [$order, $tableChanged, $itemsChanged] = DB::transaction(function () use ($order, $changes, $actor, &$removed): array {
+        [$order, $tableChanged, $itemsChanged] = DB::transaction(function () use ($order, $changes, $actor, $byCustomer, &$removed): array {
             /** @var Order $order */
             $order = Order::whereKey($order->id)->lockForUpdate()->with('items', 'business')->firstOrFail();
             $business = $order->business;
@@ -400,7 +408,8 @@ class OrderService
             $rawNeeds = [];
             $rawBack = [];
             // What the kitchen must hear about: only once it has the order.
-            $inKitchen = $order->kitchen_status !== null && $order->status === OrderStatus::Confirmed;
+            // The customer adding more: the shop always gets a ticket for it.
+            $inKitchen = ($order->kitchen_status !== null || $byCustomer) && $order->status === OrderStatus::Confirmed;
             $kitchenDelta = [];
             foreach ($changes['quantities'] ?? [] as $itemId => $qty) {
                 $line = $order->items->firstWhere('id', (int) $itemId);
@@ -544,7 +553,7 @@ class OrderService
                 $actor,
             );
         }
-        if (($tableChanged || $itemsChanged) && $order->customer) {
+        if (($tableChanged || $itemsChanged) && $order->customer && ! $byCustomer) {
             $what = collect([
                 $tableChanged ? ($order->diningTable ? "now at table {$order->diningTable->label}" : 'table removed') : null,
                 $itemsChanged ? 'items changed, new total Rs '.(float) $order->total : null,
@@ -900,6 +909,110 @@ class OrderService
     }
 
     /**
+     * The shop needs longer: push the promised time back (from now, if it has
+     * already passed) and tell the customer the new time.
+     *
+     * @throws ValidationException
+     */
+    public function extendTimer(Order $order, int $minutes): Order
+    {
+        if (! in_array($order->status, [OrderStatus::Confirmed, OrderStatus::Paid], true) || $order->kitchen_status === KitchenStatus::Ready) {
+            throw ValidationException::withMessages(['order' => ['Only orders being made have a timer.']]);
+        }
+        $minutes = max(1, min(60, $minutes));
+        $from = $order->ready_by !== null && $order->ready_by->isFuture() ? $order->ready_by->copy() : Carbon::now();
+        $order->update([
+            'ready_by' => $from->addMinutes($minutes),
+            'prep_minutes' => min(BusinessServiceSetting::PREP_MAX, (int) ($order->prep_minutes ?? 0) + $minutes),
+        ]);
+
+        if ($order->customer) {
+            $at = $order->ready_by->copy()->timezone(config('app.business_timezone'))->format('h:i A');
+            $this->notifications->notify(
+                $order->customer,
+                NotificationType::OrderUpdate,
+                'A few more minutes ⏳',
+                "{$order->business->name} needs {$minutes} more minutes for order {$order->token}. Now ready by {$at}.",
+                ['link' => '/orders'],
+            );
+        }
+
+        return $order->fresh('items');
+    }
+
+    /**
+     * The customer wants more on the same order (still new or being made):
+     * the items join the bill, the extra is paid at the counter, and the shop
+     * gets a ticket for just what was added.
+     *
+     * @param  list<array<string, mixed>>  $items
+     *
+     * @throws ValidationException
+     */
+    public function addFromCustomer(Order $order, User $customer, array $items): Order
+    {
+        if ($order->customer_id !== $customer->id) {
+            throw ValidationException::withMessages(['order' => ['This is not your order.']]);
+        }
+        if (! in_array($order->status, [OrderStatus::Placed, OrderStatus::Confirmed], true)) {
+            throw ValidationException::withMessages(['order' => ['This order is closed. Please place a new order.']]);
+        }
+        if ($items === []) {
+            throw ValidationException::withMessages(['items' => ['Pick something to add.']]);
+        }
+
+        $before = (float) $order->total;
+        $order = $this->edit($order, ['add' => $items], null, true);
+        $added = round((float) $order->total - $before, 2);
+
+        $this->alerts->itemsAdded($order, $added);
+
+        return $order;
+    }
+
+    /** A making time kept inside what a shop may promise. */
+    private function clampPrep(int $minutes): int
+    {
+        return max(BusinessServiceSetting::PREP_MIN, min(BusinessServiceSetting::PREP_MAX, $minutes));
+    }
+
+    /**
+     * The later pickup time the customer asked for, if the shop allows it:
+     * from a few minutes ahead up to 12 hours. Null means "as soon as possible".
+     *
+     * @throws ValidationException
+     */
+    private function pickupTime(Business $business, ServiceType $serviceType, ?string $pickupAt): ?Carbon
+    {
+        if ($pickupAt === null || $pickupAt === '' || ! in_array($serviceType, [ServiceType::Pickup, ServiceType::Takeaway], true)) {
+            return null;
+        }
+        if ($business->serviceSetting !== null && $business->serviceSetting->pickup_later === false) {
+            return null;
+        }
+        try {
+            $at = Carbon::parse($pickupAt)->utc();
+        } catch (\Throwable) {
+            throw ValidationException::withMessages(['pickupAt' => ['Pick a valid pickup time.']]);
+        }
+        if ($at->lt(Carbon::now()->addMinutes(5)) || $at->gt(Carbon::now()->addHours(12))) {
+            throw ValidationException::withMessages(['pickupAt' => ['Pick a pickup time between 5 minutes and 12 hours from now.']]);
+        }
+
+        return $at;
+    }
+
+    /** Let go of an advance held for this order (Razorpay Route), now it is done. */
+    private function releaseAdvance(Order $order): void
+    {
+        $route = app(RouteService::class);
+        Payment::where('order_id', $order->id)
+            ->where('transfer_on_hold', true)
+            ->get()
+            ->each(fn (Payment $p) => DB::afterCommit(fn () => $route->release($p)));
+    }
+
+    /**
      * Move an accepted order through the kitchen: queued → preparing → ready
      * (straight to ready is fine). Ready tells the customer to collect it.
      *
@@ -1247,7 +1360,7 @@ class OrderService
     /**
      * @param  list<array{method: string, amount?: float|int|string|null}>|null  $payments  a bill paid in parts
      */
-    public function transition(Order $order, OrderStatus $to, User $actor, ?PaymentMethod $paymentMethod = null, ?string $reason = null, ?array $payments = null): Order
+    public function transition(Order $order, OrderStatus $to, User $actor, ?PaymentMethod $paymentMethod = null, ?string $reason = null, ?array $payments = null, ?int $prepMinutes = null): Order
     {
         $allowed = match ($order->status) {
             OrderStatus::Placed => [OrderStatus::Confirmed, OrderStatus::Cancelled],
@@ -1262,9 +1375,9 @@ class OrderService
             ]);
         }
 
-        return DB::transaction(function () use ($order, $to, $actor, $paymentMethod, $reason, $payments): Order {
+        return DB::transaction(function () use ($order, $to, $actor, $paymentMethod, $reason, $payments, $prepMinutes): Order {
             match ($to) {
-                OrderStatus::Confirmed => $this->markConfirmed($order),
+                OrderStatus::Confirmed => $this->markConfirmed($order, $prepMinutes),
                 OrderStatus::Paid => $this->markPaid($order, $actor, $paymentMethod, $payments),
                 OrderStatus::Completed => $this->markCompleted($order),
                 OrderStatus::Cancelled => $this->markCancelled($order, $actor, $reason),
@@ -1275,22 +1388,36 @@ class OrderService
         });
     }
 
-    /** The shop took the order. Tell the customer, who may be watching the page. */
-    private function markConfirmed(Order $order): void
+    /**
+     * The shop took the order and said how long it takes. The timer runs from
+     * now; a pickup the customer set for later is ready by then instead.
+     * Tell the customer, who may be watching the page.
+     */
+    private function markConfirmed(Order $order, ?int $prepMinutes = null): void
     {
+        $now = Carbon::now();
+        $minutes = $this->clampPrep($prepMinutes ?? $order->business->serviceSetting?->prepMinutes() ?? 15);
+        $readyBy = $now->copy()->addMinutes($minutes);
+        if ($order->pickup_at !== null && $order->pickup_at->gt($readyBy)) {
+            $readyBy = $order->pickup_at->copy();
+        }
+
         $order->update([
             'status' => OrderStatus::Confirmed,
-            'confirmed_at' => Carbon::now(),
+            'confirmed_at' => $now,
+            'prep_minutes' => $minutes,
+            'ready_by' => $readyBy,
             // Accepted: straight onto the kitchen screen, where the shop has one.
             'kitchen_status' => $order->business->usesKitchen() ? KitchenStatus::Queued : null,
         ]);
 
         if ($order->customer) {
+            $at = $readyBy->copy()->timezone(config('app.business_timezone'))->format('h:i A');
             $this->notifications->notify(
                 $order->customer,
                 NotificationType::OrderUpdate,
                 'Order accepted 👨‍🍳',
-                "{$order->business->name} accepted your order {$order->token} and is preparing it.",
+                "{$order->business->name} accepted your order {$order->token}. It will be ready by {$at}.",
                 ['link' => '/orders'],
             );
             $this->whatsapp->order('order_accepted', $order);
@@ -1300,6 +1427,7 @@ class OrderService
     private function markCompleted(Order $order): void
     {
         $order->update(['status' => OrderStatus::Completed, 'completed_at' => Carbon::now()]);
+        $this->releaseAdvance($order);
 
         if ($order->customer) {
             $this->notifications->notify(
@@ -1352,6 +1480,8 @@ class OrderService
         // no separate "Complete" step and the customer gets one message, not two.
         // Food still being made stays on the kitchen screen (see KitchenController).
         $order->update(['status' => OrderStatus::Completed, 'completed_at' => $order->paid_at]);
+        // An advance kept back for this order goes to the shop now.
+        $this->releaseAdvance($order);
         // A counter order paid at the end gets its paid bill on WhatsApp (shop's setting).
         $this->whatsapp->autoBill($order);
 

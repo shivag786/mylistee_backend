@@ -289,6 +289,35 @@ class RoutePayoutTest extends TestCase
         $this->assertSame(PaymentStatus::Refunded, $payment->fresh()->status);
     }
 
+    public function test_an_advance_is_held_until_the_shop_completes_the_order(): void
+    {
+        $this->routeOn(3);
+        $this->fakeRazorpay();
+        [$owner, $business, $product] = $this->shop();
+        $this->activeAccount($business);
+        $business->serviceSetting()->create([
+            'modes' => ['pickup'], 'default_mode' => 'pickup', 'delivery_fee' => 0,
+            'payment_mode' => 'partial', 'partial_percent' => 50, 'cod_enabled' => true,
+        ]);
+        $customer = $this->customer();
+
+        $uuid = $this->placeOrder($customer, $business, $product)->assertCreated()->json('data.id');
+        $this->as($customer)->postJson("/api/v1/orders/{$uuid}/payment")->assertOk();
+        $this->payAndVerify($customer, "/api/v1/orders/{$uuid}/payment/verify", 1);
+
+        $payment = Payment::whereNotNull('order_id')->first();
+        $this->assertTrue($payment->transfer_on_hold, 'an advance waits for the order to finish');
+        Http::assertSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/payments/pay_T1/transfers') && $r['transfers'][0]['on_hold'] === true);
+
+        // Accepted and made: still held. The rest paid at the counter: it goes.
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$uuid}/status", ['status' => 'confirmed'])->assertOk();
+        $this->assertTrue($payment->fresh()->transfer_on_hold);
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$uuid}/status", ['status' => 'paid', 'payment_method' => 'cod'])->assertOk()
+            ->assertJsonPath('data.status', 'completed');
+        $this->assertFalse($payment->fresh()->transfer_on_hold);
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'PATCH' && str_ends_with($r->url(), '/v1/transfers/'.$payment->transfer_id) && $r['on_hold'] === false);
+    }
+
     public function test_money_waits_while_the_shop_is_checked_and_goes_once_it_is_active(): void
     {
         $this->routeOn();

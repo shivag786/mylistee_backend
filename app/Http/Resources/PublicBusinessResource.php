@@ -42,7 +42,10 @@ class PublicBusinessResource extends JsonResource
             // "Book a table" on the shop page — only on the shop's own page, not in lists.
             'tableBooking' => $this->when(
                 $request->routeIs('businesses.show'),
-                fn () => $this->resource->bookingSettings()->enabled && $this->resource->areas()->where('active', true)->exists(),
+                // A stall or cart has no tables, so nothing to book.
+                fn () => ! $this->isCounter()
+                    && $this->resource->bookingSettings()->enabled
+                    && $this->resource->areas()->where('active', true)->exists(),
             ),
             // "Design your own cake" on the shop page — only on the shop's own page.
             'customCakes' => $this->when(
@@ -105,7 +108,17 @@ class PublicBusinessResource extends JsonResource
             // availability already applied, so checkout never has to re-derive
             // the rule and can never offer something the server would refuse.
             'payment' => app(OrderPaymentService::class)->optionsFor($this->resource),
+            // Shop type and making time, for the cart and the order screen.
+            'layout' => $this->isCounter() ? 'counter' : 'tables',
+            'prepMinutes' => $this->serviceSetting?->prepMinutes() ?? 15,
+            'showCountdown' => (bool) ($this->serviceSetting?->show_countdown ?? true),
+            'pickupLater' => (bool) ($this->serviceSetting?->pickup_later ?? true),
         ];
+    }
+
+    private function isCounter(): bool
+    {
+        return (bool) $this->serviceSetting?->isCounter();
     }
 
     private function access(): PlanAccessService
@@ -120,7 +133,7 @@ class PublicBusinessResource extends JsonResource
      */
     private function buildTables(): array
     {
-        if (! $this->relationLoaded('tables')) {
+        if (! $this->relationLoaded('tables') || $this->isCounter()) {
             return [];
         }
 

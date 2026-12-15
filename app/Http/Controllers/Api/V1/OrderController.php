@@ -112,6 +112,8 @@ class OrderController extends Controller
             // means cash. See OrderService::place().
             'paymentChoice' => ['nullable', Rule::in([OrderPaymentService::CHOICE_ONLINE, OrderPaymentService::CHOICE_COD])],
             'couponCode' => ['nullable', 'string', 'max:24'],
+            // A later pickup time (ISO 8601); none means as soon as possible.
+            'pickupAt' => ['nullable', 'date'],
         ]);
 
         $business = Business::where('slug', $validated['business'])
@@ -145,12 +147,42 @@ class OrderController extends Controller
                 'lat' => $validated['deliveryLat'] ?? null,
                 'lng' => $validated['deliveryLng'] ?? null,
             ],
+            $validated['pickupAt'] ?? null,
         );
 
         return ApiResponse::success(
             new OrderResource($order->load(['items', 'business:id,name,slug', 'diningTable:id,label'])),
             'Order placed.',
             status: 201,
+        );
+    }
+
+    /**
+     * POST /orders/{uuid}/items -- the customer adds more to their order while
+     * it is still new or being made. The extra is paid at the counter.
+     */
+    public function addItems(Request $request, string $uuid): JsonResponse
+    {
+        $validated = $request->validate([
+            'items' => ['required', 'array', 'min:1', 'max:30'],
+            'items.*.type' => ['required', Rule::in(['product', 'combo'])],
+            'items.*.id' => ['required', 'string'],
+            'items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:50'],
+            'items.*.variant' => ['nullable', 'string', 'max:16'],
+            'items.*.addons' => ['nullable', 'array', 'max:20'],
+            'items.*.addons.*' => ['string', 'max:16'],
+        ]);
+
+        $order = $request->user()->orders()->where('uuid', $uuid)->first();
+        if ($order === null) {
+            return ApiResponse::error('Order not found.', status: 404);
+        }
+
+        $order = $this->orders->addFromCustomer($order, $request->user(), $validated['items']);
+
+        return ApiResponse::success(
+            new OrderResource($order->load(['items', 'business:id,name,slug', 'diningTable:id,label'])),
+            'Added to your order.',
         );
     }
 

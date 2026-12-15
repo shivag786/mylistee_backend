@@ -58,6 +58,48 @@ class OrderAlertService
         });
     }
 
+    /**
+     * The customer added more to an order the shop already has: the same
+     * people hear it, so the kitchen makes the extra and its ticket prints.
+     */
+    public function itemsAdded(Order $order, float $added): void
+    {
+        $order->loadMissing(['business.owner', 'customer:id,name', 'diningTable']);
+        $owner = $order->business?->owner;
+        if ($owner === null) {
+            return;
+        }
+        $people = [$owner];
+        foreach ($order->business->staff()->where('active', true)->with('user')->get() as $staff) {
+            if ($staff->user && ($staff->allows('take_orders') || $staff->allows('kitchen'))) {
+                $people[] = $staff->user;
+            }
+        }
+        $what = collect($order->kitchen_changes ?? [])
+            ->filter(fn ($c) => (int) $c['quantity'] > 0)
+            ->map(fn ($c) => "{$c['quantity']}× {$c['name']}")
+            ->join(', ');
+        $where = $order->diningTable ? "Table {$order->diningTable->label}" : $order->serviceLabel();
+        $body = trim(($what !== '' ? $what : 'More items').' · '.$where.' · +₹'.rtrim(rtrim(number_format($added, 2, '.', ''), '0'), '.').' to collect');
+
+        DB::afterCommit(function () use ($people, $order, $body): void {
+            foreach ($people as $person) {
+                $this->notifications->notify(
+                    $person,
+                    NotificationType::OrderPlaced,
+                    "➕ Added to order {$order->token}".($order->serial ? " · No. {$order->serial}" : ''),
+                    $body,
+                    [
+                        'link' => '/business/orders',
+                        'tag' => "order-add-{$order->uuid}",
+                        'urgent' => '1',
+                        'orderId' => (string) $order->uuid,
+                    ],
+                );
+            }
+        });
+    }
+
     /** A sample alert, so an owner can check this phone rings. */
     public function test(User $owner): void
     {

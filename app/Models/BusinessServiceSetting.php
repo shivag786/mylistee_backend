@@ -24,6 +24,17 @@ class BusinessServiceSetting extends Model
     /** Highest -- at 100 it is just "full" by another name. */
     public const PARTIAL_MAX = 90;
 
+    /** A cafe or restaurant with tables: dine-in, table QRs, table booking. */
+    public const LAYOUT_TABLES = 'tables';
+
+    /** A stall, cart or vending-zone counter: no tables, pickup with a token. */
+    public const LAYOUT_COUNTER = 'counter';
+
+    /** Shortest and longest making time a shop can set or promise. */
+    public const PREP_MIN = 1;
+
+    public const PREP_MAX = 180;
+
     protected $fillable = [
         'business_id',
         'modes',
@@ -32,6 +43,11 @@ class BusinessServiceSetting extends Model
         'payment_mode',
         'partial_percent',
         'cod_enabled',
+        'layout',
+        'prep_minutes',
+        'show_countdown',
+        'pickup_later',
+        'late_ring',
     ];
 
     protected function casts(): array
@@ -41,7 +57,23 @@ class BusinessServiceSetting extends Model
             'delivery_fee' => 'decimal:2',
             'partial_percent' => 'integer',
             'cod_enabled' => 'boolean',
+            'prep_minutes' => 'integer',
+            'show_countdown' => 'boolean',
+            'pickup_later' => 'boolean',
+            'late_ring' => 'boolean',
         ];
+    }
+
+    /** A stall or cart: no tables, so no dine-in and nothing to book. */
+    public function isCounter(): bool
+    {
+        return $this->layout === self::LAYOUT_COUNTER;
+    }
+
+    /** The usual making time, kept inside the allowed range. */
+    public function prepMinutes(): int
+    {
+        return max(self::PREP_MIN, min(self::PREP_MAX, (int) ($this->prep_minutes ?: 15)));
     }
 
     public function isPartial(): bool
@@ -68,12 +100,18 @@ class BusinessServiceSetting extends Model
         return min(round($total, 2), (float) ceil($total * $percent / 100));
     }
 
-    /** Enabled modes as ServiceType enums, always including Pickup as a floor. */
+    /**
+     * Enabled modes as ServiceType enums, always including Pickup as a floor.
+     * A stall or cart has no tables, so never dine-in.
+     */
     public function enabledTypes(): array
     {
         $types = [];
         foreach ((array) $this->modes as $value) {
             $type = ServiceType::tryFrom((string) $value);
+            if ($type === ServiceType::DineIn && $this->isCounter()) {
+                continue;
+            }
             if ($type !== null) {
                 $types[$type->value] = $type;
             }

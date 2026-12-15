@@ -669,8 +669,13 @@ class OrderPaymentService
         // class, and the alert service is the only piece of it needed.
         app(OrderAlertService::class)->newOrder($order, $paidLine);
 
-        // The shop's share straight to its bank (Route), once this commits.
-        app(RouteService::class)->afterCapture($payment, max(0.0, (float) $payment->amount - (float) $order->convenience_fee));
+        // The shop's share straight to its bank (Route), once this commits. An
+        // advance is kept on hold and let go when the shop completes the order.
+        app(RouteService::class)->afterCapture(
+            $payment,
+            max(0.0, (float) $payment->amount - (float) $order->convenience_fee),
+            $due > 0,
+        );
     }
 
     /**

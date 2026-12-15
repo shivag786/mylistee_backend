@@ -190,7 +190,7 @@ class TableBookingService
         $day = Carbon::parse($date, $this->tz())->startOfDay();
         $today = now($this->tz())->startOfDay();
 
-        if (! $s->enabled) {
+        if (! $s->enabled || $business->serviceSetting?->isCounter()) {
             return ['date' => $day->toDateString(), 'slots' => [], 'closedReason' => 'Table booking is not open at this shop yet.'];
         }
         if ($day->lt($today) || $day->gt($today->copy()->addDays($s->max_days_ahead))) {
@@ -251,7 +251,7 @@ class TableBookingService
     {
         $s = $business->bookingSettings();
         $byShop = in_array($source, ['phone', 'walkin'], true);
-        if (! $s->enabled && ! $byShop) {
+        if ((! $s->enabled || $business->serviceSetting?->isCounter()) && ! $byShop) {
             throw ValidationException::withMessages(['date' => ['Table booking is not open at this shop.']]);
         }
         $guests = (int) $data['guests'];

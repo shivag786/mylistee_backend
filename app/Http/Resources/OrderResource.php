@@ -129,6 +129,16 @@ class OrderResource extends JsonResource
             'source' => $this->source ?? 'app',
             'kitchenStatus' => $this->kitchen_status?->value,
             'readyAt' => $this->ready_at?->toIso8601String(),
+            // The timer: minutes promised on accepting, and the time it runs to.
+            'prepMinutes' => $this->prep_minutes,
+            'readyBy' => $this->ready_by?->toIso8601String(),
+            // The later pickup time the customer asked for (null = soon as possible).
+            'pickupAt' => $this->pickup_at?->toIso8601String(),
+            // Whether the customer sees the live countdown (the shop's setting).
+            'showCountdown' => $this->when(
+                $this->relationLoaded('business') && in_array($this->status, [OrderStatus::Placed, OrderStatus::Confirmed, OrderStatus::Paid], true),
+                fn () => (bool) ($this->business?->serviceSetting?->show_countdown ?? true),
+            ),
             // Added (+) or taken off (-) since the kitchen last marked it ready.
             'kitchenChanges' => array_values($this->kitchen_changes ?? []),
             'kitchenUpdatedAt' => $this->kitchen_updated_at?->toIso8601String(),

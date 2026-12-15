@@ -300,6 +300,25 @@ class OrderController extends Controller
     }
 
     /** PATCH /business/orders/{uuid}/kitchen — queued / preparing / ready. */
+    /** PATCH /business/orders/{uuid}/timer -- a few more minutes (the customer hears it). */
+    public function timer(Request $request, string $uuid): JsonResponse
+    {
+        $order = $this->business($request)->orders()->where('uuid', $uuid)->first();
+        if ($order === null) {
+            return ApiResponse::error('Order not found.', status: 404);
+        }
+        $validated = $request->validate([
+            'addMinutes' => ['required', 'integer', 'min:1', 'max:60'],
+        ]);
+
+        $order = $this->orders->extendTimer($order, (int) $validated['addMinutes']);
+
+        return ApiResponse::success(
+            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name', 'latestWhatsApp'])),
+            "Timer moved by {$validated['addMinutes']} min.",
+        );
+    }
+
     public function kitchen(Request $request, string $uuid): JsonResponse
     {
         $order = $this->business($request)->orders()->where('uuid', $uuid)->first();
@@ -340,6 +359,8 @@ class OrderController extends Controller
             // Who owes it, when a part goes on khata and the order has no mobile yet.
             'customerPhone' => ['nullable', 'string', 'regex:/^(\+?91)?[6-9]\d{9}$/'],
             'customerName' => ['nullable', 'string', 'max:80'],
+            // Accepting: how many minutes the food takes (the timer).
+            'prepMinutes' => ['nullable', 'integer', 'min:1', 'max:180'],
         ], [
             'customerPhone.regex' => 'Enter a valid 10-digit mobile number.',
         ]);
@@ -374,7 +395,15 @@ class OrderController extends Controller
             }
         }
 
-        $order = $this->orders->transition($order, OrderStatus::from($validated['status']), $request->user(), $paymentMethod, $validated['reason'] ?? null, $validated['payments'] ?? null);
+        $order = $this->orders->transition(
+            $order,
+            OrderStatus::from($validated['status']),
+            $request->user(),
+            $paymentMethod,
+            $validated['reason'] ?? null,
+            $validated['payments'] ?? null,
+            isset($validated['prepMinutes']) ? (int) $validated['prepMinutes'] : null,
+        );
 
         return ApiResponse::success(
             new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name', 'latestWhatsApp'])),

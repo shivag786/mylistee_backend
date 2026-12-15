@@ -42,6 +42,7 @@ class ServiceSettingService
         ?string $paymentMode = null,
         ?int $partialPercent = null,
         ?bool $codEnabled = null,
+        array $preorder = [],
     ): BusinessServiceSetting {
         // Normalise: valid ServiceType values only, unique, pickup guaranteed.
         $valid = array_values(array_unique(array_filter(
@@ -58,6 +59,25 @@ class ServiceSettingService
 
         $setting = $this->for($business);
 
+        // Shop type and timer: optional, so older clients leave them alone.
+        $layout = $preorder['layout'] ?? $setting->layout ?? BusinessServiceSetting::LAYOUT_TABLES;
+        if ($layout === BusinessServiceSetting::LAYOUT_COUNTER) {
+            // A stall has no tables: dine-in goes, pickup stays the default.
+            $valid = array_values(array_filter($valid, fn ($m) => $m !== ServiceType::DineIn->value));
+            if (! in_array($defaultMode, $valid, true)) {
+                $defaultMode = ServiceType::Pickup->value;
+            }
+        }
+        $timer = array_filter([
+            'layout' => $preorder['layout'] ?? null,
+            'prep_minutes' => isset($preorder['prepMinutes'])
+                ? max(BusinessServiceSetting::PREP_MIN, min(BusinessServiceSetting::PREP_MAX, (int) $preorder['prepMinutes']))
+                : null,
+            'show_countdown' => $preorder['showCountdown'] ?? null,
+            'pickup_later' => $preorder['pickupLater'] ?? null,
+            'late_ring' => $preorder['lateRing'] ?? null,
+        ], fn ($v) => $v !== null);
+
         // Payment fields are optional so an older client that only knows about
         // service modes can still save them without resetting payment choices.
         $payment = array_filter([
@@ -73,6 +93,7 @@ class ServiceSettingService
             'default_mode' => $defaultMode,
             'delivery_fee' => max(0, $deliveryFee),
             ...$payment,
+            ...$timer,
         ]);
 
         return $setting->fresh();

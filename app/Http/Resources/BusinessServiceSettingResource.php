@@ -26,6 +26,11 @@ class BusinessServiceSettingResource extends JsonResource
             'paymentMode' => $this->payment_mode ?? 'full',
             'partialPercent' => (int) ($this->partial_percent ?? 50),
             'codEnabled' => (bool) ($this->cod_enabled ?? true),
+            'layout' => $this->isCounter() ? BusinessServiceSetting::LAYOUT_COUNTER : BusinessServiceSetting::LAYOUT_TABLES,
+            'prepMinutes' => $this->prepMinutes(),
+            'showCountdown' => (bool) ($this->show_countdown ?? true),
+            'pickupLater' => (bool) ($this->pickup_later ?? true),
+            'lateRing' => (bool) ($this->late_ring ?? true),
         ];
     }
 }

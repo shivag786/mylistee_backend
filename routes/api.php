@@ -819,6 +819,9 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             // Feature flags + platform settings + CMS
             Route::get('feature-flags', [FeatureFlagController::class, 'index'])->name('flags.index');
             Route::patch('feature-flags/{key}', [FeatureFlagController::class, 'update'])->name('flags.update');
+            // Menu position: arrange the vendor web sidebar.
+            Route::get('owner-menu-layout', [\App\Http\Controllers\Api\V1\Admin\OwnerMenuLayoutController::class, 'show'])->name('owner-menu-layout.show');
+            Route::put('owner-menu-layout', [\App\Http\Controllers\Api\V1\Admin\OwnerMenuLayoutController::class, 'update'])->name('owner-menu-layout.update');
             // AI usage (who uses how much), AI add-on packs, ideas per answer.
             Route::prefix('ai')->name('ai.')->controller(AiCreditAdminController::class)->group(function (): void {
                 Route::get('/', 'index')->name('index');

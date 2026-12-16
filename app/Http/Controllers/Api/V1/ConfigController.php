@@ -77,6 +77,8 @@ class ConfigController extends Controller
             'vendorApp' => app(VendorAppThemeService::class)->get(),
             // Admin-arranged home page sections; null = the built-in order.
             'homeLayout' => $this->settings->get('homeLayout'),
+            // Menu position for the vendor web sidebar (null = built-in order).
+            'ownerMenu' => \App\Http\Controllers\Api\V1\Admin\OwnerMenuLayoutController::current(),
             // What `/` shows signed-out visitors ('shops' | 'landing'), the
             // landing page's admin-edited content (null = built-in) and the SEO tags.
             'homePage' => (string) $this->settings->get('homePage', 'shops'),

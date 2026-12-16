@@ -42,6 +42,9 @@ class WhatsAppTemplateService
         'order_when' => ['label' => 'Date and time', 'for' => 'order', 'sample' => 'Sat 20 Dec, 5–7 PM, pickup'],
         'shop_order_link' => ['label' => "Order link ending for the shop's View order button", 'for' => 'order', 'sample' => 'cake-9b2f3c1e-5d4a-4f7e-9c11-2a6b8d0e4f53'],
         'customer_order_link' => ['label' => "Order link ending for the customer's View details button", 'for' => 'order', 'sample' => '9b2f3c1e-5d4a-4f7e-9c11-2a6b8d0e4f53'],
+        'next_offer' => ['label' => 'Next-visit offer', 'for' => 'order', 'sample' => '10% off up to ₹50'],
+        'next_code' => ['label' => 'Next-visit code', 'for' => 'order', 'sample' => 'NEXTAB12C'],
+        'next_valid_till' => ['label' => 'Next-visit code valid till', 'for' => 'order', 'sample' => '31 Dec 2026'],
         'custom' => ['label' => 'Shop owner types it', 'for' => 'shop', 'sample' => ''],
         'fixed' => ['label' => 'Fixed text (set here)', 'for' => 'all', 'sample' => ''],
         'shop_image' => ['label' => "Shop's cover photo", 'for' => 'image', 'sample' => ''],
@@ -322,6 +325,34 @@ Your bill *{{3}}* of {{4}} is paid. Tap the button below to see your bill.',
                 ['source' => 'shop_name'],
                 ['source' => 'order_token'],
                 ['source' => 'order_total'],
+            ],
+            'footer' => 'Sent by Listee for the shop',
+            'buttons' => [['type' => 'URL', 'text' => 'View bill', 'url' => 'https://listee.org/pay/{{1}}', 'var' => ['source' => 'order_pay_id']]],
+        ],
+        [
+            'key' => 'next_visit',
+            'title' => 'Paid bill + next-visit offer (to customer, shop pays)',
+            'name' => 'listee_bill_next_visit',
+            'category' => 'UTILITY',
+            'forShops' => false,
+            'event' => 'next_visit_offer',
+            'header' => null,
+            'body' => 'Hi {{1}}, thank you for visiting {{2}}.
+
+Your bill *{{3}}* of {{4}} is paid.
+
+Your reward for the next visit: *{{5}}*
+Code: *{{6}}*, valid till {{7}}.
+
+Show this code at the counter on your next visit.',
+            'bodyVars' => [
+                ['source' => 'customer_name'],
+                ['source' => 'shop_name'],
+                ['source' => 'order_token'],
+                ['source' => 'order_total'],
+                ['source' => 'next_offer'],
+                ['source' => 'next_code'],
+                ['source' => 'next_valid_till'],
             ],
             'footer' => 'Sent by Listee for the shop',
             'buttons' => [['type' => 'URL', 'text' => 'View bill', 'url' => 'https://listee.org/pay/{{1}}', 'var' => ['source' => 'order_pay_id']]],

@@ -135,7 +135,7 @@ class WhatsAppWebhookController extends Controller
             $message->update($changes);
         }
         // The shop doesn't pay for a message that never reached the customer.
-        if ($state === 'failed' && $message->shop_charge > 0) {
+        if ($state === 'failed' && ($message->shop_charge > 0 || (int) $message->shop_credits > 0)) {
             $this->shopWallet->refund($message);
         }
     }

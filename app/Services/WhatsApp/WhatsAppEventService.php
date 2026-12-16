@@ -44,7 +44,7 @@ class WhatsAppEventService
     {
         // The login code and the shop's own payment request only need WhatsApp
         // on; the automatic order updates also need automatic messages on.
-        $alwaysOn = in_array($event, ['otp', 'order_payment', 'order_receipt', 'shop_order_alert', 'order_update_customer'], true);
+        $alwaysOn = in_array($event, ['otp', 'order_payment', 'order_receipt', 'next_visit_offer', 'shop_order_alert', 'order_update_customer'], true);
         if (! $this->settings->active() || (! $alwaysOn && ! $this->settings->autoMessages())) {
             return null;
         }
@@ -183,6 +183,10 @@ class WhatsAppEventService
         if ($this->billSent($order)) {
             return;
         }
+        // The next-visit message carries the paid bill too: one message, not two.
+        if ($kind === 'receipt' && app(NextVisitService::class)->covers($order)) {
+            return;
+        }
 
         $event = $kind === 'payment' ? 'order_payment' : 'order_receipt';
         $template = $this->templateFor($event);
@@ -199,7 +203,7 @@ class WhatsAppEventService
     {
         return WhatsAppMessage::query()
             ->where('order_id', $order->id)
-            ->whereIn('purpose', ['order_payment', 'order_receipt'])
+            ->whereIn('purpose', ['order_payment', 'order_receipt', NextVisitService::PURPOSE])
             ->where('status', '!=', 'failed')
             ->exists();
     }
@@ -251,7 +255,7 @@ class WhatsAppEventService
     }
 
     /** @return array<string, string|null> */
-    private function billContext(Order $order, string $kind): array
+    public function billContext(Order $order, string $kind): array
     {
         $order->loadMissing(['business.owner', 'customer:id,name,phone', 'items']);
         $context = WhatsAppSender::shopContext($order->business) + $this->orderContext($order);

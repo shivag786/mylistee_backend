@@ -91,21 +91,26 @@ class WhatsAppSender
             default => $this->wallet->blockedReason($cost, $businessId, $purpose),
         };
         // The shop pays for its own messages: take the price before it goes.
+        // Utility messages take one of the shop's credits first, else the ₹ price.
         $shopCharge = 0.0;
+        $shopCredits = 0;
         if ($error === null && $this->shopWallet->charges($businessId, $purpose)) {
-            $shopCharge = $this->shopWallet->price($category);
-            if (! $this->shopWallet->reserve((int) $businessId, $shopCharge, $message->id, self::purposeLabel($purpose).' to '.$message->phone)) {
-                $error = 'WhatsApp balance is low. Recharge in WhatsApp → Balance to send.';
-                $shopCharge = 0.0;
+            $paid = $this->shopWallet->take((int) $businessId, $category, $message->id, self::purposeLabel($purpose).' to '.$message->phone);
+            if (! $paid['ok']) {
+                $error = $category === 'utility'
+                    ? 'WhatsApp balance is low and no credits left. Recharge or buy a credit pack in WhatsApp → Balance to send.'
+                    : 'WhatsApp balance is low. Recharge in WhatsApp → Balance to send.';
             }
+            $shopCharge = $paid['charge'];
+            $shopCredits = $paid['credits'];
         }
         if ($error !== null) {
             $message->update(['status' => 'failed', 'error' => $error]);
 
             return $message;
         }
-        if ($shopCharge > 0) {
-            $message->update(['shop_charge' => $shopCharge]);
+        if ($shopCharge > 0 || $shopCredits > 0) {
+            $message->update(['shop_charge' => $shopCharge, 'shop_credits' => $shopCredits]);
         }
 
         try {
@@ -138,6 +143,7 @@ class WhatsAppSender
         return match ($purpose) {
             'order_payment' => 'Payment request',
             'order_receipt' => 'Paid bill',
+            'next_visit' => 'Bill + next-visit offer',
             'shop_order_alert' => 'Order alert to you',
             'order_update_customer' => 'Order update to customer',
             'campaign' => 'Offer',

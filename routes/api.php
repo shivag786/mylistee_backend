@@ -614,6 +614,9 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
                 Route::post('test', 'test')->middleware('throttle:5,1')->name('test');
                 Route::get('messages', 'messages')->name('messages');
             });
+            // Next-visit offer: the paid bill + a one-time code on WhatsApp after every POS bill.
+            Route::get('whatsapp/next-visit', [\App\Http\Controllers\Api\V1\Business\NextVisitController::class, 'show'])->name('whatsapp.next-visit.show');
+            Route::put('whatsapp/next-visit', [\App\Http\Controllers\Api\V1\Business\NextVisitController::class, 'update'])->name('whatsapp.next-visit.update');
             Route::post('whatsapp', [WhatsAppCampaignController::class, 'store'])
                 ->middleware('throttle:5,1')->name('whatsapp.store');
 

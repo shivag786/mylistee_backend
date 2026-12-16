@@ -50,6 +50,7 @@ class WhatsAppWalletController extends Controller
             'active' => $this->settings->active(),
             'shopPays' => $this->wallet->enabled(),
             'balance' => $this->wallet->balance($business),
+            'credits' => $this->wallet->credits($business),
             'prices' => $prices,
             'messagesLeft' => [
                 'utility' => $this->wallet->messagesLeft($business, 'utility'),
@@ -99,9 +100,11 @@ class WhatsAppWalletController extends Controller
             (string) $request->validated('razorpaySignature'),
         );
 
-        return ApiResponse::success($result, $result['credited'] > 0
-            ? '₹'.WhatsAppShopWalletService::money($result['credited']).' added to your WhatsApp balance.'
-            : 'Already added.');
+        return ApiResponse::success($result, match (true) {
+            $result['creditsAdded'] > 0 => $result['creditsAdded'].' WhatsApp credits added.',
+            $result['credited'] > 0 => '₹'.WhatsAppShopWalletService::money($result['credited']).' added to your WhatsApp balance.',
+            default => 'Already added.',
+        });
     }
 
     public function test(Request $request): JsonResponse
@@ -148,6 +151,7 @@ class WhatsAppWalletController extends Controller
             'status' => $m->status,
             'error' => $m->status === 'failed' ? $m->error : null,
             'charge' => (float) $m->shop_charge,
+            'credits' => (int) $m->shop_credits,
             'orderToken' => $m->order_id ? ($orders[$m->order_id] ?? null) : null,
             'at' => $m->created_at?->toIso8601String(),
         ])->values(), 'WhatsApp messages.', meta: [

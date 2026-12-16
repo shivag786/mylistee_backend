@@ -36,7 +36,7 @@ class WhatsAppShopWalletService
     public const PURPOSE = 'whatsapp_credit';
 
     /** Messages the shop pays for. Login codes, order updates and Listee's own messages stay on Listee. */
-    public const SHOP_PAID = ['order_payment', 'order_receipt', 'shop_order_alert', 'order_update_customer', 'campaign', 'shop_test'];
+    public const SHOP_PAID = ['order_payment', 'order_receipt', 'next_visit', 'shop_order_alert', 'order_update_customer', 'campaign', 'shop_test'];
 
     public const KIND_LABELS = [
         'recharge' => 'Recharge',
@@ -85,12 +85,24 @@ class WhatsAppShopWalletService
         return round((float) DB::table('businesses')->where('id', $id)->value('whatsapp_balance'), 2);
     }
 
-    /** How many messages of a category the balance pays for. */
+    /** Utility message credits bought in packs (one bill / next-visit message each). */
+    public function credits(Business|int $business): int
+    {
+        $id = $business instanceof Business ? $business->id : $business;
+
+        return (int) DB::table('businesses')->where('id', $id)->value('whatsapp_credits');
+    }
+
+    /** How many messages of a category the shop can pay for: utility credits first, then the ₹ balance. */
     public function messagesLeft(Business|int $business, string $category): int
     {
         $price = $this->price($category);
+        $fromBalance = $price > 0 ? (int) floor(($this->balance($business) + 0.0001) / $price) : PHP_INT_MAX;
+        if (strtolower($category) !== 'utility' || $fromBalance === PHP_INT_MAX) {
+            return $fromBalance;
+        }
 
-        return $price > 0 ? (int) floor(($this->balance($business) + 0.0001) / $price) : PHP_INT_MAX;
+        return $this->credits($business) + $fromBalance;
     }
 
     /** Why the shop can't pay for one more message of this category, or null when it can. */
@@ -99,13 +111,47 @@ class WhatsAppShopWalletService
         if (! $this->enabled()) {
             return null;
         }
+        if (strtolower($category) === 'utility' && $this->credits($business) > 0) {
+            return null;
+        }
         $price = $this->price($category);
         $balance = $this->balance($business);
         if ($balance + 0.0001 >= $price) {
             return null;
         }
 
-        return 'Your WhatsApp balance is ₹'.self::money($balance).'. Recharge to send (₹'.self::money($price).' a message).';
+        return strtolower($category) === 'utility'
+            ? 'Your WhatsApp balance is ₹'.self::money($balance).' and you have no credits left. Recharge or buy a credit pack to send (₹'.self::money($price).' or 1 credit a message).'
+            : 'Your WhatsApp balance is ₹'.self::money($balance).'. Recharge to send (₹'.self::money($price).' a message).';
+    }
+
+    /**
+     * Pay for one message before it goes out: a utility message takes one
+     * credit when the shop has any, else the ₹ price from the balance.
+     *
+     * @return array{ok: bool, charge: float, credits: int}
+     */
+    public function take(int $businessId, string $category, ?int $messageId, string $note): array
+    {
+        if (strtolower($category) === 'utility') {
+            $took = DB::transaction(function () use ($businessId, $messageId, $note): bool {
+                $credits = (int) DB::table('businesses')->where('id', $businessId)->lockForUpdate()->value('whatsapp_credits');
+                if ($credits < 1) {
+                    return false;
+                }
+                $this->writeCredits($businessId, -1, $credits, 'charge', $note, $messageId);
+
+                return true;
+            });
+            if ($took) {
+                return ['ok' => true, 'charge' => 0.0, 'credits' => 1];
+            }
+        }
+        $price = $this->price($category);
+
+        return $this->reserve($businessId, $price, $messageId, $note)
+            ? ['ok' => true, 'charge' => $price, 'credits' => 0]
+            : ['ok' => false, 'charge' => 0.0, 'credits' => 0];
     }
 
     /**
@@ -137,15 +183,26 @@ class WhatsAppShopWalletService
         }
         DB::transaction(function () use ($message): void {
             $row = WhatsAppMessage::query()->whereKey($message->id)->lockForUpdate()->first();
-            $charge = (float) ($row?->shop_charge ?? 0);
-            if ($row === null || $charge <= 0) {
+            if ($row === null) {
                 return;
             }
-            $row->forceFill(['shop_charge' => 0])->save();
-            $balance = (float) DB::table('businesses')->where('id', $row->business_id)->lockForUpdate()->value('whatsapp_balance');
-            $this->write((int) $row->business_id, $charge, $balance, 'refund', 'Not delivered — money back', $row->id);
+            $charge = (float) ($row->shop_charge ?? 0);
+            $credits = (int) ($row->shop_credits ?? 0);
+            if ($charge <= 0 && $credits <= 0) {
+                return;
+            }
+            $row->forceFill(['shop_charge' => 0, 'shop_credits' => 0])->save();
+            if ($charge > 0) {
+                $balance = (float) DB::table('businesses')->where('id', $row->business_id)->lockForUpdate()->value('whatsapp_balance');
+                $this->write((int) $row->business_id, $charge, $balance, 'refund', 'Not delivered — money back', $row->id);
+            }
+            if ($credits > 0) {
+                $have = (int) DB::table('businesses')->where('id', $row->business_id)->lockForUpdate()->value('whatsapp_credits');
+                $this->writeCredits((int) $row->business_id, $credits, $have, 'refund', 'Not delivered — credit back', $row->id);
+            }
         });
         $message->shop_charge = 0;
+        $message->shop_credits = 0;
     }
 
     /** Add (or, with a minus sign, take back) money. Returns the new balance. */
@@ -162,6 +219,32 @@ class WhatsAppShopWalletService
 
             return $this->write($business->id, $amount, $balance, $kind, $note, null, $paymentId, $by?->id);
         });
+    }
+
+    /** Add (or, with a minus sign, take back) utility credits. Returns the credits left. */
+    public function addCredits(Business $business, int $credits, string $kind, ?string $note = null, ?int $paymentId = null, ?User $by = null): int
+    {
+        if ($credits === 0) {
+            return $this->credits($business);
+        }
+
+        return DB::transaction(function () use ($business, $credits, $kind, $note, $paymentId, $by): int {
+            $have = (int) DB::table('businesses')->where('id', $business->id)->lockForUpdate()->value('whatsapp_credits');
+            $credits = max($credits, -$have);
+
+            return $this->writeCredits($business->id, $credits, $have, $kind, $note, null, $paymentId, $by?->id);
+        });
+    }
+
+    /** The admin gives (or takes back) utility credits, e.g. a free starter pack. */
+    public function grantCredits(Business $business, int $credits, User $admin, ?string $note = null): int
+    {
+        $left = $this->addCredits($business, $credits, $credits >= 0 ? 'credit' : 'adjust', $note ?: null, null, $admin);
+        $this->audit->log($admin, 'whatsapp_credits.granted', $business,
+            ($credits >= 0 ? "Added {$credits}" : 'Took back '.abs($credits)).' WhatsApp utility credits'.($note ? ": {$note}" : ''),
+            ['credits' => $credits]);
+
+        return $left;
     }
 
     /** The admin gives (or takes back) WhatsApp money, e.g. a free starter balance. */
@@ -189,16 +272,21 @@ class WhatsAppShopWalletService
     {
         $credit = (float) $p->credit;
         $prices = $this->prices();
+        $utility = ($p->kind ?? 'balance') === 'utility';
+        $credits = (int) ($p->credits ?? 0);
 
         return [
             'id' => $p->uuid,
             'name' => $p->name,
+            'kind' => $utility ? 'utility' : 'balance',
             'price' => (float) $p->price,
-            'credit' => $credit,
-            'bonus' => round(max(0, $credit - (float) $p->price), 2),
+            'credit' => $utility ? 0.0 : $credit,
+            'credits' => $utility ? $credits : null,
+            'perMessage' => $utility && $credits > 0 ? round((float) $p->price / $credits, 3) : null,
+            'bonus' => $utility ? 0.0 : round(max(0, $credit - (float) $p->price), 2),
             'tag' => $p->tag,
-            'billMessages' => $prices['utility'] > 0 ? (int) floor($credit / $prices['utility']) : null,
-            'offerMessages' => $prices['marketing'] > 0 ? (int) floor($credit / $prices['marketing']) : null,
+            'billMessages' => $utility ? $credits : ($prices['utility'] > 0 ? (int) floor($credit / $prices['utility']) : null),
+            'offerMessages' => $utility ? 0 : ($prices['marketing'] > 0 ? (int) floor($credit / $prices['marketing']) : null),
             'isActive' => $p->is_active,
             'position' => $p->position,
         ];
@@ -243,7 +331,8 @@ class WhatsAppShopWalletService
             'amount' => $this->razorpay->toRupees($amountPaise),
             'amount_paise' => $amountPaise,
             'currency' => 'INR',
-            'meta' => ['order' => $order, 'packId' => $pack->uuid, 'pack' => $pack->name, 'credit' => (float) $pack->credit],
+            'meta' => ['order' => $order, 'packId' => $pack->uuid, 'pack' => $pack->name, 'credit' => ($pack->kind ?? 'balance') === 'utility' ? 0.0 : (float) $pack->credit]
+                + (($pack->kind ?? 'balance') === 'utility' ? ['credits' => (int) $pack->credits] : []),
         ]);
 
         return $this->checkoutOptions($payment, $business, $actor);
@@ -258,6 +347,7 @@ class WhatsAppShopWalletService
     public function checkoutOptions(Payment $payment, Business $business, ?User $actor = null): array
     {
         $credit = (float) ($payment->meta['credit'] ?? 0);
+        $credits = (int) ($payment->meta['credits'] ?? 0);
         $pack = (string) ($payment->meta['pack'] ?? 'WhatsApp recharge');
 
         return [
@@ -267,12 +357,13 @@ class WhatsAppShopWalletService
             'amount' => (int) $payment->amount_paise,
             'amountDisplay' => (float) $payment->amount,
             'credit' => $credit,
+            'credits' => $credits,
             'pack' => $pack,
             'shop' => $business->name,
             'status' => $payment->status instanceof PaymentStatus ? $payment->status->value : (string) $payment->status,
             'currency' => 'INR',
             'name' => config('razorpay.checkout.name'),
-            'description' => "{$pack} · ₹".self::money($credit).' WhatsApp balance',
+            'description' => $credits > 0 ? "{$pack} · {$credits} WhatsApp utility credits" : "{$pack} · ₹".self::money($credit).' WhatsApp balance',
             'themeColor' => config('razorpay.checkout.theme_color'),
             'logo' => config('razorpay.checkout.logo'),
             'prefill' => [
@@ -289,7 +380,7 @@ class WhatsAppShopWalletService
      * The browser's handshake. Idempotent: a second call for a captured
      * payment adds nothing.
      *
-     * @return array{credited: float, balance: float}
+     * @return array{credited: float, balance: float, creditsAdded: int, credits: int}
      */
     public function verify(Payment $payment, string $orderId, string $paymentId, string $signature): array
     {
@@ -303,7 +394,7 @@ class WhatsAppShopWalletService
         return DB::transaction(function () use ($payment, $orderId, $paymentId, $signature): array {
             $row = Payment::query()->whereKey($payment->id)->lockForUpdate()->first();
             if ($row->status === PaymentStatus::Captured) {
-                return ['credited' => 0.0, 'balance' => $this->balance((int) $row->business_id)];
+                return ['credited' => 0.0, 'balance' => $this->balance((int) $row->business_id), 'creditsAdded' => 0, 'credits' => $this->credits((int) $row->business_id)];
             }
 
             $remote = $this->razorpay->fetchPayment($paymentId);
@@ -313,8 +404,9 @@ class WhatsAppShopWalletService
             }
 
             $credited = $this->capture($row, $remote + ['signature' => $signature]);
+            $added = (int) ($row->meta['credits'] ?? 0);
 
-            return ['credited' => $credited, 'balance' => $this->balance((int) $row->business_id)];
+            return ['credited' => $credited, 'balance' => $this->balance((int) $row->business_id), 'creditsAdded' => $added, 'credits' => $this->credits((int) $row->business_id)];
         });
     }
 
@@ -381,6 +473,7 @@ class WhatsAppShopWalletService
             ->map(fn ($e) => [
                 'amount' => (float) $e->amount,
                 'balanceAfter' => (float) $e->balance_after,
+                'unit' => $e->unit ?? 'inr',
                 'kind' => $e->kind,
                 'label' => self::KIND_LABELS[$e->kind] ?? ucfirst($e->kind),
                 'note' => $e->note,
@@ -395,7 +488,7 @@ class WhatsAppShopWalletService
             ->where('business_id', $business->id)
             ->whereIn('purpose', self::SHOP_PAID)
             ->where('created_at', '>=', now(config('app.business_timezone'))->startOfMonth()->utc())
-            ->selectRaw('status, COUNT(*) as n, SUM(shop_charge) as spent')
+            ->selectRaw('status, COUNT(*) as n, SUM(shop_charge) as spent, SUM(shop_credits) as credits')
             ->groupBy('status')
             ->get()
             ->keyBy('status');
@@ -407,6 +500,7 @@ class WhatsAppShopWalletService
             'read' => $n('read'),
             'failed' => $n('failed'),
             'spent' => round((float) $rows->sum('spent'), 2),
+            'creditsUsed' => (int) $rows->sum('credits'),
         ];
     }
 
@@ -428,9 +522,16 @@ class WhatsAppShopWalletService
             'meta' => array_merge($payment->meta ?? [], ['payment' => array_diff_key($remote, ['signature' => true])]),
         ])->save();
 
-        $balance = (float) DB::table('businesses')->where('id', $payment->business_id)->lockForUpdate()->value('whatsapp_balance');
-        $this->write((int) $payment->business_id, $credit, $balance, 'recharge', (string) ($payment->meta['pack'] ?? 'Recharge'), null, $payment->id);
-        Log::info('WhatsApp recharge paid', ['business' => $payment->business_id, 'credit' => $credit, 'paymentId' => $payment->id]);
+        $credits = (int) ($payment->meta['credits'] ?? 0);
+        if ($credits > 0) {
+            $have = (int) DB::table('businesses')->where('id', $payment->business_id)->lockForUpdate()->value('whatsapp_credits');
+            $this->writeCredits((int) $payment->business_id, $credits, $have, 'recharge', (string) ($payment->meta['pack'] ?? 'Credit pack'), null, $payment->id);
+        }
+        if ($credit > 0) {
+            $balance = (float) DB::table('businesses')->where('id', $payment->business_id)->lockForUpdate()->value('whatsapp_balance');
+            $this->write((int) $payment->business_id, $credit, $balance, 'recharge', (string) ($payment->meta['pack'] ?? 'Recharge'), null, $payment->id);
+        }
+        Log::info('WhatsApp recharge paid', ['business' => $payment->business_id, 'credit' => $credit, 'credits' => $credits, 'paymentId' => $payment->id]);
 
         return $credit;
     }
@@ -445,6 +546,28 @@ class WhatsAppShopWalletService
             'amount' => round($amount, 2),
             'balance_after' => $after,
             'kind' => $kind,
+            'message_id' => $messageId,
+            'payment_id' => $paymentId,
+            'note' => $note !== null ? mb_substr($note, 0, 255) : null,
+            'created_by' => $by,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return $after;
+    }
+
+    /** Move the utility credits and write the history line (unit credit). Call inside a transaction with the row locked. */
+    private function writeCredits(int $businessId, int $credits, int $have, string $kind, ?string $note, ?int $messageId = null, ?int $paymentId = null, ?int $by = null): int
+    {
+        $after = max(0, $have + $credits);
+        DB::table('businesses')->where('id', $businessId)->update(['whatsapp_credits' => $after]);
+        DB::table('whatsapp_shop_entries')->insert([
+            'business_id' => $businessId,
+            'amount' => $credits,
+            'balance_after' => $after,
+            'kind' => $kind,
+            'unit' => 'credit',
             'message_id' => $messageId,
             'payment_id' => $paymentId,
             'note' => $note !== null ? mb_substr($note, 0, 255) : null,

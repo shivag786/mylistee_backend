@@ -181,7 +181,7 @@ class PaymentMessageTest extends TestCase
         $uuid = $this->bill($owner, $product, ['customerPhone' => '9876543210'])->json('data.id');
 
         $this->as($owner)->postJson("/api/v1/business/orders/{$uuid}/payment-message")
-            ->assertStatus(422)->assertJsonPath('message', 'Your WhatsApp balance is ₹0.1. Recharge to send (₹0.25 a message).');
+            ->assertStatus(422)->assertJsonPath('message', 'Your WhatsApp balance is ₹0.1 and you have no credits left. Recharge or buy a credit pack to send (₹0.25 or 1 credit a message).');
 
         $business->forceFill(['whatsapp_balance' => 1])->save();
         $this->as($owner)->postJson("/api/v1/business/orders/{$uuid}/payment-message")->assertOk();

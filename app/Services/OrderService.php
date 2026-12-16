@@ -1482,6 +1482,9 @@ class OrderService
         $order->update(['status' => OrderStatus::Completed, 'completed_at' => $order->paid_at]);
         // An advance kept back for this order goes to the shop now.
         $this->releaseAdvance($order);
+        // A POS bill with the shop's next-visit offer on: the paid bill and a
+        // one-time code for the next visit go together on WhatsApp.
+        app(\App\Services\WhatsApp\NextVisitService::class)->afterPaid($order);
         // A counter order paid at the end gets its paid bill on WhatsApp (shop's setting).
         $this->whatsapp->autoBill($order);
 

@@ -28,6 +28,7 @@ class WhatsAppMessage extends Model
         'body',
         'order_id',
         'shop_charge',
+        'shop_credits',
     ];
 
     protected function casts(): array

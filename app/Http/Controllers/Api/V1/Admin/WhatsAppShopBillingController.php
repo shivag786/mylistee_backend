@@ -81,9 +81,9 @@ class WhatsAppShopBillingController extends Controller
         $search = trim((string) $request->query('search', ''));
         $monthStart = $this->monthStart();
         $page = Business::query()
-            ->select(['id', 'uuid', 'name', 'slug', 'city', 'whatsapp_balance'])
+            ->select(['id', 'uuid', 'name', 'slug', 'city', 'whatsapp_balance', 'whatsapp_credits'])
             ->when($search !== '', fn ($q) => $q->where(fn ($w) => $w->where('name', 'like', "%{$search}%")->orWhere('slug', 'like', "%{$search}%")))
-            ->when($request->boolean('withBalance'), fn ($q) => $q->where('whatsapp_balance', '>', 0))
+            ->when($request->boolean('withBalance'), fn ($q) => $q->where(fn ($w) => $w->where('whatsapp_balance', '>', 0)->orWhere('whatsapp_credits', '>', 0)))
             ->orderByDesc('whatsapp_balance')
             ->orderBy('name')
             ->paginate(25);
@@ -102,6 +102,7 @@ class WhatsAppShopBillingController extends Controller
             'slug' => $b->slug,
             'city' => $b->city,
             'balance' => round((float) $b->whatsapp_balance, 2),
+            'credits' => (int) $b->whatsapp_credits,
             'monthMessages' => (int) ($spent[$b->id]->n ?? 0),
             'monthSpent' => round((float) ($spent[$b->id]->spent ?? 0), 2),
             'recharged' => round((float) ($recharged[$b->id]->total ?? 0), 2),
@@ -122,6 +123,7 @@ class WhatsAppShopBillingController extends Controller
             'id' => $business->uuid,
             'name' => $business->name,
             'balance' => $this->shopWallet->balance($business),
+            'credits' => $this->shopWallet->credits($business),
             'month' => $this->shopWallet->month($business),
             'entries' => $this->shopWallet->entries($business, 50),
         ], 'Shop WhatsApp balance.');
@@ -131,28 +133,42 @@ class WhatsAppShopBillingController extends Controller
     public function credit(Request $request, string $uuid): JsonResponse
     {
         $data = $request->validate([
+            'unit' => ['sometimes', 'in:inr,credit'],
             'amount' => ['required', 'numeric', 'between:-100000,100000', 'not_in:0'],
             'note' => ['nullable', 'string', 'max:200'],
         ]);
         $business = Business::query()->where('uuid', $uuid)->firstOrFail();
+        if (($data['unit'] ?? 'inr') === 'credit') {
+            $credits = $this->shopWallet->grantCredits($business, (int) round((float) $data['amount']), $request->user(), $data['note'] ?? null);
+
+            return ApiResponse::success(['balance' => $this->shopWallet->balance($business), 'credits' => $credits], 'Credits updated.');
+        }
         $balance = $this->shopWallet->grant($business, (float) $data['amount'], $request->user(), $data['note'] ?? null);
 
-        return ApiResponse::success(['balance' => $balance], 'Balance updated.');
+        return ApiResponse::success(['balance' => $balance, 'credits' => $this->shopWallet->credits($business)], 'Balance updated.');
     }
 
     /** @return array<string, mixed> */
     private function packData(Request $request, bool $partial = false): array
     {
         $req = $partial ? 'sometimes' : 'required';
+        // A utility pack sells message credits ("₹375 for 800 utility credits");
+        // a balance pack adds ₹ to the WhatsApp balance.
+        $utility = $request->input('kind') === 'utility';
         $data = $request->validate([
+            'kind' => ['sometimes', 'in:balance,utility'],
             'name' => [$req, 'string', 'max:60'],
             'price' => [$req, 'numeric', 'min:1', 'max:100000'],
-            'credit' => [$req, 'numeric', 'min:1', 'max:200000'],
+            'credit' => [$utility || $partial ? 'sometimes' : 'required', 'numeric', 'min:0', 'max:200000'],
+            'credits' => [$utility && ! $partial ? 'required' : 'sometimes', 'nullable', 'integer', 'min:1', 'max:1000000'],
             'tag' => ['nullable', 'string', 'max:30'],
             'isActive' => ['sometimes', 'boolean'],
             'position' => ['sometimes', 'integer', 'min:0', 'max:1000'],
         ]);
-        $out = array_intersect_key($data, array_flip(['name', 'price', 'credit', 'tag', 'position']));
+        $out = array_intersect_key($data, array_flip(['kind', 'name', 'price', 'credit', 'credits', 'tag', 'position']));
+        if ($utility && ! array_key_exists('credit', $out) && ! $partial) {
+            $out['credit'] = 0;
+        }
         if (array_key_exists('isActive', $data)) {
             $out['is_active'] = (bool) $data['isActive'];
         }
@@ -198,6 +214,7 @@ class WhatsAppShopBillingController extends Controller
                 'profit' => round($charged - $metaCost, 2),
             ],
             'shopsBalance' => round((float) DB::table('businesses')->sum('whatsapp_balance'), 2),
+            'shopsCredits' => (int) DB::table('businesses')->sum('whatsapp_credits'),
             'shopsWithBalance' => (int) DB::table('businesses')->where('whatsapp_balance', '>', 0)->count(),
         ];
     }

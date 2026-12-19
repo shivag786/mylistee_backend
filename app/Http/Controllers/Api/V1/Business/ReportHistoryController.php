@@ -53,6 +53,7 @@ class ReportHistoryController extends Controller
             'summary' => $data['summary'],
             'days' => $data['days'],
             'staff' => $data['staff'],
+            'hiddenTotal' => $full ? $this->reports->hiddenCount($business) : 0,
             'rows' => array_values(array_map(fn ($r) => array_diff_key($r, ['byId' => 1]) + ['staffId' => $r['byId']], array_slice($rows, ($page - 1) * $perPage, $perPage))),
             'meta' => ['page' => $page, 'perPage' => $perPage, 'total' => count($rows), 'lastPage' => max(1, (int) ceil(count($rows) / $perPage))],
         ], 'Report history.');
@@ -124,7 +125,31 @@ class ReportHistoryController extends Controller
         ]);
     }
 
-    /** @return array{0: array{from: string, to: string, kind: string, method: ?string, staff: ?string, staffName: ?string}, 1: bool} */
+    /**
+     * POST /business/reports/hide {ids: ["order:{uuid}", "cash:{uuid}", "khata:{uuid}"], hide?: bool}
+     * Hide entries from Reports & history (list, totals, PDF / Excel), or show them again.
+     */
+    public function hide(Request $request): JsonResponse
+    {
+        $business = $this->business($request);
+        if (! $request->user()->canAtShop('reports')) {
+            return ApiResponse::error('Only someone who may see the reports can hide entries.', status: 403);
+        }
+        $data = $request->validate([
+            'ids' => ['required', 'array', 'min:1', 'max:500'],
+            'ids.*' => ['string', 'max:80'],
+            'hide' => ['nullable', 'boolean'],
+        ]);
+        $hide = $data['hide'] ?? true;
+        $n = $this->reports->setHidden($business, $data['ids'], $hide, $request->user());
+
+        return ApiResponse::success(
+            ['changed' => $n, 'hiddenTotal' => $this->reports->hiddenCount($business)],
+            $hide ? ($n === 1 ? '1 entry hidden.' : "{$n} entries hidden.") : ($n === 1 ? '1 entry is back.' : "{$n} entries are back."),
+        );
+    }
+
+    /** @return array{0: array{from: string, to: string, kind: string, method: ?string, staff: ?string, staffName: ?string, hidden: bool}, 1: bool} */
     private function params(Request $request, Business $business): array
     {
         $data = $request->validate([
@@ -133,6 +158,7 @@ class ReportHistoryController extends Controller
             'kind' => ['nullable', Rule::in(ReportHistoryService::KINDS)],
             'method' => ['nullable', Rule::in(ReportHistoryService::METHODS)],
             'staff' => ['nullable', 'string', 'max:64'],
+            'hidden' => ['nullable', 'boolean'],
         ]);
         $today = $business->businessDateOf();
         $from = $data['from'] ?? $today;
@@ -158,6 +184,8 @@ class ReportHistoryController extends Controller
             'method' => $full ? ($data['method'] ?? null) : null,
             'staff' => $data['staff'] ?? null,
             'staffName' => $staffName,
+            // The Hidden transactions list (people who may see the reports only).
+            'hidden' => $full && filter_var($data['hidden'] ?? false, FILTER_VALIDATE_BOOL),
         ], $full];
     }
 

@@ -7,6 +7,7 @@ use App\Enums\ServiceType;
 use App\Models\Business;
 use App\Models\CashMovement;
 use App\Models\DayClosing;
+use App\Models\HiddenReportEntry;
 use App\Models\KhataEntry;
 use App\Models\Order;
 use App\Models\User;
@@ -22,6 +23,10 @@ use Illuminate\Support\Collection;
  * a PDF and an Excel file.
  *
  * Days are business days (the shop's day-start hour), as in the day report.
+ *
+ * Entries the shop hid are left out of everything — list, totals, day lines
+ * and files — and come back only in the Hidden transactions list
+ * (`hidden` filter) until shown again.
  */
 class ReportHistoryService
 {
@@ -45,7 +50,7 @@ class ReportHistoryService
     /**
      * Everything for the period, before paging.
      *
-     * @param  array{kind?: string, method?: ?string, staff?: ?string}  $filters
+     * @param  array{kind?: string, method?: ?string, staff?: ?string, hidden?: bool}  $filters
      * @return array{from: string, to: string, rows: list<array<string, mixed>>, all: list<array<string, mixed>>, summary: array<string, mixed>, days: list<array<string, mixed>>, staff: list<array{id: string, name: string}>}
      */
     public function build(Business $business, string $from, string $to, array $filters = []): array
@@ -70,7 +75,18 @@ class ReportHistoryService
             ->where('type', KhataEntry::PAYMENT)
             ->where('created_at', '>=', $start)->where('created_at', '<', $end)
             ->get();
+        // Every khata payment's drawer line stays out (shown as the payment), hidden or not.
         $khataMovementIds = $khata->pluck('cash_movement_id')->filter()->all();
+
+        // Hidden entries: out of the normal view, the only thing in the hidden one.
+        $onlyHidden = (bool) ($filters['hidden'] ?? false);
+        $hidden = HiddenReportEntry::where('business_id', $business->id)->get(['entry_type', 'entry_id'])
+            ->groupBy('entry_type')->map(fn ($g) => array_flip($g->pluck('entry_id')->all()));
+        $keep = fn (string $type) => fn ($m) => isset($hidden[$type][$m->id]) === $onlyHidden;
+        $paid = $paid->filter($keep(HiddenReportEntry::ORDER))->values();
+        $cancelled = $cancelled->filter($keep(HiddenReportEntry::ORDER))->values();
+        $movements = $movements->filter($keep(HiddenReportEntry::CASH))->values();
+        $khata = $khata->filter($keep(HiddenReportEntry::KHATA))->values();
 
         $userIds = collect()
             ->merge($paid->pluck('paid_by'))->merge($paid->pluck('created_by'))
@@ -103,6 +119,7 @@ class ReportHistoryService
             foreach ($parts as $method => $amount) {
                 $rows[] = [
                     'id' => $o->uuid.':'.$method,
+                    'hideId' => 'order:'.$o->uuid,
                     'orderId' => $o->uuid,
                     'at' => $o->paid_at,
                     'kind' => 'sale',
@@ -123,6 +140,7 @@ class ReportHistoryService
             }
             $rows[] = [
                 'id' => $m->uuid,
+                'hideId' => 'cash:'.$m->uuid,
                 'orderId' => null,
                 'at' => $m->created_at,
                 'kind' => $m->type === 'out' ? 'cash_out' : 'cash_in',
@@ -142,6 +160,7 @@ class ReportHistoryService
             };
             $rows[] = [
                 'id' => $k->uuid,
+                'hideId' => 'khata:'.$k->uuid,
                 'orderId' => null,
                 'at' => $k->created_at,
                 'kind' => 'khata',
@@ -158,6 +177,7 @@ class ReportHistoryService
         foreach ($cancelled as $o) {
             $rows[] = [
                 'id' => $o->uuid.':cancelled',
+                'hideId' => 'order:'.$o->uuid,
                 'orderId' => $o->uuid,
                 'at' => $o->cancelled_at,
                 'kind' => 'cancelled',
@@ -368,6 +388,52 @@ class ReportHistoryService
         $data['days'] = array_map(fn ($d) => array_intersect_key($d, array_flip($keep)), $data['days']);
 
         return $data;
+    }
+
+    /**
+     * Hide entries ("order:{uuid}", "cash:{uuid}", "khata:{uuid}") of this
+     * shop, or show them again. Returns how many changed.
+     *
+     * @param  list<string>  $ids
+     */
+    public function setHidden(Business $business, array $ids, bool $hide, ?User $by): int
+    {
+        $wanted = ['order' => [], 'cash' => [], 'khata' => []];
+        foreach ($ids as $id) {
+            [$type, $uuid] = array_pad(explode(':', (string) $id, 2), 2, '');
+            if (isset($wanted[$type]) && $uuid !== '') {
+                $wanted[$type][] = $uuid;
+            }
+        }
+        $found = [
+            HiddenReportEntry::ORDER => $business->orders()->whereIn('uuid', $wanted['order'])->pluck('id')->all(),
+            HiddenReportEntry::CASH => CashMovement::where('business_id', $business->id)->whereIn('uuid', $wanted['cash'])->pluck('id')->all(),
+            HiddenReportEntry::KHATA => KhataEntry::where('business_id', $business->id)->whereIn('uuid', $wanted['khata'])->pluck('id')->all(),
+        ];
+
+        $changed = 0;
+        foreach ($found as $type => $entryIds) {
+            foreach ($entryIds as $entryId) {
+                if ($hide) {
+                    $row = HiddenReportEntry::firstOrCreate(
+                        ['entry_type' => $type, 'entry_id' => $entryId],
+                        ['business_id' => $business->id, 'hidden_by' => $by?->id],
+                    );
+                    $changed += $row->wasRecentlyCreated ? 1 : 0;
+                } else {
+                    $changed += HiddenReportEntry::where('business_id', $business->id)
+                        ->where('entry_type', $type)->where('entry_id', $entryId)->delete();
+                }
+            }
+        }
+
+        return $changed;
+    }
+
+    /** How many entries this shop has hidden, all time. */
+    public function hiddenCount(Business $business): int
+    {
+        return HiddenReportEntry::where('business_id', $business->id)->count();
     }
 
     // ---- Files -------------------------------------------------------------

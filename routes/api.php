@@ -18,6 +18,7 @@ use App\Http\Controllers\Api\V1\Admin\ModuleUsageController;
 use App\Http\Controllers\Api\V1\Admin\OfferController as AdminOfferController;
 use App\Http\Controllers\Api\V1\Admin\OrderController as AdminOrderController;
 use App\Http\Controllers\Api\V1\Admin\PaymentController as AdminPaymentController;
+use App\Http\Controllers\Api\V1\Admin\ListeePaySettlementController;
 use App\Http\Controllers\Api\V1\Admin\PayoutController;
 use App\Http\Controllers\Api\V1\Admin\PlanController as AdminPlanController;
 use App\Http\Controllers\Api\V1\Admin\ReportController;
@@ -67,6 +68,7 @@ use App\Http\Controllers\Api\V1\Business\QrController;
 use App\Http\Controllers\Api\V1\Business\RawMaterialController;
 use App\Http\Controllers\Api\V1\Business\RedemptionController;
 use App\Http\Controllers\Api\V1\Business\ReelController;
+use App\Http\Controllers\Api\V1\Business\ListeePayController;
 use App\Http\Controllers\Api\V1\Business\ReportHistoryController;
 use App\Http\Controllers\Api\V1\Business\ReviewController as OwnerReviewController;
 use App\Http\Controllers\Api\V1\Business\RewardController;
@@ -145,6 +147,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     Route::get('pay/{uuid}/bill', [BillPayController::class, 'pdf'])->middleware('throttle:120,1')->name('bill.pdf');
     // A shop's report file (PDF / Excel); the sealed link is the key, for 15 minutes.
     Route::get('reports/download', [ReportHistoryController::class, 'download'])->middleware('throttle:30,1')->name('reports.download');
+    Route::get('listee-pay/download', [ListeePayController::class, 'download'])->middleware('throttle:30,1')->name('listee-pay.download');
     // WhatsApp recharge opened from the vendor app: Razorpay Checkout for one order, no sign-in.
     Route::get('recharge/{uuid}', [WhatsAppRechargeController::class, 'show'])->middleware('throttle:30,1')->name('whatsapp-recharge.show');
     Route::post('recharge/{uuid}/verify', [WhatsAppRechargeController::class, 'verify'])->middleware('throttle:20,1')->name('whatsapp-recharge.verify');
@@ -673,6 +676,9 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             // Reports & history: every money entry with filters, day by day, PDF / Excel.
             Route::get('reports/history', [ReportHistoryController::class, 'history'])->name('reports.history');
             Route::post('reports/export', [ReportHistoryController::class, 'export'])->middleware('throttle:20,1')->name('reports.export');
+            Route::post('reports/hide', [ReportHistoryController::class, 'hide'])->middleware('throttle:60,1')->name('reports.hide');
+            Route::get('listee-pay', [ListeePayController::class, 'index'])->name('listee-pay.index');
+            Route::post('listee-pay/export', [ListeePayController::class, 'export'])->middleware('throttle:20,1')->name('listee-pay.export');
             Route::get('day-close', [DayReportController::class, 'index'])->name('day-close.index');
             Route::post('day-close', [DayReportController::class, 'close'])->name('day-close.store');
             Route::post('cash-movements', [DayReportController::class, 'storeMovement'])->name('cash-movements.store');
@@ -843,6 +849,9 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
 
             // WhatsApp through Meta's Cloud API: connection, wallet, templates, automatic messages, message log.
             // Shop payouts (Razorpay Route).
+            // Listee Pay settlements: mark shops' online money as sent to their bank.
+            Route::get('listee-pay', [ListeePaySettlementController::class, 'index'])->name('listee-pay.index');
+            Route::post('listee-pay/settle', [ListeePaySettlementController::class, 'settle'])->name('listee-pay.settle');
             Route::prefix('payouts')->name('payouts.')->controller(PayoutController::class)->group(function (): void {
                 Route::get('/', 'index')->name('index');
                 Route::put('settings', 'settings')->name('settings');

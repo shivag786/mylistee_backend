@@ -131,7 +131,7 @@ class OwnerTodayService
                 'status' => $status($o),
                 'at' => $o->placed_at?->toIso8601String(),
                 'service' => $o->serviceLabel(),
-                'table' => $o->diningTable?->label,
+                'table' => $o->tableName(),
                 'source' => $o->source === 'counter' ? 'counter' : ($o->table_id ? 'table_qr' : ($o->source === 'online' ? 'link' : 'app')),
                 'customer' => $o->customer_label ?? $o->customer?->name,
                 'by' => $o->creator?->name,

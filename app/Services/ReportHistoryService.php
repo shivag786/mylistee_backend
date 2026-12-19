@@ -514,7 +514,7 @@ class ReportHistoryService
         $service = $o->service_type instanceof ServiceType ? $o->service_type : ServiceType::tryFrom((string) $o->service_type);
 
         return collect([
-            $o->diningTable?->label ? 'Table '.$o->diningTable->label : $service?->label(),
+            $o->diningTable?->label ? 'Table '.$o->tableName() : $service?->label(),
             $o->customer_label,
             $o->source === 'counter' ? null : 'App order',
         ])->filter()->join(' · ');

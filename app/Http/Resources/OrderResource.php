@@ -44,7 +44,11 @@ class OrderResource extends JsonResource
                 'label' => PaymentMethod::tryFrom((string) $p['method'])?->label() ?? $p['method'],
                 'amount' => (float) $p['amount'],
             ], $this->payment_split) : null,
-            'tableLabel' => $this->diningTable?->label,
+            // The table with this bill's letter (T5-A) — what KOTs, bills and cards show.
+            'tableLabel' => $this->tableName(),
+            // The table alone (T5), to match it against the shop's tables.
+            'tableBase' => $this->diningTable?->label,
+            'tableBill' => $this->table_bill,
             'serviceAddress' => $this->service_address,
             'deliveryPhone' => $this->delivery_phone,
             // A number to send the bill to on WhatsApp: the customer's account or the counter mobile.

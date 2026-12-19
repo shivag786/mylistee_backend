@@ -49,7 +49,7 @@ class TableController extends Controller
             ->whereIn('status', [OrderStatus::Placed->value, OrderStatus::Confirmed->value])
             ->where('placed_at', '>=', now()->subHours(12))
             ->orderBy('placed_at')
-            ->get(['id', 'uuid', 'token', 'table_id', 'total', 'placed_at'])
+            ->get(['id', 'uuid', 'token', 'table_id', 'table_bill', 'total', 'placed_at'])
             ->groupBy('table_id');
 
         $tz = (string) config('app.business_timezone', 'Asia/Kolkata');
@@ -82,6 +82,15 @@ class TableController extends Controller
                     'token' => $orders->last()->token,
                     'amount' => round((float) $orders->sum('total'), 2),
                     'since' => $orders->first()->placed_at?->toIso8601String(),
+                    // Each open bill on the table (T5-A, T5-B…) and the letter a new one gets.
+                    'bills' => $orders->map(fn ($o) => [
+                        'id' => $o->uuid,
+                        'token' => $o->token,
+                        'bill' => $o->table_bill,
+                        'amount' => round((float) $o->total, 2),
+                        'since' => $o->placed_at?->toIso8601String(),
+                    ])->values(),
+                    'nextBill' => self::nextLetter($orders->pluck('table_bill')->filter()->all()),
                     'bookingId' => $seated?->uuid,
                     'name' => $seated?->name,
                 ];
@@ -190,5 +199,17 @@ class TableController extends Controller
     private function find(Request $request, string $uuid): ?BusinessTable
     {
         return $this->business($request)->tables()->where('uuid', $uuid)->first();
+    }
+
+    /** The first letter not in $used: A, B, C… (same rule as Order::nextTableBill). */
+    private static function nextLetter(array $used): string
+    {
+        foreach (range('A', 'Z') as $letter) {
+            if (! in_array($letter, $used, true)) {
+                return $letter;
+            }
+        }
+
+        return (string) (27 + count(array_filter($used, 'is_numeric')));
     }
 }

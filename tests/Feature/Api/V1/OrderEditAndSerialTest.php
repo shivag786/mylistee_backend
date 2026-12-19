@@ -81,11 +81,11 @@ class OrderEditAndSerialTest extends TestCase
             'items' => [['type' => 'product', 'id' => $product->uuid]],
             'serviceType' => 'dine_in',
             'table' => $t1,
-        ])->assertJsonPath('data.tableLabel', 'T1')->json('data.id');
+        ])->assertJsonPath('data.tableLabel', 'T1-A')->json('data.id');
 
         $this->as($owner)->patchJson("/api/v1/business/orders/{$id}", ['table' => $t2])
             ->assertOk()
-            ->assertJsonPath('data.tableLabel', 'T2');
+            ->assertJsonPath('data.tableLabel', 'T2-A');
 
         $this->assertDatabaseHas('notifications', ['user_id' => $customer->id, 'title' => 'Order updated']);
     }

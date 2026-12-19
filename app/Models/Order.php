@@ -39,6 +39,7 @@ class Order extends Model
         'business_id',
         'customer_id',
         'table_id',
+        'table_bill',
         'status',
         'service_type',
         'payment_method',
@@ -189,6 +190,58 @@ class Order extends Model
                 $order->uuid = (string) Str::uuid();
             }
         });
+
+        // Every bill on a table carries its letter (T5-A, T5-B…), set when the
+        // bill lands on the table — at creation or when moved to another one.
+        static::saving(function (Order $order): void {
+            if ($order->table_id === null) {
+                $order->table_bill = null;
+            } elseif ($order->isDirty('table_id') || $order->table_bill === null) {
+                $order->table_bill = $order->nextTableBill();
+            }
+        });
+    }
+
+    /** Statuses of a bill still sitting on its table. */
+    public const TABLE_OPEN = ['placed', 'confirmed'];
+
+    /**
+     * The first letter not used by another open bill on this order's table
+     * (same 12-hour window the live floor uses): A, B, C… then 27, 28…
+     */
+    public function nextTableBill(): string
+    {
+        $used = static::query()
+            ->where('table_id', $this->table_id)
+            ->whereIn('status', self::TABLE_OPEN)
+            ->where('placed_at', '>=', now()->subHours(12))
+            ->when($this->exists, fn ($q) => $q->whereKeyNot($this->getKey()))
+            ->whereNotNull('table_bill')
+            ->pluck('table_bill')
+            ->all();
+
+        foreach (range('A', 'Z') as $letter) {
+            if (! in_array($letter, $used, true)) {
+                return $letter;
+            }
+        }
+        $n = 27;
+        while (in_array((string) $n, $used, true)) {
+            $n++;
+        }
+
+        return (string) $n;
+    }
+
+    /** "T5" → "T5-A": the table's name with this bill's letter. */
+    public function tableName(): ?string
+    {
+        $label = $this->diningTable?->label;
+        if ($label === null) {
+            return null;
+        }
+
+        return $this->table_bill ? "{$label}-{$this->table_bill}" : $label;
     }
 
     /** @return BelongsTo<Business, $this> */

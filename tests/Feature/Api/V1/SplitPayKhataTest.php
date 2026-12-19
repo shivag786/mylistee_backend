@@ -204,7 +204,7 @@ class SplitPayKhataTest extends TestCase
         $this->as($owner)->postJson("/api/v1/business/orders/{$b}/merge", ['into' => $b])->assertStatus(422);
         $this->as($owner)->postJson("/api/v1/business/orders/{$b}/merge", ['into' => $a])->assertOk()
             ->assertJsonPath('data.total', 280)
-            ->assertJsonPath('data.tableLabel', 'T1')
+            ->assertJsonPath('data.tableLabel', 'T1-A')
             ->assertJsonCount(2, 'data.items');
 
         $merged = Order::where('uuid', $b)->first();
@@ -240,7 +240,8 @@ class SplitPayKhataTest extends TestCase
         $split = $this->as($owner)->postJson("/api/v1/business/orders/{$id}/split", ['items' => [$paneerLine => 1, $dosaLine => 1]])->assertOk()->json('data');
         $this->assertEquals(200, $split['order']['total']);
         $this->assertEquals(180, $split['newOrder']['total']);
-        $this->assertSame('T1', $split['newOrder']['tableLabel']);
+        // The part that leaves is the table's second bill.
+        $this->assertSame('T1-B', $split['newOrder']['tableLabel']);
         // The waiter still owns both parts.
         $this->assertSame('Waiter Ravi', $split['newOrder']['createdBy']);
 
@@ -265,7 +266,7 @@ class SplitPayKhataTest extends TestCase
 
         $note = $waiter->appNotifications()->latest('id')->first();
         $this->assertNotNull($note);
-        $this->assertSame('🍽️ Food ready · Table 4', $note->title);
+        $this->assertSame('🍽️ Food ready · Table 4-A', $note->title);
         $this->assertSame('ready', $note->data['kind']);
         // Only the waiter: not the chef who pressed Ready, not the owner.
         $this->assertSame(0, $chef->appNotifications()->where('title', 'like', '%Food ready%')->count());
@@ -275,5 +276,24 @@ class SplitPayKhataTest extends TestCase
         $own = $this->order($owner, [['type' => 'product', 'id' => $paneer->uuid, 'quantity' => 1]])->json('data.id');
         $this->as($chef)->patchJson("/api/v1/business/orders/{$own}/kitchen", ['status' => 'ready'])->assertOk();
         $this->assertSame(1, $waiter->appNotifications()->where('title', 'like', '%Food ready%')->count());
+    }
+
+    public function test_people_sharing_a_table_get_their_own_lettered_bills(): void
+    {
+        [$owner, $business, $paneer, $dosa] = $this->shop();
+        $t5 = $this->table($owner, 'T5');
+        $line = [['type' => 'product', 'id' => $dosa->uuid, 'quantity' => 1]];
+
+        $a = $this->order($owner, $line, ['serviceType' => 'dine_in', 'table' => $t5])->assertJsonPath('data.tableLabel', 'T5-A')->json('data.id');
+        $this->order($owner, $line, ['serviceType' => 'dine_in', 'table' => $t5])->assertJsonPath('data.tableLabel', 'T5-B')->assertJsonPath('data.tableBill', 'B');
+
+        // The live floor lists both bills and the letter the next one gets.
+        $live = collect($this->as($owner)->getJson('/api/v1/business/tables/live')->json('data.tables'))->firstWhere('label', 'T5');
+        $this->assertSame(['A', 'B'], array_column($live['live']['bills'], 'bill'));
+        $this->assertSame('C', $live['live']['nextBill']);
+
+        // A paid, the letter comes back for the next party.
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$a}/status", ['status' => 'paid', 'payment_method' => 'cod'])->assertOk();
+        $this->order($owner, $line, ['serviceType' => 'dine_in', 'table' => $t5])->assertJsonPath('data.tableLabel', 'T5-A');
     }
 }

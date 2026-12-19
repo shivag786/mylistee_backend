@@ -103,7 +103,8 @@ class ServiceModeTest extends TestCase
             'table' => $tableId,
         ])->assertCreated()
             ->assertJsonPath('data.serviceType', 'dine_in')
-            ->assertJsonPath('data.tableLabel', 'T1')
+            ->assertJsonPath('data.tableLabel', 'T1-A')
+            ->assertJsonPath('data.tableBase', 'T1')
             ->assertJsonPath('data.serviceLabel', 'T1');
     }
 

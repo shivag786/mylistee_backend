@@ -555,7 +555,7 @@ class OrderService
         }
         if (($tableChanged || $itemsChanged) && $order->customer && ! $byCustomer) {
             $what = collect([
-                $tableChanged ? ($order->diningTable ? "now at table {$order->diningTable->label}" : 'table removed') : null,
+                $tableChanged ? ($order->diningTable ? "now at table {$order->tableName()}" : 'table removed') : null,
                 $itemsChanged ? 'items changed, new total Rs '.(float) $order->total : null,
             ])->filter()->join(' · ');
             $this->notifications->notify(
@@ -1067,7 +1067,7 @@ class OrderService
             return;
         }
         $order->loadMissing(['diningTable', 'items']);
-        $where = $order->diningTable ? "Table {$order->diningTable->label}" : $order->serviceLabel();
+        $where = $order->diningTable ? "Table {$order->tableName()}" : $order->serviceLabel();
         $dishes = $order->items->take(4)->map(fn ($i) => "{$i->quantity}× {$i->name}")->join(', ');
         if ($order->items->count() > 4) {
             $dishes .= '…';

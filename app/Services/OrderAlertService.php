@@ -79,7 +79,7 @@ class OrderAlertService
             ->filter(fn ($c) => (int) $c['quantity'] > 0)
             ->map(fn ($c) => "{$c['quantity']}× {$c['name']}")
             ->join(', ');
-        $where = $order->diningTable ? "Table {$order->diningTable->label}" : $order->serviceLabel();
+        $where = $order->diningTable ? "Table {$order->tableName()}" : $order->serviceLabel();
         $body = trim(($what !== '' ? $what : 'More items').' · '.$where.' · +₹'.rtrim(rtrim(number_format($added, 2, '.', ''), '0'), '.').' to collect');
 
         DB::afterCommit(function () use ($people, $order, $body): void {
@@ -120,7 +120,7 @@ class OrderAlertService
 
         // "Home delivery · ₹340 · 3 items · Priya"
         $summary = implode(' · ', array_filter([
-            $type === ServiceType::Delivery ? 'Home delivery' : ($order->diningTable ? "Table {$order->diningTable->label}" : $order->serviceLabel()),
+            $type === ServiceType::Delivery ? 'Home delivery' : ($order->diningTable ? "Table {$order->tableName()}" : $order->serviceLabel()),
             '₹'.rtrim(rtrim(number_format((float) $order->total, 2, '.', ''), '0'), '.'),
             $items === 1 ? '1 item' : "{$items} items",
             $customer !== '' ? $customer : null,

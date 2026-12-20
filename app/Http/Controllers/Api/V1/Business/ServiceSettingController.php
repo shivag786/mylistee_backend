@@ -52,6 +52,7 @@ class ServiceSettingController extends Controller
             'showCountdown' => ['sometimes', 'boolean'],
             'pickupLater' => ['sometimes', 'boolean'],
             'lateRing' => ['sometimes', 'boolean'],
+            'shopTimer' => ['sometimes', 'boolean'],
         ], [
             'partialPercent.min' => 'The advance must be at least '.BusinessServiceSetting::PARTIAL_MIN.'%.',
             'partialPercent.max' => 'Above '.BusinessServiceSetting::PARTIAL_MAX.'% it is a full payment - choose Full instead.',
@@ -65,7 +66,7 @@ class ServiceSettingController extends Controller
             $validated['paymentMode'] ?? null,
             isset($validated['partialPercent']) ? (int) $validated['partialPercent'] : null,
             isset($validated['codEnabled']) ? (bool) $validated['codEnabled'] : null,
-            array_intersect_key($validated, array_flip(['layout', 'prepMinutes', 'showCountdown', 'pickupLater', 'lateRing'])),
+            array_intersect_key($validated, array_flip(['layout', 'prepMinutes', 'showCountdown', 'pickupLater', 'lateRing', 'shopTimer'])),
         );
 
         return ApiResponse::success(new BusinessServiceSettingResource($setting), 'Service settings saved.');

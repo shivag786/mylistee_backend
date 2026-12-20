@@ -76,6 +76,7 @@ class ServiceSettingService
             'show_countdown' => $preorder['showCountdown'] ?? null,
             'pickup_later' => $preorder['pickupLater'] ?? null,
             'late_ring' => $preorder['lateRing'] ?? null,
+            'shop_timer' => $preorder['shopTimer'] ?? null,
         ], fn ($v) => $v !== null);
 
         // Payment fields are optional so an older client that only knows about

@@ -75,6 +75,19 @@ class PreorderTimerTest extends TestCase
         ])->assertCreated()->json('data.id');
     }
 
+    public function test_the_orders_page_timer_is_off_until_the_shop_turns_it_on(): void
+    {
+        [$owner] = $this->shop();
+        $this->as($owner)->getJson('/api/v1/business/service-settings')->assertOk()->assertJsonPath('data.shopTimer', false);
+        $this->settings($owner, ['shopTimer' => true]);
+        $this->as($owner)->getJson('/api/v1/business/service-settings')->assertJsonPath('data.shopTimer', true);
+        // Saving other things leaves it alone.
+        $this->settings($owner, ['prepMinutes' => 20]);
+        $this->as($owner)->getJson('/api/v1/business/service-settings')->assertJsonPath('data.shopTimer', true);
+        $this->settings($owner, ['shopTimer' => false]);
+        $this->as($owner)->getJson('/api/v1/business/service-settings')->assertJsonPath('data.shopTimer', false);
+    }
+
     public function test_a_stall_has_no_tables_dine_in_or_booking(): void
     {
         [$owner, $business, $product] = $this->shop();

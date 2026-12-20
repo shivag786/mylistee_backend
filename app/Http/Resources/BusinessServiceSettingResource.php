@@ -31,6 +31,8 @@ class BusinessServiceSettingResource extends JsonResource
             'showCountdown' => (bool) ($this->show_countdown ?? true),
             'pickupLater' => (bool) ($this->pickup_later ?? true),
             'lateRing' => (bool) ($this->late_ring ?? true),
+            // The timer on the shop's own Orders page (customers' countdown is separate).
+            'shopTimer' => (bool) ($this->shop_timer ?? false),
         ];
     }
 }

@@ -48,6 +48,7 @@ class BusinessServiceSetting extends Model
         'show_countdown',
         'pickup_later',
         'late_ring',
+        'shop_timer',
         'upsell',
         'wait_items',
     ];
@@ -66,6 +67,7 @@ class BusinessServiceSetting extends Model
             'show_countdown' => 'boolean',
             'pickup_later' => 'boolean',
             'late_ring' => 'boolean',
+            'shop_timer' => 'boolean',
             'upsell' => 'array',
             'wait_items' => 'array',
         ];

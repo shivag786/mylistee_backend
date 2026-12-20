@@ -150,6 +150,8 @@ class OrderResource extends JsonResource
             // KOTs sent for this bill, and food taken off after the kitchen had
             // it: shown struck out, never in the total.
             'kotCount' => (int) ($this->kot_count ?? 1),
+            // The shop's own word for this party at the table ("Seat 2").
+            'tableTag' => $this->table_tag,
             'cancelledItems' => array_values($this->cancelled_items ?? []),
             'placedAt' => $this->placed_at?->toIso8601String(),
             'confirmedAt' => $this->confirmed_at?->toIso8601String(),

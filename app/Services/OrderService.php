@@ -534,6 +534,10 @@ class OrderService
                 }
                 $order->delivery_phone = $phone;
             }
+            if (array_key_exists('tableTag', $changes)) {
+                $tag = trim((string) $changes['tableTag']);
+                $order->table_tag = $tag !== '' ? mb_substr($tag, 0, 30) : null;
+            }
             $customerChanged = $order->isDirty('customer_label') || $order->isDirty('delivery_phone');
 
             // A discount at the counter: set, changed, or taken off (value 0).

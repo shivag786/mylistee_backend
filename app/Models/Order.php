@@ -38,6 +38,7 @@ class Order extends Model
         'kitchen_updated_at',
         'bill_printed_at',
         'kot_count',
+        'table_tag',
         'cancelled_items',
         'business_id',
         'customer_id',

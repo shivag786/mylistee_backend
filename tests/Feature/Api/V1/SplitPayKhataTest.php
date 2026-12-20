@@ -365,4 +365,21 @@ class SplitPayKhataTest extends TestCase
             $this->assertGreaterThan(0, $c['quantity']);
         }
     }
+
+    public function test_a_party_at_a_shared_table_gets_a_label_and_the_board_shows_who(): void
+    {
+        [$owner, $business, $paneer, $dosa] = $this->shop();
+        $t9 = $this->table($owner, 'T9');
+        $line = [['type' => 'product', 'id' => $dosa->uuid, 'quantity' => 1]];
+        $id = $this->order($owner, $line, ['serviceType' => 'dine_in', 'table' => $t9, 'tableTag' => 'Seat 2', 'customerName' => 'Asha'])
+            ->assertJsonPath('data.tableTag', 'Seat 2')->json('data.id');
+
+        $bill = collect($this->as($owner)->getJson('/api/v1/business/tables/live')->json('data.tables'))->firstWhere('label', 'T9')['live']['bills'][0];
+        $this->assertSame('Asha', $bill['name']);
+        $this->assertSame('Seat 2', $bill['tag']);
+        $this->assertFalse($bill['printed']);
+
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$id}", ['tableTag' => 'Window'])->assertOk()->assertJsonPath('data.tableTag', 'Window');
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$id}", ['tableTag' => ''])->assertOk()->assertJsonPath('data.tableTag', null);
+    }
 }

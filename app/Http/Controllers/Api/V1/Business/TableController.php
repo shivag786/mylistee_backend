@@ -49,7 +49,8 @@ class TableController extends Controller
             ->whereIn('status', [OrderStatus::Placed->value, OrderStatus::Confirmed->value])
             ->where('placed_at', '>=', now()->subHours(12))
             ->orderBy('placed_at')
-            ->get(['id', 'uuid', 'token', 'table_id', 'table_bill', 'total', 'placed_at', 'kitchen_status', 'bill_printed_at'])
+            ->with('customer:id,name')
+            ->get(['id', 'uuid', 'token', 'table_id', 'table_bill', 'table_tag', 'customer_id', 'customer_label', 'delivery_phone', 'total', 'placed_at', 'kitchen_status', 'bill_printed_at'])
             ->groupBy('table_id');
 
         $tz = (string) config('app.business_timezone', 'Asia/Kolkata');
@@ -90,6 +91,11 @@ class TableController extends Controller
                         'amount' => round((float) $o->total, 2),
                         'since' => $o->placed_at?->toIso8601String(),
                         'stage' => self::billStage($o),
+                        // Who is on it, the shop's label ("Seat 2"), and whether the bill is out.
+                        'name' => $o->customer_label ?: $o->customer?->name,
+                        'phone' => $o->delivery_phone,
+                        'tag' => $o->table_tag,
+                        'printed' => $o->bill_printed_at !== null,
                     ])->values(),
                     // kot: food still with the kitchen · printed: every bill handed
                     // over, waiting for the money · running: eating.

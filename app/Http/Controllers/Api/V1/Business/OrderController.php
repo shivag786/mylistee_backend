@@ -212,6 +212,7 @@ class OrderController extends Controller
             'serviceAddress' => ['nullable', 'string', 'max:500'],
             'note' => ['nullable', 'string', 'max:300'],
             'customerName' => ['nullable', 'string', 'max:80'],
+            'tableTag' => ['nullable', 'string', 'max:30'],
             'paid' => ['nullable', Rule::in(PaymentMethod::values())],
             // Paid in parts: [{method, amount}], one part may leave out the amount ("the rest").
             ...self::paymentRules(),
@@ -244,6 +245,9 @@ class OrderController extends Controller
             $validated['discount'] ?? null,
             $validated['payments'] ?? null,
         );
+        if (filled($validated['tableTag'] ?? null) && $order->table_id !== null) {
+            $order->forceFill(['table_tag' => trim((string) $validated['tableTag'])])->saveQuietly();
+        }
 
         return ApiResponse::success(
             new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name', 'latestWhatsApp'])),
@@ -286,9 +290,11 @@ class OrderController extends Controller
             // The customer at the counter: name and mobile (empty clears).
             'customerName' => ['sometimes', 'nullable', 'string', 'max:80'],
             'customerPhone' => ['sometimes', 'nullable', 'string', 'max:20'],
+            // "Seat 2": the shop's label for this party at the table (empty clears).
+            'tableTag' => ['sometimes', 'nullable', 'string', 'max:30'],
         ]);
         $user = $request->user();
-        $editsOrder = array_intersect_key($validated, array_flip(['table', 'quantities', 'add', 'customerName', 'customerPhone'])) !== [];
+        $editsOrder = array_intersect_key($validated, array_flip(['table', 'quantities', 'add', 'customerName', 'customerPhone', 'tableTag'])) !== [];
         if ($editsOrder && ! $user->canAtShop('take_orders') && ! $user->canAtShop('cancel_orders')) {
             return ApiResponse::error('You are not allowed to change orders. Please ask the owner.', status: 403);
         }

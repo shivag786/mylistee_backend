@@ -15,6 +15,7 @@ use App\Services\WhatsApp\WhatsAppWalletService;
 use Database\Seeders\PlanSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -33,6 +34,9 @@ class OrderWhatsAppTest extends TestCase
 
     private const KEY_SECRET = 'rzp_secret_test';
 
+    /** The amount of the last Razorpay order the fake made. */
+    private int $rzpAmount = 0;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -45,7 +49,12 @@ class OrderWhatsAppTest extends TestCase
                 return Http::response(['messages' => [['id' => 'wamid.'.Str::random(8)]]]);
             }
             if (str_ends_with($r->url(), '/v1/orders')) {
+                $this->rzpAmount = (int) $r['amount'];
+
                 return Http::response(['id' => 'order_C1', 'receipt' => 'r', 'amount' => $r['amount']]);
+            }
+            if (str_ends_with($r->url(), '/v1/payments/pay_C1')) {
+                return Http::response(['id' => 'pay_C1', 'order_id' => 'order_C1', 'amount' => $this->rzpAmount, 'status' => 'captured', 'method' => 'upi']);
             }
 
             return Http::response([], 404);
@@ -99,7 +108,8 @@ class OrderWhatsAppTest extends TestCase
             'name' => 'Sweet Bakes', 'whatsapp' => '9822222222', 'whatsapp_balance' => 10,
         ]);
         $this->as($owner)->putJson('/api/v1/business/cakes/settings', array_merge([
-            'enabled' => true, 'advanceMode' => 'half', 'delivery' => true, 'deliveryFee' => 40,
+            // The shop sends each price (quote), so the order waits for it; pay-now orders have their own test.
+            'enabled' => true, 'advanceMode' => 'half', 'delivery' => true, 'deliveryFee' => 40, 'priceMode' => 'quote',
         ], $cake))->assertOk();
 
         return [$owner, $business->fresh(), $category];
@@ -183,6 +193,48 @@ class OrderWhatsAppTest extends TestCase
         $category = BusinessCategory::factory()->create();
         $this->as($admin)->patchJson("/api/v1/admin/categories/{$category->uuid}/visibility", ['whatsapp_orders' => true])
             ->assertOk()->assertJsonPath('data.whatsappOrders', true);
+    }
+
+    public function test_pay_now_order_skips_the_price_step_and_both_get_whatsapp_once_paid(): void
+    {
+        // Auto prices + half advance through Listee Pay: the customer pays straight away.
+        [$owner, $business] = $this->shop(true, ['priceMode' => 'auto']);
+        // Both switches off — a payment still goes to both on WhatsApp.
+        $this->as($owner)->putJson('/api/v1/business/payment-message', ['orderAlerts' => false, 'customerUpdates' => false])->assertOk();
+        $customer = User::factory()->create(['phone' => '9876543210']);
+        $this->getJson("/api/v1/businesses/{$business->slug}/cakes")->assertOk()->assertJsonPath('data.payNow', true);
+
+        $res = $this->as($customer)->post("/api/v1/businesses/{$business->slug}/cake-orders", [
+            'flavour' => 'Chocolate', 'weight' => 1, 'style' => 'Semi-fondant', 'shape' => 'Round',
+            'date' => '2026-12-03', 'slot' => '16:00-18:00', 'fulfilment' => 'pickup', 'name' => 'Asha', 'phone' => '9876543210',
+        ], ['Accept' => 'application/json'])->assertCreated();
+        // 600 + semi-fondant 150 = 750 → ₹375 advance due now, no shop price needed.
+        $res->assertJsonPath('data.status', 'accepted')->assertJsonPath('data.advanceStatus', 'due')
+            ->assertJsonPath('data.advanceAmount', 375)->assertJsonPath('data.payOnline', true);
+        $id = $res->json('data.id');
+        $this->assertSame(0, WhatsAppMessage::count(), 'nothing on WhatsApp before the money is in');
+
+        $this->as($customer)->postJson("/api/v1/cake-orders/{$id}/pay")->assertOk();
+        $this->as($customer)->postJson("/api/v1/cake-orders/{$id}/verify", [
+            'razorpayOrderId' => 'order_C1',
+            'razorpayPaymentId' => 'pay_C1',
+            'razorpaySignature' => hash_hmac('sha256', 'order_C1|pay_C1', self::KEY_SECRET),
+        ])->assertOk()->assertJsonPath('data.status', 'confirmed');
+
+        $this->assertCount(1, $this->sent('shop_order_alert'));
+        $this->assertCount(1, $this->sent('order_update_customer'));
+        $this->assertStringContainsString('advance', (string) $this->last('shop_order_alert')->body);
+    }
+
+    public function test_own_photo_cake_still_waits_for_the_shop_price(): void
+    {
+        [, $business] = $this->shop(true, ['priceMode' => 'auto']);
+        $id = $this->as(User::factory()->create())->post("/api/v1/businesses/{$business->slug}/cake-orders", [
+            'designId' => '', 'flavour' => 'Chocolate', 'weight' => 1, 'date' => '2026-12-03', 'slot' => '16:00-18:00',
+            'fulfilment' => 'pickup', 'name' => 'Asha', 'phone' => '9876543210',
+            'photos' => [UploadedFile::fake()->image('mine.jpg', 800, 800)],
+        ], ['Accept' => 'application/json'])->assertCreated()->assertJsonPath('data.status', 'requested')->json('data.id');
+        $this->assertNotNull($id);
     }
 
     public function test_no_balance_means_no_whatsapp_and_the_failed_try_is_kept(): void

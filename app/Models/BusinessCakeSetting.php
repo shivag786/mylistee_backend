@@ -117,6 +117,16 @@ class BusinessCakeSetting extends Model
     }
 
     /** @return list<float> */
+    /** "500 g" under a kilo, "1.5 kg" from a kilo up. */
+    public static function weightLabel(float $w): string
+    {
+        if ($w > 0 && $w < 1) {
+            return round($w * 1000).' g';
+        }
+
+        return rtrim(rtrim(number_format($w, 3, '.', ''), '0'), '.').' kg';
+    }
+
     public function weightList(): array
     {
         $w = array_map('floatval', $this->weights ?? self::DEFAULT_WEIGHTS);

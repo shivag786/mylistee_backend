@@ -54,11 +54,13 @@ class OrderWhatsAppService
     }
 
     /** A cake order step the shop should hear about. */
-    public function cakeToShop(CakeOrder $order, string $step, string $line): void
+    public function cakeToShop(CakeOrder $order, string $step, string $line, bool $always = false): void
     {
         $order->loadMissing(['business.owner', 'business.category']);
         $business = $order->business;
-        if ($business === null || ! $business->customCakesAvailable() || ! $this->shopOn($business)) {
+        // $always: a payment — sent even with the shop's alert switch off.
+        if ($business === null || ! $business->customCakesAvailable()
+            || ! ($always ? $business->whatsappOrdersAvailable() : $this->shopOn($business))) {
             return;
         }
         $this->toShop($business, 'shop_order_alert', $line, $this->cakeContext($order) + [
@@ -67,12 +69,13 @@ class OrderWhatsAppService
     }
 
     /** A cake order step the customer should hear about. */
-    public function cakeToCustomer(CakeOrder $order, string $step, string $line): void
+    public function cakeToCustomer(CakeOrder $order, string $step, string $line, bool $always = false): void
     {
         $order->loadMissing(['business.owner', 'business.category', 'customer:id,name,phone']);
         $business = $order->business;
+        // $always: a payment — the customer gets the order details even with updates off.
         if ($business === null || ! $business->customCakesAvailable() || ! $business->whatsappOrdersAvailable()
-            || ! $business->posSettings()->wa_customer_updates) {
+            || (! $always && ! $business->posSettings()->wa_customer_updates)) {
             return;
         }
         $phone = ShopCustomer::normalizePhone($order->phone ?: $order->customer?->phone);
@@ -128,7 +131,7 @@ class OrderWhatsAppService
         $bits = array_filter([
             $o->design_name ?: ($o->kind === 'quick' ? 'Cake from photo / note' : 'Custom cake'),
             $o->flavour,
-            $o->weight ? rtrim(rtrim(number_format((float) $o->weight, 2, '.', ''), '0'), '.').' kg' : null,
+            $o->weight ? \App\Models\BusinessCakeSetting::weightLabel((float) $o->weight) : null,
             $o->eggless ? 'eggless' : null,
             $o->message ? 'message: "'.$o->message.'"' : null,
         ]);

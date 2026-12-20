@@ -51,6 +51,8 @@ class CakeOrderController extends Controller
                 ->map(fn ($d) => $this->cakes->presentDesign($d, $s))->values() : [],
             'days' => $open ? array_map(fn ($d) => ['date' => $d['date'], 'state' => $d['state']], $this->cakes->days($business, $s)) : [],
             'onlineAdvance' => $open && $this->cakes->onlineAdvance($business),
+            // A design order is priced and paid straight away (no waiting for the shop's price).
+            'payNow' => $open && $this->cakes->instantPay($business, $s),
         ], 'Custom cakes.');
     }
 
@@ -104,7 +106,11 @@ class CakeOrderController extends Controller
             $request->header('X-Client') === 'app' ? 'app' : 'web',
         );
 
-        return ApiResponse::success($this->cakes->present($order), 'Cake order sent. The shop will reply soon.', 201);
+        return ApiResponse::success(
+            $this->cakes->present($order),
+            $order->status === 'accepted' ? 'Order saved. Pay the advance to book your cake.' : 'Cake order sent. The shop will reply soon.',
+            201,
+        );
     }
 
     /** POST /cake-orders/{uuid}/edit — change the order before the advance is paid. */

@@ -180,11 +180,11 @@ class CakeOrderService
             $fail('weight', 'Pick one of the sizes this shop makes.');
         }
         if ($design && $w < (float) $design->min_weight) {
-            $fail('weight', 'This design needs at least '.rtrim(rtrim(number_format((float) $design->min_weight, 2), '0'), '.').' kg.');
+            $fail('weight', 'This design needs at least '.BusinessCakeSetting::weightLabel((float) $design->min_weight).'.');
         }
 
-        $kg = rtrim(rtrim(number_format($w, 2), '0'), '.');
-        $lines = [['label' => "{$flavour['name']} · {$kg} kg", 'amount' => round($flavour['price'] * $w, 2)]];
+        $kg = BusinessCakeSetting::weightLabel($w);
+        $lines = [['label' => "{$flavour['name']} · {$kg}", 'amount' => round($flavour['price'] * $w, 2)]];
         if (! empty($data['eggless'])) {
             if (! $s->eggless) {
                 $fail('eggless', 'This shop does not make eggless cakes.');
@@ -343,12 +343,20 @@ class CakeOrderService
             throw ValidationException::withMessages(['message' => ["Keep the message to {$s->message_max} letters."]]);
         }
         $start = $this->checkWhen($business, $s, (string) $data['date'], (string) $data['slot'], $fulfilment, $priced['leadHours']);
+        // Pay now: the shop's own price list sets the price and it takes an
+        // advance online, so the customer pays straight away — no waiting
+        // for the shop to send a price.
+        $payNow = ! $quick && $this->instantPay($business, $s, $design !== null || count($photos) === 0)
+            && (float) $priced['estimate'] > 0;
+        $price = $payNow ? round((float) $priced['estimate']) : null;
+        $advance = $payNow ? $this->advanceFor($s, (float) $price) : 0.0;
+        $payNow = $payNow && $advance > 0;
 
         $dir = 'cakes/'.$business->id.'/orders';
         $stored = array_map(fn (UploadedFile $f) => $this->images->storeWithThumb($f, $dir), array_slice($photos, 0, 3));
         $print = $printPhoto ? $this->images->storeWithThumb($printPhoto, $dir, 1600, 400) : null;
 
-        $order = DB::transaction(function () use ($business, $customer, $data, $design, $priced, $fulfilment, $message, $start, $stored, $print, $source, $quick, $s) {
+        $order = DB::transaction(function () use ($business, $customer, $data, $design, $priced, $fulfilment, $message, $start, $stored, $print, $source, $quick, $s, $payNow, $price, $advance) {
             $number = (int) CakeOrder::where('business_id', $business->id)->lockForUpdate()->max('number');
 
             return CakeOrder::create([
@@ -382,10 +390,23 @@ class CakeOrderService
                 'breakdown' => $priced['breakdown'],
                 'estimate' => $priced['estimate'],
                 'delivery_fee' => $priced['deliveryFee'],
-                'status' => 'requested',
+                'status' => $payNow ? 'accepted' : 'requested',
+                'price' => $payNow ? $price : null,
+                'advance_amount' => $payNow ? $advance : 0,
+                'advance_status' => $payNow ? 'due' : 'none',
+                'accepted_at' => $payNow ? now() : null,
                 'source' => $source,
             ]);
         });
+
+        if ($payNow) {
+            // The shop hears (with WhatsApp) once the money is in — see announcePaid().
+            $this->alert($order, 'New cake order · '.$order->name, $this->summary($order).' · '.$this->when($order).' · '
+                .OwnerAlertService::money($order->price).' — waiting for the customer’s online payment.', 'info');
+            $this->tell($order, 'Pay to book · '.$business->name, 'Pay the '.OwnerAlertService::money($advance).' advance to book your cake.');
+
+            return $order->fresh('business');
+        }
 
         $this->alert($order, 'New cake order · '.$order->name,
             $this->summary($order).' · '.$this->when($order).' · '.($quick ? 'set your price' : OwnerAlertService::money($order->estimate)).' — accept or decline in Cake orders.', 'warning',
@@ -409,6 +430,27 @@ class CakeOrderService
         }
 
         return (bool) (app(OrderPaymentService::class)->optionsFor($business)['onlineAvailable'] ?? false);
+    }
+
+    /**
+     * Whether a design order at this shop is priced from its own price list and
+     * paid online at once: auto prices, an advance (half or full) and online
+     * payment working. $fromList is false for a cake from the customer's own photo.
+     */
+    public function instantPay(Business $business, BusinessCakeSetting $s, bool $fromList = true): bool
+    {
+        return $fromList && $s->price_mode !== 'quote' && in_array($s->advance_mode, ['half', 'full'], true)
+            && $this->onlineAdvance($business);
+    }
+
+    /** The advance for a cake of $price under the shop's advance rule. */
+    private function advanceFor(BusinessCakeSetting $s, float $price): float
+    {
+        return match ($s->advance_mode) {
+            'full' => $price,
+            'half' => ceil($price / 2),
+            default => 0.0,
+        };
     }
 
     /** The shop takes cake advances through Listee Pay (not by hand). */
@@ -625,11 +667,7 @@ class CakeOrderService
                 if ($price <= 0) {
                     throw ValidationException::withMessages(['price' => ['Enter the price for this cake.']]);
                 }
-                $advance = match ($s->advance_mode) {
-                    'full' => $price,
-                    'half' => ceil($price / 2),
-                    default => 0.0,
-                };
+                $advance = $this->advanceFor($s, $price);
                 $changed = abs($price - $order->estimate) >= 1;
                 $confirmed = $advance <= 0 && ! $changed;
                 // A quick (photo + note) order: the shop notes what it will make.
@@ -943,18 +981,22 @@ class CakeOrderService
     private function announcePaid(CakeOrder $order, bool $balance = false): void
     {
         $order->loadMissing('business');
+        // The whole order in one line, for both WhatsApp messages.
+        $details = ' Order '.$order->code().': '.$this->summary($order).($order->design_name ? ' ('.$order->design_name.')' : '')
+            .' · '.$this->when($order).' · '.($order->fulfilment === 'pickup' ? 'pickup' : 'delivery')
+            .' · total '.OwnerAlertService::money($order->price ?? $order->estimate).'.';
         if ($balance) {
             $this->alert($order, 'Cake balance paid · '.$order->code(), $order->name.' paid the balance online · '.$this->when($order), 'info',
-                'balance_paid', 'the customer paid the balance through Listee Pay. Nothing is left to collect.');
+                'balance_paid', 'the customer paid the balance through Listee Pay. Nothing is left to collect.'.$details);
             $this->tell($order, 'Balance paid · '.$order->business->name, 'All paid. Just '.($order->fulfilment === 'pickup' ? 'pick up' : 'receive').' your cake '.$this->when($order).'.',
-                'balance_paid', 'your balance payment is received. Nothing is left to pay.');
+                'balance_paid', 'your balance payment is received. Nothing is left to pay.'.$details);
 
             return;
         }
         $this->alert($order, 'Cake advance paid · '.$order->code(), $order->name.' paid '.OwnerAlertService::money($order->advance_amount).' online · '.$this->when($order), 'info',
-            'advance_paid', 'the customer paid the '.OwnerAlertService::money($order->advance_amount).' advance through Listee Pay. The order is booked.');
+            'advance_paid', 'the customer paid the '.OwnerAlertService::money($order->advance_amount).' advance through Listee Pay. The order is booked.'.$details);
         $this->tell($order, 'Cake booked · '.$order->business->name, 'Advance paid. Your cake is booked for '.$this->when($order).'.',
-            'advance_paid', 'your advance is paid and your cake is booked. Balance to pay: '.OwnerAlertService::money($order->balance()).'.');
+            'advance_paid', 'your advance is paid and your cake is booked. Balance to pay: '.OwnerAlertService::money($order->balance()).'.'.$details);
     }
 
     /**
@@ -1004,9 +1046,9 @@ class CakeOrderService
             return 'Cake from your '.(! empty($o->photos) ? 'photo' : 'note')
                 .($o->people ? ", for {$o->people} people" : '').($o->eggless ? ', eggless' : '');
         }
-        $kg = rtrim(rtrim(number_format($o->weight, 2), '0'), '.');
+        $kg = BusinessCakeSetting::weightLabel((float) $o->weight);
 
-        return "{$kg} kg {$o->flavour} cake".($o->eggless ? ', eggless' : '');
+        return "{$kg} {$o->flavour} cake".($o->eggless ? ', eggless' : '');
     }
 
     /** "Thu 10 Dec, 4–6 pm" */
@@ -1037,12 +1079,18 @@ class CakeOrderService
         return $p1 === $p2 ? "{$t1}–{$t2} {$p2}" : "{$t1} {$p1}–{$t2} {$p2}";
     }
 
+    /** Money came in: shop and customer both get the order on WhatsApp, whatever their switches say. */
+    private static function paidStep(string $step): bool
+    {
+        return in_array($step, ['advance_paid', 'balance_paid'], true);
+    }
+
     /** Tell the shop (in-app alert + push), and on WhatsApp when $wa is given. */
     private function alert(CakeOrder $order, string $title, string $body, string $severity, ?string $step = null, ?string $wa = null): void
     {
         $order->loadMissing('business');
         if ($step !== null && $wa !== null) {
-            app(OrderWhatsAppService::class)->cakeToShop($order, $step, $wa);
+            app(OrderWhatsAppService::class)->cakeToShop($order, $step, $wa, self::paidStep($step));
         }
         try {
             $this->alerts->raise($order->business, 'cake_order', $title, $body, $severity, [
@@ -1059,7 +1107,7 @@ class CakeOrderService
     {
         $order->loadMissing('customer');
         if ($step !== null && $wa !== null) {
-            app(OrderWhatsAppService::class)->cakeToCustomer($order, $step, $wa);
+            app(OrderWhatsAppService::class)->cakeToCustomer($order, $step, $wa, self::paidStep($step));
         }
         if ($order->customer === null) {
             return;

@@ -44,14 +44,24 @@ class TableController extends Controller
         $areas = $business->areas()->get(['id', 'uuid', 'name', 'kind', 'active']);
         $areaUuid = $areas->where('active', true)->pluck('uuid', 'id');
 
-        $open = $business->orders()
+        $openOrders = $business->orders()
             ->whereIn('table_id', $tables->pluck('id'))
             ->whereIn('status', [OrderStatus::Placed->value, OrderStatus::Confirmed->value])
             ->where('placed_at', '>=', now()->subHours(12))
             ->orderBy('placed_at')
             ->with('customer:id,name')
-            ->get(['id', 'uuid', 'token', 'table_id', 'table_bill', 'table_tag', 'customer_id', 'customer_label', 'delivery_phone', 'total', 'placed_at', 'kitchen_status', 'bill_printed_at'])
-            ->groupBy('table_id');
+            ->get(['id', 'uuid', 'token', 'table_id', 'table_bill', 'table_tag', 'joined_tables', 'customer_id', 'customer_label', 'delivery_phone', 'total', 'placed_at', 'kitchen_status', 'bill_printed_at']);
+        $open = $openOrders->groupBy('table_id');
+        $label = $tables->pluck('label', 'id');
+        // Tables a party joined to its bill on another table (T4 → T3-A).
+        $joinedTo = [];
+        foreach ($openOrders as $o) {
+            foreach (array_map('intval', $o->joined_tables ?? []) as $tid) {
+                $joinedTo[$tid] ??= $o;
+            }
+        }
+        $billName = fn ($o) => $label->get($o->table_id).($o->table_bill ? "-{$o->table_bill}" : '');
+        $joinedLabels = fn ($o) => collect($o->joined_tables ?? [])->map(fn ($id) => $label->get((int) $id))->filter()->values()->all();
 
         $tz = (string) config('app.business_timezone', 'Asia/Kolkata');
         $settings = $business->bookingSettings();
@@ -66,7 +76,7 @@ class TableController extends Controller
             ->get()
             ->filter(fn (TableBooking $b) => $b->status === 'seated' || $b->starts_at->gte(now()->subMinutes($hold)));
 
-        $rows = $tables->map(function (BusinessTable $t) use ($request, $open, $bookings, $areaUuid, $tz) {
+        $rows = $tables->map(function (BusinessTable $t) use ($request, $open, $bookings, $areaUuid, $tz, $joinedTo, $billName, $joinedLabels, $tables) {
             $live = ['state' => 'free'];
             $orders = $open->get($t->id);
             $mine = $bookings->filter(fn (TableBooking $b) => $b->tables->contains('id', $t->id));
@@ -96,6 +106,8 @@ class TableController extends Controller
                         'phone' => $o->delivery_phone,
                         'tag' => $o->table_tag,
                         'printed' => $o->bill_printed_at !== null,
+                        // Other tables this party also sits at ("T4").
+                        'joined' => $joinedLabels($o),
                     ])->values(),
                     // kot: food still with the kitchen · printed: every bill handed
                     // over, waiting for the money · running: eating.
@@ -104,6 +116,24 @@ class TableController extends Controller
                     'nextBill' => self::nextLetter($orders->pluck('table_bill')->filter()->all()),
                     'bookingId' => $seated?->uuid,
                     'name' => $seated?->name,
+                ];
+            } elseif (isset($joinedTo[$t->id])) {
+                // Same party as a bill on another table: tapping this one opens that bill.
+                $o = $joinedTo[$t->id];
+                $live = [
+                    'state' => 'busy',
+                    'amount' => round((float) $o->total, 2),
+                    'joinedTo' => [
+                        'id' => $o->uuid,
+                        'token' => $o->token,
+                        'bill' => $o->table_bill,
+                        'name' => $billName($o),
+                        'tableId' => $tables->firstWhere('id', $o->table_id)?->uuid,
+                        'amount' => round((float) $o->total, 2),
+                        'stage' => self::billStage($o),
+                        'printed' => $o->bill_printed_at !== null,
+                    ],
+                    'stage' => self::billStage($o),
                 ];
             } elseif ($seated !== null) {
                 $live = [

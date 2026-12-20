@@ -204,7 +204,7 @@ class SplitPayKhataTest extends TestCase
         $this->as($owner)->postJson("/api/v1/business/orders/{$b}/merge", ['into' => $b])->assertStatus(422);
         $this->as($owner)->postJson("/api/v1/business/orders/{$b}/merge", ['into' => $a])->assertOk()
             ->assertJsonPath('data.total', 280)
-            ->assertJsonPath('data.tableLabel', 'T1-A')
+            ->assertJsonPath('data.tableLabel', 'T1-A + T2')
             ->assertJsonCount(2, 'data.items');
 
         $merged = Order::where('uuid', $b)->first();
@@ -381,5 +381,43 @@ class SplitPayKhataTest extends TestCase
 
         $this->as($owner)->patchJson("/api/v1/business/orders/{$id}", ['tableTag' => 'Window'])->assertOk()->assertJsonPath('data.tableTag', 'Window');
         $this->as($owner)->patchJson("/api/v1/business/orders/{$id}", ['tableTag' => ''])->assertOk()->assertJsonPath('data.tableTag', null);
+    }
+
+    public function test_one_party_on_two_tables_gets_one_bill(): void
+    {
+        [$owner, $business, $paneer, $dosa] = $this->shop();
+        $t3 = $this->table($owner, 'T3');
+        $t4 = $this->table($owner, 'T4');
+        $t5 = $this->table($owner, 'T5');
+        $line = [['type' => 'product', 'id' => $dosa->uuid, 'quantity' => 1]];
+        $id = $this->order($owner, $line, ['serviceType' => 'dine_in', 'table' => $t3])->json('data.id');
+
+        // Join T4: one bill "T3-A + T4"; T4 on the board points to it.
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$id}", ['joinTables' => [$t4]])->assertOk()
+            ->assertJsonPath('data.joinedTables', ['T4'])
+            ->assertJsonPath('data.tableLabel', 'T3-A + T4');
+        $board = collect($this->as($owner)->getJson('/api/v1/business/tables/live')->json('data.tables'))->keyBy('label');
+        $this->assertSame(['T4'], $board['T3']['live']['bills'][0]['joined']);
+        $this->assertSame('busy', $board['T4']['live']['state']);
+        $this->assertSame($id, $board['T4']['live']['joinedTo']['id']);
+        $this->assertSame('T3-A', $board['T4']['live']['joinedTo']['name']);
+
+        // T5 has its own bill: it can't just be joined, but "Add its bill" merges it in.
+        $other = $this->order($owner, $line, ['serviceType' => 'dine_in', 'table' => $t5])->json('data.id');
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$id}", ['joinTables' => [$t4, $t5]])->assertStatus(422);
+        $this->as($owner)->postJson("/api/v1/business/orders/{$other}/merge", ['into' => $id])->assertOk()
+            ->assertJsonPath('data.joinedTables', ['T4', 'T5']);
+
+        // Un-join T4: it is free again.
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$id}", ['joinTables' => [$t5]])->assertOk()
+            ->assertJsonPath('data.joinedTables', ['T5']);
+        $board = collect($this->as($owner)->getJson('/api/v1/business/tables/live')->json('data.tables'))->keyBy('label');
+        $this->assertSame('free', $board['T4']['live']['state']);
+        $this->assertSame('T3-A', $board['T5']['live']['joinedTo']['name']);
+
+        // Joined from the first KOT: a new bill on T6 that also holds T4.
+        $t6 = $this->table($owner, 'T6');
+        $this->order($owner, $line, ['serviceType' => 'dine_in', 'table' => $t6, 'joinTables' => [$t4]])
+            ->assertJsonPath('data.joinedTables', ['T4']);
     }
 }

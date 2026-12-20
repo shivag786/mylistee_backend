@@ -152,6 +152,8 @@ class OrderResource extends JsonResource
             'kotCount' => (int) ($this->kot_count ?? 1),
             // The shop's own word for this party at the table ("Seat 2").
             'tableTag' => $this->table_tag,
+            // Other tables this party sits at, joined to this bill.
+            'joinedTables' => $this->joinedTableLabels(),
             'cancelledItems' => array_values($this->cancelled_items ?? []),
             'placedAt' => $this->placed_at?->toIso8601String(),
             'confirmedAt' => $this->confirmed_at?->toIso8601String(),

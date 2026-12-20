@@ -39,6 +39,7 @@ class Order extends Model
         'bill_printed_at',
         'kot_count',
         'table_tag',
+        'joined_tables',
         'cancelled_items',
         'business_id',
         'customer_id',
@@ -141,6 +142,7 @@ class Order extends Model
             'kitchen_updated_at' => 'datetime',
             'bill_printed_at' => 'datetime',
             'cancelled_items' => 'array',
+            'joined_tables' => 'array',
             'completed_at' => 'datetime',
             'cancelled_at' => 'datetime',
         ];
@@ -251,7 +253,33 @@ class Order extends Model
             return null;
         }
 
-        return $this->table_bill ? "{$label}-{$this->table_bill}" : $label;
+        $name = $this->table_bill ? "{$label}-{$this->table_bill}" : $label;
+        $joined = $this->joinedTableLabels();
+
+        return $joined === [] ? $name : $name.' + '.implode(' + ', $joined);
+    }
+
+    /** @var array<int, string>|null */
+    private ?array $joinedLabelsCache = null;
+
+    /** The other tables this party sits at ("T4", "T5"), joined to this bill. */
+    public function joinedTableLabels(): array
+    {
+        $ids = array_values(array_filter(array_map('intval', $this->joined_tables ?? [])));
+        if ($ids === []) {
+            return [];
+        }
+        if ($this->joinedLabelsCache === null || array_keys($this->joinedLabelsCache) !== $ids) {
+            $labels = BusinessTable::whereIn('id', $ids)->pluck('label', 'id');
+            $this->joinedLabelsCache = [];
+            foreach ($ids as $id) {
+                if ($labels->has($id)) {
+                    $this->joinedLabelsCache[$id] = (string) $labels->get($id);
+                }
+            }
+        }
+
+        return array_values($this->joinedLabelsCache);
     }
 
     /** @return BelongsTo<Business, $this> */

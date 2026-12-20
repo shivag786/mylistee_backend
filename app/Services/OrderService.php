@@ -538,6 +538,9 @@ class OrderService
                 $tag = trim((string) $changes['tableTag']);
                 $order->table_tag = $tag !== '' ? mb_substr($tag, 0, 30) : null;
             }
+            if (array_key_exists('joinTables', $changes)) {
+                $order->joined_tables = $this->joinableTables($order, (array) ($changes['joinTables'] ?? []));
+            }
             $customerChanged = $order->isDirty('customer_label') || $order->isDirty('delivery_phone');
 
             // A discount at the counter: set, changed, or taken off (value 0).
@@ -617,6 +620,49 @@ class OrderService
      *
      * @throws ValidationException
      */
+    /**
+     * The tables a party's bill may hold besides its own: active, not already
+     * running a bill of their own, nor held by another open bill.
+     *
+     * @param  array<int, string>  $uuids
+     * @return array<int, int>|null
+     */
+    private function joinableTables(Order $order, array $uuids): ?array
+    {
+        $uuids = array_values(array_unique(array_filter(array_map('strval', $uuids))));
+        if ($uuids === []) {
+            return null;
+        }
+        if ($order->table_id === null || $order->status !== OrderStatus::Confirmed) {
+            throw ValidationException::withMessages(['joinTables' => ['Only a running table bill can take more tables.']]);
+        }
+        $tables = $order->business->tables()->whereIn('uuid', $uuids)->where('status', 'active')->get(['id', 'uuid', 'label']);
+        if ($tables->count() !== count($uuids)) {
+            throw ValidationException::withMessages(['joinTables' => ['One of those tables is not available.']]);
+        }
+
+        $open = Order::where('business_id', $order->business_id)
+            ->whereKeyNot($order->id)
+            ->whereIn('status', [OrderStatus::Placed->value, OrderStatus::Confirmed->value])
+            ->where('placed_at', '>=', now()->subHours(12))
+            ->get(['id', 'table_id', 'joined_tables']);
+        $ids = [];
+        foreach ($tables as $t) {
+            if ((int) $t->id === (int) $order->table_id) {
+                continue;
+            }
+            if ($open->contains(fn ($o) => (int) $o->table_id === (int) $t->id)) {
+                throw ValidationException::withMessages(['joinTables' => ["{$t->label} has its own bill. Use “Add its bill” to put it in this one."]]);
+            }
+            if ($open->contains(fn ($o) => in_array((int) $t->id, array_map('intval', $o->joined_tables ?? []), true))) {
+                throw ValidationException::withMessages(['joinTables' => ["{$t->label} is already joined to another bill."]]);
+            }
+            $ids[] = (int) $t->id;
+        }
+
+        return $ids === [] ? null : $ids;
+    }
+
     public function merge(Order $from, Order $into, User $actor): Order
     {
         if ($from->id === $into->id) {
@@ -668,6 +714,13 @@ class OrderService
                 }
             }
             $into->raw_deducted = $raw === [] ? null : $raw;
+
+            // The merged bill's table (and any it held) now belongs to this party.
+            if ($into->table_id !== null) {
+                $joined = array_map('intval', [...($into->joined_tables ?? []), (int) $from->table_id, ...($from->joined_tables ?? [])]);
+                $joined = array_values(array_unique(array_filter($joined, fn ($id) => $id > 0 && $id !== (int) $into->table_id)));
+                $into->joined_tables = $joined === [] ? null : $joined;
+            }
 
             $into->customer_id ??= $from->customer_id;
             $into->customer_label ??= $from->customer_label;

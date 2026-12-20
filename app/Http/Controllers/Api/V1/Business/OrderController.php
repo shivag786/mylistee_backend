@@ -18,6 +18,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Owner order queue (Phase 7.5). The dashboard polls `index` for new orders
@@ -213,6 +214,9 @@ class OrderController extends Controller
             'note' => ['nullable', 'string', 'max:300'],
             'customerName' => ['nullable', 'string', 'max:80'],
             'tableTag' => ['nullable', 'string', 'max:30'],
+            // The same party also sits at these tables (uuids): one bill for all.
+            'joinTables' => ['nullable', 'array', 'max:10'],
+            'joinTables.*' => ['string', 'max:64'],
             'paid' => ['nullable', Rule::in(PaymentMethod::values())],
             // Paid in parts: [{method, amount}], one part may leave out the amount ("the rest").
             ...self::paymentRules(),
@@ -248,10 +252,19 @@ class OrderController extends Controller
         if (filled($validated['tableTag'] ?? null) && $order->table_id !== null) {
             $order->forceFill(['table_tag' => trim((string) $validated['tableTag'])])->saveQuietly();
         }
+        $joinNote = '';
+        if (! empty($validated['joinTables']) && $order->table_id !== null && $order->status === OrderStatus::Confirmed) {
+            try {
+                $order = $this->orders->edit($order, ['joinTables' => $validated['joinTables']], $request->user());
+            } catch (ValidationException $e) {
+                // The bill is made; only the joining did not go through.
+                $joinNote = ' '.collect($e->errors())->flatten()->first();
+            }
+        }
 
         return ApiResponse::success(
             new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name', 'latestWhatsApp'])),
-            "Order #{$order->token} created.",
+            "Order #{$order->token} created.".$joinNote,
             status: 201,
         );
     }
@@ -292,9 +305,12 @@ class OrderController extends Controller
             'customerPhone' => ['sometimes', 'nullable', 'string', 'max:20'],
             // "Seat 2": the shop's label for this party at the table (empty clears).
             'tableTag' => ['sometimes', 'nullable', 'string', 'max:30'],
+            // One party on more tables: every other table this bill holds (empty: none).
+            'joinTables' => ['sometimes', 'nullable', 'array', 'max:10'],
+            'joinTables.*' => ['string', 'max:64'],
         ]);
         $user = $request->user();
-        $editsOrder = array_intersect_key($validated, array_flip(['table', 'quantities', 'add', 'customerName', 'customerPhone', 'tableTag'])) !== [];
+        $editsOrder = array_intersect_key($validated, array_flip(['table', 'quantities', 'add', 'customerName', 'customerPhone', 'tableTag', 'joinTables'])) !== [];
         if ($editsOrder && ! $user->canAtShop('take_orders') && ! $user->canAtShop('cancel_orders')) {
             return ApiResponse::error('You are not allowed to change orders. Please ask the owner.', status: 403);
         }

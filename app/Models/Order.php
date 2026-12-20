@@ -37,6 +37,8 @@ class Order extends Model
         'kitchen_changes',
         'kitchen_updated_at',
         'bill_printed_at',
+        'kot_count',
+        'cancelled_items',
         'business_id',
         'customer_id',
         'table_id',
@@ -137,6 +139,7 @@ class Order extends Model
             'kitchen_changes' => 'array',
             'kitchen_updated_at' => 'datetime',
             'bill_printed_at' => 'datetime',
+            'cancelled_items' => 'array',
             'completed_at' => 'datetime',
             'cancelled_at' => 'datetime',
         ];

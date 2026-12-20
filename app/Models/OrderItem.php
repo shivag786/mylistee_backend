@@ -25,6 +25,7 @@ class OrderItem extends Model
         'tax_amount',
         'quantity',
         'coins_earned',
+        'kot_no',
     ];
 
     protected function casts(): array
@@ -34,6 +35,14 @@ class OrderItem extends Model
             'options' => 'array',
             'raw_per_unit' => 'array',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        // Food on a new bill goes in its first KOT.
+        static::creating(function (OrderItem $item): void {
+            $item->kot_no ??= 1;
+        });
     }
 
     /** @return BelongsTo<Order, $this> */

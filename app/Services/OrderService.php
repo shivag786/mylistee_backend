@@ -411,6 +411,20 @@ class OrderService
             // The customer adding more: the shop always gets a ticket for it.
             $inKitchen = ($order->kitchen_status !== null || $byCustomer) && $order->status === OrderStatus::Confirmed;
             $kitchenDelta = [];
+            // More food goes in a new KOT of its own (KOT 2, 3…): a new line,
+            // even for more of a dish already on the bill.
+            $newKot = null;
+            $kot = function () use ($order, &$newKot): int {
+                if ($newKot === null) {
+                    $newKot = max(1, (int) $order->kot_count) + 1;
+                    $order->kot_count = $newKot;
+                }
+
+                return $newKot;
+            };
+            $sent = $order->status === OrderStatus::Confirmed;
+            $cancelled = $order->cancelled_items ?? [];
+            $reason = filled($changes['cancelReason'] ?? null) ? mb_substr(trim((string) $changes['cancelReason']), 0, 120) : null;
             foreach ($changes['quantities'] ?? [] as $itemId => $qty) {
                 $line = $order->items->firstWhere('id', (int) $itemId);
                 if ($line === null) {
@@ -446,14 +460,35 @@ class OrderService
                 if ($inKitchen) {
                     $kitchenDelta[] = ['name' => $line->name, 'addons' => array_values($line->options['addons'] ?? []), 'note' => $line->note, 'quantity' => $delta];
                 }
-                $qty === 0 ? $line->delete() : $line->update(['quantity' => $qty]);
+                if ($delta > 0 && $sent) {
+                    // The kitchen has the first ones: the extra go as a new line in a new KOT.
+                    $order->items()->create(array_merge(
+                        $line->only(['product_id', 'combo_id', 'item_type', 'name', 'options', 'note', 'raw_per_unit', 'unit_price', 'tax_rate']),
+                        ['quantity' => $delta, 'kot_no' => $kot()],
+                    ));
+                } else {
+                    if ($delta < 0 && $sent) {
+                        // Kept on the bill, struck out, out of the total.
+                        $cancelled[] = [
+                            'name' => $line->name,
+                            'addons' => array_values($line->options['addons'] ?? []),
+                            'unitPrice' => (float) $line->unit_price,
+                            'quantity' => -$delta,
+                            'kotNo' => (int) ($line->kot_no ?? 1),
+                            'reason' => $reason,
+                            'by' => $actor?->name,
+                            'at' => now()->toIso8601String(),
+                        ];
+                    }
+                    $qty === 0 ? $line->delete() : $line->update(['quantity' => $qty]);
+                }
                 $itemsChanged = true;
             }
 
             if (! empty($changes['add'])) {
                 $priced = $this->priceItems($business, $changes['add']);
                 foreach ($priced['lines'] as $line) {
-                    $order->items()->create($line);
+                    $order->items()->create($line + ['kot_no' => $kot()]);
                     foreach ($line['raw_per_unit'] ?? [] as $materialId => $perUnit) {
                         $rawNeeds[(int) $materialId] = ($rawNeeds[(int) $materialId] ?? 0) + (float) $perUnit * (int) $line['quantity'];
                     }
@@ -522,6 +557,7 @@ class OrderService
                 $discountChanged = true;
             }
 
+            $order->cancelled_items = $cancelled === [] ? null : $cancelled;
             if ($itemsChanged || $discountChanged) {
                 $this->reprice($order);
             }

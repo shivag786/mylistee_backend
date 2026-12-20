@@ -327,4 +327,42 @@ class SplitPayKhataTest extends TestCase
         $this->as($owner)->patchJson("/api/v1/business/products/{$paneer->uuid}/toggle", ['field' => 'pos_favourite', 'value' => true])
             ->assertOk()->assertJsonPath('data.posFavourite', true);
     }
+
+    public function test_more_food_goes_in_new_kots_and_taken_off_food_stays_struck_out(): void
+    {
+        [$owner, $business, $paneer, $dosa] = $this->shop();
+        $t8 = $this->table($owner, 'T8');
+        $res = $this->order($owner, [['type' => 'product', 'id' => $dosa->uuid, 'quantity' => 2]], ['serviceType' => 'dine_in', 'table' => $t8]);
+        $id = $res->json('data.id');
+        $this->assertSame(1, $res->json('data.items.0.kotNo'));
+        $this->assertSame('confirmed', $res->json('data.status'));
+        $dosaLine = $res->json('data.items.0.id');
+        $first = (float) $res->json('data.total');
+
+        // A new dish: KOT 2.
+        $o = $this->as($owner)->patchJson("/api/v1/business/orders/{$id}", ['add' => [['type' => 'product', 'id' => $paneer->uuid, 'quantity' => 1]]])
+            ->assertOk()->assertJsonPath('data.kotCount', 2);
+        $this->assertSame([1, 2], array_column($o->json('data.items'), 'kotNo'));
+
+        // One more dosa: its own line in KOT 3, the first line untouched.
+        $o = $this->as($owner)->patchJson("/api/v1/business/orders/{$id}", ['quantities' => [$dosaLine => 3]])->assertOk()
+            ->assertJsonPath('data.kotCount', 3);
+        $lines = collect($o->json('data.items'));
+        $this->assertSame(2, $lines->firstWhere('id', $dosaLine)['quantity']);
+        $this->assertSame(1, $lines->firstWhere('kotNo', 3)['quantity']);
+
+        // Taking one dosa off: kept as cancelled with the reason, out of the total.
+        $before = (float) $o->json('data.total');
+        $o = $this->as($owner)->patchJson("/api/v1/business/orders/{$id}", ['quantities' => [$dosaLine => 1], 'cancelReason' => 'Customer said no'])->assertOk();
+        $this->assertSame('Customer said no', $o->json('data.cancelledItems.0.reason'));
+        $this->assertSame(1, $o->json('data.cancelledItems.0.quantity'));
+        $this->assertLessThan($before, (float) $o->json('data.total'));
+        $this->assertGreaterThan($first, (float) $o->json('data.total'));
+
+        // The kitchen reads the cancel: it leaves their list, the added food stays.
+        $o = $this->as($owner)->postJson("/api/v1/business/orders/{$id}/kitchen/seen")->assertOk();
+        foreach ($o->json('data.kitchenChanges') ?? [] as $c) {
+            $this->assertGreaterThan(0, $c['quantity']);
+        }
+    }
 }

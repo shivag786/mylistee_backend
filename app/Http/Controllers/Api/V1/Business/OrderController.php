@@ -268,6 +268,8 @@ class OrderController extends Controller
             'table' => ['sometimes', 'nullable', 'string', 'max:64'],
             'quantities' => ['sometimes', 'array', 'max:100'],
             'quantities.*' => ['integer', 'min:0', 'max:99'],
+            // Why food was taken off after the kitchen had it (optional).
+            'cancelReason' => ['sometimes', 'nullable', 'string', 'max:120'],
             'add' => ['sometimes', 'array', 'max:50'],
             'add.*.type' => ['required', Rule::in(['product', 'combo'])],
             'add.*.id' => ['required', 'string'],
@@ -335,6 +337,25 @@ class OrderController extends Controller
         return ApiResponse::success(
             new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name', 'latestWhatsApp'])),
             $order->kitchen_status === KitchenStatus::Ready ? "Order #{$order->token} is ready." : 'Order updated.',
+        );
+    }
+
+    /**
+     * POST /business/orders/{uuid}/kitchen/seen — the kitchen read the
+     * cancelled food (shown in red until then): it leaves the kitchen's list.
+     */
+    public function kitchenSeen(Request $request, string $uuid): JsonResponse
+    {
+        $order = $this->business($request)->orders()->where('uuid', $uuid)->first();
+        if ($order === null) {
+            return ApiResponse::error('Order not found.', status: 404);
+        }
+        $left = array_values(array_filter($order->kitchen_changes ?? [], fn (array $c): bool => (int) $c['quantity'] > 0));
+        $order->forceFill(['kitchen_changes' => $left === [] ? null : $left])->saveQuietly();
+
+        return ApiResponse::success(
+            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name', 'latestWhatsApp'])),
+            'Noted.',
         );
     }
 

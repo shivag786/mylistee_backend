@@ -28,6 +28,9 @@ class OrderItemResource extends JsonResource
             'quantity' => (int) $this->quantity,
             'lineTotal' => $this->lineTotal(),
             'taxRate' => $this->tax_rate !== null ? (float) $this->tax_rate : null,
+            // Which KOT took it to the kitchen (1, 2…) and when.
+            'kotNo' => (int) ($this->kot_no ?? 1),
+            'addedAt' => $this->created_at?->toIso8601String(),
         ];
     }
 }

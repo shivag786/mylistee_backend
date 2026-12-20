@@ -147,6 +147,10 @@ class OrderResource extends JsonResource
             'kitchenChanges' => array_values($this->kitchen_changes ?? []),
             'kitchenUpdatedAt' => $this->kitchen_updated_at?->toIso8601String(),
             'billPrintedAt' => $this->bill_printed_at?->toIso8601String(),
+            // KOTs sent for this bill, and food taken off after the kitchen had
+            // it: shown struck out, never in the total.
+            'kotCount' => (int) ($this->kot_count ?? 1),
+            'cancelledItems' => array_values($this->cancelled_items ?? []),
             'placedAt' => $this->placed_at?->toIso8601String(),
             'confirmedAt' => $this->confirmed_at?->toIso8601String(),
             'paidAt' => $this->paid_at?->toIso8601String(),

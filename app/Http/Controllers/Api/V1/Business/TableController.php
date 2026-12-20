@@ -49,7 +49,7 @@ class TableController extends Controller
             ->whereIn('status', [OrderStatus::Placed->value, OrderStatus::Confirmed->value])
             ->where('placed_at', '>=', now()->subHours(12))
             ->orderBy('placed_at')
-            ->get(['id', 'uuid', 'token', 'table_id', 'table_bill', 'total', 'placed_at'])
+            ->get(['id', 'uuid', 'token', 'table_id', 'table_bill', 'total', 'placed_at', 'kitchen_status', 'bill_printed_at'])
             ->groupBy('table_id');
 
         $tz = (string) config('app.business_timezone', 'Asia/Kolkata');
@@ -89,7 +89,12 @@ class TableController extends Controller
                         'bill' => $o->table_bill,
                         'amount' => round((float) $o->total, 2),
                         'since' => $o->placed_at?->toIso8601String(),
+                        'stage' => self::billStage($o),
                     ])->values(),
+                    // kot: food still with the kitchen · printed: every bill handed
+                    // over, waiting for the money · running: eating.
+                    'stage' => $orders->contains(fn ($o) => self::billStage($o) === 'kot') ? 'kot'
+                        : ($orders->every(fn ($o) => self::billStage($o) === 'printed') ? 'printed' : 'running'),
                     'nextBill' => self::nextLetter($orders->pluck('table_bill')->filter()->all()),
                     'bookingId' => $seated?->uuid,
                     'name' => $seated?->name,
@@ -199,6 +204,17 @@ class TableController extends Controller
     private function find(Request $request, string $uuid): ?BusinessTable
     {
         return $this->business($request)->tables()->where('uuid', $uuid)->first();
+    }
+
+    /** Where a bill on a table is: with the kitchen, bill printed, or eating. */
+    private static function billStage(\App\Models\Order $o): string
+    {
+        if ($o->bill_printed_at !== null) {
+            return 'printed';
+        }
+        $k = $o->kitchen_status?->value;
+
+        return in_array($k, ['queued', 'preparing'], true) ? 'kot' : 'running';
     }
 
     /** The first letter not in $used: A, B, C… (same rule as Order::nextTableBill). */

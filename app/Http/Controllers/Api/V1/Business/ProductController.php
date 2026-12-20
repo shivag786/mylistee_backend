@@ -85,7 +85,7 @@ class ProductController extends Controller
         }
 
         $validated = $request->validate([
-            'field' => ['required', Rule::in(['is_visible', 'in_stock', 'is_todays_special', 'is_bestseller', 'is_recommended'])],
+            'field' => ['required', Rule::in(['is_visible', 'in_stock', 'is_todays_special', 'is_bestseller', 'is_recommended', 'pos_favourite'])],
             'value' => ['required', 'boolean'],
         ]);
 

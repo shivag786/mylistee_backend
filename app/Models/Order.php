@@ -36,6 +36,7 @@ class Order extends Model
         'pickup_at',
         'kitchen_changes',
         'kitchen_updated_at',
+        'bill_printed_at',
         'business_id',
         'customer_id',
         'table_id',
@@ -135,6 +136,7 @@ class Order extends Model
             'pickup_at' => 'datetime',
             'kitchen_changes' => 'array',
             'kitchen_updated_at' => 'datetime',
+            'bill_printed_at' => 'datetime',
             'completed_at' => 'datetime',
             'cancelled_at' => 'datetime',
         ];
@@ -198,6 +200,10 @@ class Order extends Model
                 $order->table_bill = null;
             } elseif ($order->isDirty('table_id') || $order->table_bill === null) {
                 $order->table_bill = $order->nextTableBill();
+            }
+            // A printed bill no longer matches once the amount changes.
+            if ($order->exists && $order->isDirty('total') && ! $order->isDirty('bill_printed_at')) {
+                $order->bill_printed_at = null;
             }
         });
     }

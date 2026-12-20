@@ -145,6 +145,8 @@ class PaymentMessageController extends Controller
         // out and get the shop's settings.
         $sendNow = $request->has('whatsapp') ? $mode !== 'off' && $request->boolean('whatsapp') : $mode === 'auto';
         $print = $request->has('print') ? $request->boolean('print') : (bool) ($settings->bill_print ?? true);
+        // The table board shows the bill as handed over (printed or sent).
+        $order->forceFill(['bill_printed_at' => now()])->saveQuietly();
         $whatsapp = null;
         if ($sendNow) {
             $result = $this->whatsapp->sendBill($order);

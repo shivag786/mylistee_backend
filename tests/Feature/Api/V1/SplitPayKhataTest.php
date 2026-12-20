@@ -296,4 +296,35 @@ class SplitPayKhataTest extends TestCase
         $this->as($owner)->patchJson("/api/v1/business/orders/{$a}/status", ['status' => 'paid', 'payment_method' => 'cod'])->assertOk();
         $this->order($owner, $line, ['serviceType' => 'dine_in', 'table' => $t5])->assertJsonPath('data.tableLabel', 'T5-A');
     }
+
+    public function test_table_board_stage_and_counter_favourites(): void
+    {
+        [$owner, $business, $paneer, $dosa] = $this->shop();
+        $t7 = $this->table($owner, 'T7');
+        $line = [['type' => 'product', 'id' => $dosa->uuid, 'quantity' => 1]];
+        $id = $this->order($owner, $line, ['serviceType' => 'dine_in', 'table' => $t7])->json('data.id');
+        $stage = fn () => collect($this->as($owner)->getJson('/api/v1/business/tables/live')->json('data.tables'))->firstWhere('label', 'T7')['live'];
+
+        // With the kitchen (if the shop uses one), then eating once ready.
+        $live = $stage();
+        $this->assertContains($live['stage'], ['kot', 'running']);
+        if ($live['stage'] === 'kot') {
+            $this->as($owner)->patchJson("/api/v1/business/orders/{$id}/kitchen", ['status' => 'ready'])->assertOk();
+            $this->assertSame('running', $stage()['stage']);
+        }
+
+        // Final bill handed over: printed.
+        $this->as($owner)->postJson("/api/v1/business/orders/{$id}/final-bill", ['print' => true, 'whatsapp' => false])->assertOk()
+            ->assertJsonPath('data.order.billPrintedAt', fn ($v) => $v !== null);
+        $this->assertSame('printed', $stage()['stage']);
+        $this->assertSame('printed', $stage()['bills'][0]['stage']);
+
+        // More food changes the amount: the printed bill is stale.
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$id}", ['add' => $line])->assertOk();
+        $this->assertNotSame('printed', $stage()['stage']);
+
+        // A counter favourite: only a star for the POS.
+        $this->as($owner)->patchJson("/api/v1/business/products/{$paneer->uuid}/toggle", ['field' => 'pos_favourite', 'value' => true])
+            ->assertOk()->assertJsonPath('data.posFavourite', true);
+    }
 }

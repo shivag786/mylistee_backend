@@ -91,6 +91,7 @@ class ProductResource extends JsonResource
             'prepMinutes' => $this->prep_minutes,
             'isTodaysSpecial' => (bool) $this->is_todays_special,
             'isBestseller' => (bool) $this->is_bestseller,
+            'posFavourite' => (bool) $this->pos_favourite,
             'isRecommended' => (bool) $this->is_recommended,
             'orderCount' => $orderCount,
             'isPopular' => $orderCount !== null && $orderCount >= (int) config('orders.popular.threshold', 5),

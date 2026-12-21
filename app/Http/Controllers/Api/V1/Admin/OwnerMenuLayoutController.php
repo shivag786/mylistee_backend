@@ -14,7 +14,10 @@ use Illuminate\Http\Request;
  * each page is shown, hidden or shown locked. Stored as the `ownerMenu`
  * setting and served to the web in GET /config. Empty = the built-in menu.
  *
- * Shape: {groups: [{id, title, items: [{to, state: show|hide|lock}]}]}
+ * Shape: {groups: [{id, title, items: [{to, state: show|hide|lock}]}],
+ *         sets: [{id, name, categories: [slug], groups: [...]}]}
+ * `groups` is the menu for every shop; a set is the menu for shops of its
+ * categories (one category belongs to one set at most).
  */
 class OwnerMenuLayoutController extends Controller
 {
@@ -36,13 +39,67 @@ class OwnerMenuLayoutController extends Controller
             'groups.*.items' => ['present', 'array', 'max:80'],
             'groups.*.items.*.to' => ['required', 'string', 'max:120', 'regex:#^/[a-z0-9/_-]*$#i'],
             'groups.*.items.*.state' => ['required', 'in:show,hide,lock'],
+            'sets' => ['nullable', 'array', 'max:20'],
+            'sets.*.id' => ['required', 'string', 'max:40', 'regex:/^[a-z0-9_-]+$/i'],
+            'sets.*.name' => ['nullable', 'string', 'max:40'],
+            'sets.*.categories' => ['present', 'array', 'max:50'],
+            'sets.*.categories.*' => ['string', 'max:80', 'regex:/^[a-z0-9_-]+$/i'],
+            'sets.*.groups' => ['present', 'array', 'max:30'],
+            'sets.*.groups.*.id' => ['required', 'string', 'max:40', 'regex:/^[a-z0-9_-]+$/i'],
+            'sets.*.groups.*.title' => ['nullable', 'string', 'max:40'],
+            'sets.*.groups.*.items' => ['present', 'array', 'max:80'],
+            'sets.*.groups.*.items.*.to' => ['required', 'string', 'max:120', 'regex:#^/[a-z0-9/_-]*$#i'],
+            'sets.*.groups.*.items.*.state' => ['required', 'in:show,hide,lock'],
         ]);
 
-        // One place per page, and each heading once: later repeats are dropped.
+        $groups = self::clean($data['groups']);
+
+        // Category menus: each category in one set only (a later repeat is dropped).
+        $sets = [];
+        $seenSets = [];
+        $taken = [];
+        foreach ($data['sets'] ?? [] as $set) {
+            if (isset($seenSets[$set['id']])) {
+                continue;
+            }
+            $seenSets[$set['id']] = true;
+            $cats = [];
+            foreach ($set['categories'] as $slug) {
+                if (! isset($taken[$slug])) {
+                    $taken[$slug] = true;
+                    $cats[] = $slug;
+                }
+            }
+            $sets[] = [
+                'id' => $set['id'],
+                'name' => trim((string) ($set['name'] ?? '')) ?: 'Category menu',
+                'categories' => $cats,
+                'groups' => self::clean($set['groups']),
+            ];
+        }
+
+        $layout = $groups === [] && $sets === [] ? null : ['groups' => $groups, 'sets' => $sets];
+        Setting::updateOrCreate(
+            ['key' => self::KEY],
+            ['value' => ['value' => $layout], 'group' => 'general'],
+        );
+
+        return ApiResponse::success(['layout' => $layout]);
+    }
+
+    /**
+     * One place per page, and each heading once: later repeats are dropped.
+     *
+     * @param  list<array<string, mixed>>  $input
+     * @return list<array{id: string, title: string, items: list<array{to: string, state: string}>}>
+     */
+    private static function clean(array $input): array
+    {
+
         $seenPages = [];
         $seenGroups = [];
         $groups = [];
-        foreach ($data['groups'] as $group) {
+        foreach ($input as $group) {
             if (isset($seenGroups[$group['id']])) {
                 continue;
             }
@@ -58,13 +115,7 @@ class OwnerMenuLayoutController extends Controller
             $groups[] = ['id' => $group['id'], 'title' => trim((string) ($group['title'] ?? '')), 'items' => $items];
         }
 
-        $layout = $groups === [] ? null : ['groups' => $groups];
-        Setting::updateOrCreate(
-            ['key' => self::KEY],
-            ['value' => ['value' => $layout], 'group' => 'general'],
-        );
-
-        return ApiResponse::success(['layout' => $layout]);
+        return $groups;
     }
 
     /** The saved layout, or null for the built-in menu. */
@@ -73,6 +124,6 @@ class OwnerMenuLayoutController extends Controller
         $row = Setting::query()->where('key', self::KEY)->value('value');
         $value = is_array($row) ? ($row['value'] ?? null) : null;
 
-        return is_array($value) && ! empty($value['groups']) ? $value : null;
+        return is_array($value) && (! empty($value['groups']) || ! empty($value['sets'])) ? $value : null;
     }
 }

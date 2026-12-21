@@ -44,6 +44,29 @@ class OwnerMenuLayoutTest extends TestCase
         $this->getJson('/api/v1/config')->assertJsonPath('data.ownerMenu', null);
     }
 
+    public function test_category_menus_are_saved_one_category_per_set(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['role' => UserRole::Admin, 'status' => UserStatus::Active]));
+        $menu = fn (string $to) => [['id' => 'home', 'title' => '', 'items' => [['to' => $to, 'state' => 'show']]]];
+
+        $this->putJson('/api/v1/admin/owner-menu-layout', [
+            'groups' => [],
+            'sets' => [
+                ['id' => 'food', 'name' => 'Restaurants', 'categories' => ['restaurant', 'hotel'], 'groups' => $menu('/business/quick-order')],
+                ['id' => 'cafe', 'name' => '', 'categories' => ['cafe', 'hotel'], 'groups' => $menu('/business/pos')],
+            ],
+        ])->assertOk();
+
+        $layout = $this->getJson('/api/v1/config')->json('data.ownerMenu');
+        $this->assertSame([], $layout['groups']);
+        $this->assertSame(['restaurant', 'hotel'], $layout['sets'][0]['categories']);
+        $this->assertSame(['cafe'], $layout['sets'][1]['categories']); // hotel already taken
+        $this->assertSame('Category menu', $layout['sets'][1]['name']);
+        $this->assertSame('/business/pos', $layout['sets'][1]['groups'][0]['items'][0]['to']);
+
+        $this->putJson('/api/v1/admin/owner-menu-layout', ['groups' => [], 'sets' => []])->assertOk()->assertJsonPath('data.layout', null);
+    }
+
     public function test_only_admins_can_change_the_menu(): void
     {
         Sanctum::actingAs(User::factory()->create(['role' => UserRole::BusinessOwner, 'status' => UserStatus::Active]));

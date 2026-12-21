@@ -98,6 +98,29 @@ class KitchenAndCounterTest extends TestCase
         $this->assertSame($id, $kitchen['ready'][0]['id']);
     }
 
+    public function test_a_table_bill_paid_at_the_end_closes_its_kitchen_ticket(): void
+    {
+        [$owner, $business] = $this->shop();
+        $momos = $this->momos($business, 'Veg Momos');
+        $this->as($owner)->putJson('/api/v1/business/service-settings', ['modes' => ['pickup', 'dine_in'], 'defaultMode' => 'pickup'])->assertOk();
+        $table = $this->as($owner)->postJson('/api/v1/business/tables', ['label' => 'T1', 'capacity' => 4])->json('data.id');
+
+        $id = $this->as($owner)->postJson('/api/v1/business/orders', [
+            'items' => [['type' => 'product', 'id' => $momos->uuid, 'variant' => 'h']],
+            'serviceType' => 'dine_in', 'table' => $table,
+        ])->assertCreated()->assertJsonPath('data.kitchenStatus', 'queued')->json('data.id');
+
+        $this->as($owner)->patchJson("/api/v1/business/orders/{$id}/status", ['status' => 'paid', 'paymentMethod' => 'cod'])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'completed')
+            ->assertJsonPath('data.kitchenStatus', 'ready');
+
+        // Eaten and paid: neither cooking nor waiting for pickup on the kitchen screen.
+        $kitchen = $this->as($owner)->getJson('/api/v1/business/kitchen')->json('data');
+        $this->assertCount(0, $kitchen['orders']);
+        $this->assertCount(0, $kitchen['ready']);
+    }
+
     public function test_the_kitchen_adds_up_what_to_make_across_orders(): void
     {
         [$owner, $business] = $this->shop();

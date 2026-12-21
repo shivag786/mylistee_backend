@@ -1573,6 +1573,13 @@ class OrderService
         // no separate "Complete" step and the customer gets one message, not two.
         // Food still being made stays on the kitchen screen (see KitchenController).
         $order->update(['status' => OrderStatus::Completed, 'completed_at' => $order->paid_at]);
+        // A table bill paid at the end (Quick order, waiter, POS on a table):
+        // the food was eaten, so the kitchen ticket is done too. Without this
+        // it sat as "In kitchen" on the order and the kitchen screen for hours.
+        if ($order->table_id !== null && $order->kitchen_status !== null && $order->kitchen_status !== KitchenStatus::Ready) {
+            // Ready just before the payment, so it is not "waiting for pickup" either.
+            $order->update(['kitchen_status' => KitchenStatus::Ready, 'ready_at' => $order->paid_at->copy()->subSecond(), 'kitchen_changes' => null, 'kitchen_updated_at' => null]);
+        }
         // An advance kept back for this order goes to the shop now.
         $this->releaseAdvance($order);
         // A POS bill with the shop's next-visit offer on: the paid bill and a

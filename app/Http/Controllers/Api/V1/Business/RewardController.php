@@ -38,8 +38,10 @@ class RewardController extends Controller
             'comeback' => $setting->comeback,
             // Always the steps shape, whatever the row was saved as.
             'loyalty' => $this->rewards->loyaltySteps($setting->loyalty),
+            // The shop's own codes (not the one-time next-visit codes given on bills).
             'coupons' => Coupon::where('business_id', $business->id)
                 ->whereNull('customer_id')
+                ->where('kind', Coupon::KIND_CODE)
                 ->latest('id')
                 ->get()
                 ->map(fn (Coupon $c) => $this->couponRow($c)),
@@ -199,6 +201,8 @@ class RewardController extends Controller
             'expiresAt' => $c->expires_at?->toIso8601String(),
             'active' => $c->active,
             'live' => $c->isLive(),
+            // Sent with the next-visit WhatsApp after each bill.
+            'nextVisit' => \App\Models\ShopNextVisitOffer::query()->where('business_id', $c->business_id)->where('coupon_id', $c->id)->exists(),
         ];
     }
 

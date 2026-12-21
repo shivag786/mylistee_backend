@@ -40,6 +40,8 @@ class NextVisitController extends Controller
             'minBill' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:1000000'],
             'minOrder' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:1000000'],
             'validDays' => ['sometimes', 'integer', 'min:1', 'max:180'],
+            // Send one of the shop's own coupons (its uuid), or null for the offer above.
+            'couponId' => ['sometimes', 'nullable', 'string', 'max:64'],
         ]);
         if (($data['type'] ?? null) === 'percent' && isset($data['value']) && $data['value'] > 90) {
             return ApiResponse::error('A percent offer can be at most 90%.', ['value' => ['A percent offer can be at most 90%.']], 422);

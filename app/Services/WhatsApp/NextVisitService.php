@@ -59,6 +59,12 @@ class NextVisitService
             'min_order' => array_key_exists('minOrder', $data) ? $data['minOrder'] : $offer->min_order,
             'valid_days' => $data['validDays'] ?? $offer->valid_days,
         ]);
+        // "Send my coupon": one of the shop's own coupons (null: the offer above).
+        if (array_key_exists('couponId', $data)) {
+            $offer->coupon_id = $data['couponId'] === null ? null : Coupon::query()
+                ->where('business_id', $business->id)->whereNull('customer_id')
+                ->where('kind', Coupon::KIND_CODE)->where('uuid', $data['couponId'])->value('id');
+        }
         if ($offer->discount_type !== 'percent') {
             $offer->max_off = null;
         }
@@ -174,7 +180,22 @@ class NextVisitService
                 'validDays' => (int) $offer->valid_days,
                 'label' => $offer->label(),
                 'saved' => $offer->exists,
+                // The shop's coupon this offer sends, and whether it can still go.
+                'coupon' => $offer->coupon_id && $offer->coupon ? [
+                    'id' => $offer->coupon->uuid,
+                    'code' => $offer->coupon->code,
+                    'title' => $offer->coupon->title,
+                    'label' => $offer->coupon->label(),
+                    'expiresAt' => $offer->coupon->expires_at?->toIso8601String(),
+                    'live' => $offer->liveCoupon() !== null,
+                ] : null,
             ],
+            // The shop's own coupons to pick from.
+            'coupons' => Coupon::query()->where('business_id', $business->id)->whereNull('customer_id')
+                ->where('kind', Coupon::KIND_CODE)->latest('id')->get()
+                ->filter(fn (Coupon $c) => $c->isLive())
+                ->map(fn (Coupon $c) => ['id' => $c->uuid, 'code' => $c->code, 'title' => $c->title, 'label' => $c->label(), 'expiresAt' => $c->expires_at?->toIso8601String()])
+                ->values()->all(),
             'ready' => $this->ready(),
             'whatsappOn' => $this->settings->active(),
             'shopPays' => $this->wallet->enabled(),
@@ -220,6 +241,10 @@ class NextVisitService
         $preset = collect(WhatsAppTemplateService::PRESETS)->firstWhere('key', 'next_visit');
         $template = $this->events->templateFor(self::EVENT);
         $body = (string) ($template?->body ?: ($preset['body'] ?? ''));
+        $coupon = $offer->liveCoupon();
+        if ($coupon?->expires_at !== null) {
+            $till = min($coupon->expires_at, now()->addDays((int) $offer->valid_days))->timezone(config('app.business_timezone'))->format('j M Y');
+        }
         $values = ['Priya', $business->name, 'A12', '₹340', $offer->label(), 'NEXTAB12C', $till];
 
         return WhatsAppSender::render($body, $values);
@@ -235,19 +260,27 @@ class NextVisitService
             $code = 'NEXT'.Str::upper(Str::random(5));
         } while (Coupon::query()->where('business_id', $order->business_id)->where('code', $code)->exists());
 
+        // The shop's chosen coupon gives its terms (and its end date, if sooner);
+        // the code itself stays one-time for this customer, so it can't be passed on.
+        $from = $offer->liveCoupon();
+        $expires = Carbon::now(config('app.business_timezone'))->addDays((int) $offer->valid_days)->endOfDay()->utc();
+        if ($from?->expires_at !== null && $from->expires_at->lt($expires)) {
+            $expires = $from->expires_at->copy()->utc();
+        }
+
         return Coupon::create([
             'business_id' => $order->business_id,
             'customer_id' => $order->customer_id,
             'code' => $code,
-            'title' => 'Next visit offer',
+            'title' => $from !== null ? "Next visit · {$from->code}" : 'Next visit offer',
             'kind' => Coupon::KIND_COMEBACK,
-            'discount_type' => $offer->discount_type,
-            'value' => $offer->value,
-            'max_discount' => $offer->max_off,
-            'min_bill' => $offer->min_bill,
+            'discount_type' => $from?->discount_type ?? $offer->discount_type,
+            'value' => $from?->value ?? $offer->value,
+            'max_discount' => $from !== null ? $from->max_discount : $offer->max_off,
+            'min_bill' => $from !== null ? $from->min_bill : $offer->min_bill,
             'per_customer_limit' => 1,
             'usage_limit' => 1,
-            'expires_at' => Carbon::now(config('app.business_timezone'))->addDays((int) $offer->valid_days)->endOfDay()->utc(),
+            'expires_at' => $expires,
             'source_order_id' => $order->id,
             'phone' => $phone,
         ]);

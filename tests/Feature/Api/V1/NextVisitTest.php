@@ -145,6 +145,42 @@ class NextVisitTest extends TestCase
         $this->assertSame(1, $business->fresh()->whatsapp_credits);
     }
 
+    public function test_the_shop_sends_its_own_coupon_as_the_next_visit_offer(): void
+    {
+        [$owner, $business, $product] = $this->shop();
+        $this->template();
+        $business->forceFill(['whatsapp_credits' => 5])->save();
+
+        $couponId = $this->as($owner)->postJson('/api/v1/business/coupons', [
+            'code' => 'COMEBACK50', 'discountType' => 'flat', 'value' => 50, 'minBill' => 100,
+        ])->assertSuccessful()->json('data.id');
+
+        $this->as($owner)->putJson('/api/v1/business/whatsapp/next-visit', ['active' => true, 'couponId' => $couponId])->assertOk()
+            ->assertJsonPath('data.offer.coupon.code', 'COMEBACK50')
+            ->assertJsonPath('data.offer.label', '₹50 off')
+            ->assertJsonPath('data.coupons.0.code', 'COMEBACK50');
+        $this->as($owner)->getJson('/api/v1/business/rewards')->assertOk()
+            ->assertJsonPath('data.coupons.0.nextVisit', true);
+
+        $this->bill($owner, $product, ['customerPhone' => '9876543212']);
+        $message = WhatsAppMessage::query()->where('purpose', 'next_visit')->sole();
+        $code = Coupon::query()->where('code', 'like', 'NEXT%')->sole();
+        // A one-time code with the coupon's terms, not the shared code itself.
+        $this->assertSame('flat', $code->discount_type);
+        $this->assertSame(50.0, (float) $code->value);
+        $this->assertSame(100.0, (float) $code->min_bill);
+        $this->assertSame(1, $code->usage_limit);
+        $this->assertStringContainsString('₹50 off', (string) $message->body);
+        $this->assertStringContainsString($code->code, (string) $message->body);
+
+        // The one-time codes stay off the shop's own coupon list.
+        $this->assertCount(1, $this->as($owner)->getJson('/api/v1/business/rewards')->json('data.coupons'));
+
+        // Back to its own offer.
+        $this->as($owner)->putJson('/api/v1/business/whatsapp/next-visit', ['couponId' => null])->assertOk()
+            ->assertJsonPath('data.offer.coupon', null);
+    }
+
     public function test_no_credits_and_no_balance_means_no_message_and_the_shop_sees_why(): void
     {
         [$owner, $business, $product] = $this->shop();

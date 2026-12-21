@@ -69,7 +69,9 @@ use App\Http\Controllers\Api\V1\Business\RawMaterialController;
 use App\Http\Controllers\Api\V1\Business\RedemptionController;
 use App\Http\Controllers\Api\V1\Business\ReelController;
 use App\Http\Controllers\Api\V1\Business\ListeePayController;
+use App\Http\Controllers\Api\V1\Business\ProductSheetController;
 use App\Http\Controllers\Api\V1\Business\ReportHistoryController;
+use App\Http\Controllers\Api\V1\Business\ReportPackController;
 use App\Http\Controllers\Api\V1\Business\ReviewController as OwnerReviewController;
 use App\Http\Controllers\Api\V1\Business\RewardController;
 use App\Http\Controllers\Api\V1\Business\SalesReportController;
@@ -147,6 +149,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     Route::get('pay/{uuid}/bill', [BillPayController::class, 'pdf'])->middleware('throttle:120,1')->name('bill.pdf');
     // A shop's report file (PDF / Excel); the sealed link is the key, for 15 minutes.
     Route::get('reports/download', [ReportHistoryController::class, 'download'])->middleware('throttle:30,1')->name('reports.download');
+    Route::get('reports/pack-download', [ReportPackController::class, 'download'])->middleware('throttle:30,1')->name('reports.pack.download');
+    Route::get('products/download', [ProductSheetController::class, 'download'])->middleware('throttle:30,1')->name('products.download');
     Route::get('listee-pay/download', [ListeePayController::class, 'download'])->middleware('throttle:30,1')->name('listee-pay.download');
     // WhatsApp recharge opened from the vendor app: Razorpay Checkout for one order, no sign-in.
     Route::get('recharge/{uuid}', [WhatsAppRechargeController::class, 'show'])->middleware('throttle:30,1')->name('whatsapp-recharge.show');
@@ -495,6 +499,9 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::get('products', [ProductController::class, 'index'])->name('products.index');
             Route::post('products', [ProductController::class, 'store'])->name('products.store');
             Route::patch('products/reorder', [ProductController::class, 'reorder'])->name('products.reorder');
+            // The menu as Excel / PDF, and the Excel back in (check first, then apply).
+            Route::post('products/export', [ProductSheetController::class, 'export'])->middleware('throttle:20,1')->name('products.export');
+            Route::post('products/import', [ProductSheetController::class, 'import'])->middleware('throttle:20,1')->name('products.import');
             Route::post('products/{uuid}', [ProductController::class, 'update'])->name('products.update'); // POST + _method for multipart
             Route::put('products/{uuid}', [ProductController::class, 'update']);
             Route::delete('products/{uuid}', [ProductController::class, 'destroy'])->name('products.destroy');
@@ -677,6 +684,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             // Reports & history: every money entry with filters, day by day, PDF / Excel.
             Route::get('reports/history', [ReportHistoryController::class, 'history'])->name('reports.history');
             Route::post('reports/export', [ReportHistoryController::class, 'export'])->middleware('throttle:20,1')->name('reports.export');
+            Route::post('reports/pack', [ReportPackController::class, 'export'])->middleware('throttle:40,1')->name('reports.pack');
             Route::post('reports/hide', [ReportHistoryController::class, 'hide'])->middleware('throttle:60,1')->name('reports.hide');
             Route::get('listee-pay', [ListeePayController::class, 'index'])->name('listee-pay.index');
             Route::post('listee-pay/export', [ListeePayController::class, 'export'])->middleware('throttle:20,1')->name('listee-pay.export');

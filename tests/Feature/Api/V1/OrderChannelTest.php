@@ -83,4 +83,25 @@ class OrderChannelTest extends TestCase
         $this->as($owner)->putJson('/api/v1/business/payment-message', ['kotOnAccept' => true])->assertOk()->assertJsonPath('data.kotOnAccept', true);
         $this->as($owner)->putJson('/api/v1/business/payment-message', ['kotOnAccept' => 'maybe'])->assertUnprocessable();
     }
+
+    public function test_order_history_pages_carry_totals_for_the_whole_list(): void
+    {
+        $owner = User::factory()->businessOwner()->create();
+        $business = Business::factory()->create(['owner_id' => $owner->id]);
+        $make = fn (array $a) => Order::factory()->create(['business_id' => $business->id, 'source' => 'counter'] + $a);
+        $make(['status' => 'completed', 'total' => 300, 'payment_method' => 'cod']);
+        $make(['status' => 'completed', 'total' => 200, 'payment_method' => 'upi']);
+        $make(['status' => 'confirmed', 'total' => 150]);
+        $make(['status' => 'cancelled', 'total' => 999]);
+
+        $summary = $this->as($owner)->getJson('/api/v1/business/orders?status=all&page=1&perPage=5')
+            ->assertOk()->json('meta.summary');
+
+        $this->assertSame(3, $summary['orders']);
+        $this->assertEquals(650, $summary['sales']);
+        $this->assertEquals(150, $summary['due']);
+        $pay = collect($summary['payments'])->pluck('amount', 'method');
+        $this->assertEquals(300, $pay['cash']);
+        $this->assertEquals(200, $pay['upi']);
+    }
 }

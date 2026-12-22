@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\V1\Business\Concerns\ResolvesBusiness;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\OrderResource;
 use App\Models\Order;
+use App\Services\DayReportService;
 use App\Services\KhataService;
 use App\Services\OrderService;
 use App\Services\ShopPushService;
@@ -102,6 +103,8 @@ class OrderController extends Controller
 
         // Page by page for history, so a busy month never loads at once.
         if ($request->filled('page')) {
+            // The totals over every page (not just this one), for the boxes above the list.
+            $summary = $this->summary(clone $query);
             $page = $query->paginate((int) $request->integer('perPage', 30));
 
             return ApiResponse::success(OrderResource::collection($page->items()), 'Orders retrieved.', meta: [
@@ -109,6 +112,7 @@ class OrderController extends Controller
                 'lastPage' => $page->lastPage(),
                 'perPage' => $page->perPage(),
                 'total' => $page->total(),
+                'summary' => $summary,
             ]);
         }
 
@@ -507,6 +511,27 @@ class OrderController extends Controller
             'payments' => ['nullable', 'array', 'max:6'],
             'payments.*.method' => ['required', Rule::in(PaymentMethod::values())],
             'payments.*.amount' => ['nullable', 'numeric', 'min:0', 'max:9999999'],
+        ];
+    }
+
+    /**
+     * Orders, sales and where the money came from, over the whole filtered list.
+     * Cancelled bills count nowhere; a bill not paid yet counts as due.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<Order>|\Illuminate\Database\Eloquent\Relations\HasMany<Order, \App\Models\Business>  $query
+     * @return array{orders: int, sales: float, due: float, payments: list<array{method: string, label: string, orders: int, amount: float}>}
+     */
+    private function summary($query): array
+    {
+        $orders = $query->setEagerLoads([])->reorder()->get()
+            ->filter(fn (Order $o) => $o->status !== OrderStatus::Cancelled);
+        $paid = $orders->filter(fn (Order $o) => $o->payment_method !== null || ! empty($o->payment_split));
+
+        return [
+            'orders' => $orders->count(),
+            'sales' => round((float) $orders->sum('total'), 2),
+            'due' => round((float) $orders->diff($paid)->sum('total'), 2),
+            'payments' => app(DayReportService::class)->payments($paid)['rows'],
         ];
     }
 }

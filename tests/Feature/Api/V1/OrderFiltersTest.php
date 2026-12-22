@@ -43,7 +43,9 @@ class OrderFiltersTest extends TestCase
         $this->assertSame($open['token'], $this->getJson("$all&q={$open['token']}")->json('data.0.token'));
 
         $page = $this->getJson("$all&page=2&perPage=5")->assertOk();
-        $this->assertSame(['currentPage' => 2, 'lastPage' => 1, 'perPage' => 5, 'total' => 4], $page->json('meta'));
+        // The totals ride along (summary); the paging itself is unchanged.
+        $this->assertSame(['currentPage' => 2, 'lastPage' => 1, 'perPage' => 5, 'total' => 4], array_diff_key($page->json('meta'), ['summary' => 0]));
+        $this->assertSame(4, $page->json('meta.summary.orders'));
 
         $oldest = $this->getJson("$all&sort=oldest")->json('data');
         $this->assertSame($open['token'], end($oldest)['token']);

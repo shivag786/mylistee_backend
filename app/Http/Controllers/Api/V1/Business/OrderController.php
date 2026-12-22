@@ -60,7 +60,7 @@ class OrderController extends Controller
             // below, and an unpaid order must not reach the shop by either road:
             // it is not an order yet, and the customer may never pay for it.
             ->where('status', '!=', OrderStatus::AwaitingPayment->value)
-            ->with(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name', 'latestWhatsApp'])
+            ->with(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name,role', 'creator.staffProfile:id,user_id,role', 'latestWhatsApp'])
             // `all` = every status (today's orders, say, with from/to).
             ->when($request->string('status')->trim()->value(), fn ($q, $s) => $s === 'all' ? $q : $q->where('status', $s))
             ->when(
@@ -263,7 +263,7 @@ class OrderController extends Controller
         }
 
         return ApiResponse::success(
-            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name', 'latestWhatsApp'])),
+            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name,role', 'creator.staffProfile:id,user_id,role', 'latestWhatsApp'])),
             "Order #{$order->token} created.".$joinNote,
             status: 201,
         );
@@ -318,7 +318,7 @@ class OrderController extends Controller
         $order = $this->orders->edit($order, $validated, $user);
 
         return ApiResponse::success(
-            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name', 'latestWhatsApp'])),
+            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name,role', 'creator.staffProfile:id,user_id,role', 'latestWhatsApp'])),
             "Order #{$order->token} updated.",
         );
     }
@@ -338,7 +338,7 @@ class OrderController extends Controller
         $order = $this->orders->extendTimer($order, (int) $validated['addMinutes']);
 
         return ApiResponse::success(
-            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name', 'latestWhatsApp'])),
+            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name,role', 'creator.staffProfile:id,user_id,role', 'latestWhatsApp'])),
             "Timer moved by {$validated['addMinutes']} min.",
         );
     }
@@ -357,7 +357,7 @@ class OrderController extends Controller
         $order = $this->orders->setKitchenStatus($order, KitchenStatus::from($validated['status']), $request->user());
 
         return ApiResponse::success(
-            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name', 'latestWhatsApp'])),
+            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name,role', 'creator.staffProfile:id,user_id,role', 'latestWhatsApp'])),
             $order->kitchen_status === KitchenStatus::Ready ? "Order #{$order->token} is ready." : 'Order updated.',
         );
     }
@@ -376,7 +376,7 @@ class OrderController extends Controller
         $order->forceFill(['kitchen_changes' => $left === [] ? null : $left])->saveQuietly();
 
         return ApiResponse::success(
-            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name', 'latestWhatsApp'])),
+            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name,role', 'creator.staffProfile:id,user_id,role', 'latestWhatsApp'])),
             'Noted.',
         );
     }
@@ -449,7 +449,7 @@ class OrderController extends Controller
         );
 
         return ApiResponse::success(
-            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name', 'latestWhatsApp'])),
+            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name,role', 'creator.staffProfile:id,user_id,role', 'latestWhatsApp'])),
             'Order updated.',
         );
     }
@@ -471,7 +471,7 @@ class OrderController extends Controller
         $order = $this->orders->merge($from, $into, $request->user());
 
         return ApiResponse::success(
-            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name', 'latestWhatsApp'])),
+            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name,role', 'creator.staffProfile:id,user_id,role', 'latestWhatsApp'])),
             "Merged into order #{$order->token}.",
         );
     }
@@ -492,7 +492,7 @@ class OrderController extends Controller
         ]);
 
         [$left, $new] = $this->orders->split($order, $data['items'], $request->user());
-        $with = ['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name', 'latestWhatsApp'];
+        $with = ['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name,role', 'creator.staffProfile:id,user_id,role', 'latestWhatsApp'];
 
         return ApiResponse::success([
             'order' => new OrderResource($left->load($with)),

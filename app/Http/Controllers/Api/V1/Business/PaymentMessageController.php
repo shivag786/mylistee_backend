@@ -52,6 +52,7 @@ class PaymentMessageController extends Controller
             // Kitchen ticket per order type; null hands it back to each device's switch.
             'kotDineIn' => ['sometimes', 'nullable', 'boolean'],
             'kotPickup' => ['sometimes', 'nullable', 'boolean'],
+            'kotOnAccept' => ['sometimes', 'boolean'],
         ]);
 
         $changes = [];
@@ -60,6 +61,9 @@ class PaymentMessageController extends Controller
         }
         if (array_key_exists('billPrint', $data)) {
             $changes['bill_print'] = (bool) $data['billPrint'];
+        }
+        if (array_key_exists('kotOnAccept', $data)) {
+            $changes['kot_on_accept'] = (bool) $data['kotOnAccept'];
         }
         if (array_key_exists('orderAlerts', $data)) {
             $changes['wa_order_alerts'] = (bool) $data['orderAlerts'];
@@ -164,7 +168,7 @@ class PaymentMessageController extends Controller
         }
 
         return ApiResponse::success([
-            'order' => new OrderResource($order->fresh()->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name', 'latestWhatsApp'])),
+            'order' => new OrderResource($order->fresh()->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name,role', 'creator.staffProfile:id,user_id,role', 'latestWhatsApp'])),
             'print' => $print,
             'whatsapp' => $whatsapp,
             // "By a button": the screen offers the WhatsApp bill button instead.
@@ -183,6 +187,8 @@ class PaymentMessageController extends Controller
             // KOT for dine-in, and for pickup / takeaway / delivery (null: not chosen yet).
             'kotDineIn' => $settings->kot_dine_in,
             'kotPickup' => $settings->kot_pickup,
+            // Print the KOT by itself when an order is accepted (off: only by a tap).
+            'kotOnAccept' => (bool) ($settings->kot_on_accept ?? false),
             'upiReady' => filled($settings->upi_id),
             // Listee has the approved bill templates switched on.
             'ready' => $this->whatsapp->templateFor('order_payment') !== null || $this->whatsapp->templateFor('order_receipt') !== null,

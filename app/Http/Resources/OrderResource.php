@@ -162,6 +162,8 @@ class OrderResource extends JsonResource
             // Who did what (the shop's eyes only).
             $this->mergeWhen($request->routeIs('business.*'), fn () => [
                 'createdBy' => $this->created_by ? $this->creator?->name : null,
+                // counter · waiter · table_qr · app: the tag on the shop's card.
+                'channel' => $this->resource->channel(),
                 'cancelledAt' => $this->cancelled_at?->toIso8601String(),
                 'cancelReason' => $this->cancel_reason,
                 'mergedInto' => $this->merged_into_id ? Order::whereKey($this->merged_into_id)->value('token') : null,

@@ -381,6 +381,22 @@ class Order extends Model
         return $this->belongsTo(User::class, 'created_by');
     }
 
+    /**
+     * Where the order came from, as the tag on the shop's card: 'table_qr'
+     * (the customer scanned a table's QR), 'app' (the customer ordered from
+     * the app or the shop's link), 'waiter' (a staff member with the waiter
+     * role took it) or 'counter' (the owner or any other staff at the POS).
+     */
+    public function channel(): string
+    {
+        if (($this->source ?? 'app') !== 'counter') {
+            return $this->table_id !== null ? 'table_qr' : 'app';
+        }
+        $creator = $this->creator;
+
+        return $creator?->isStaff() && $creator->staffProfile?->role === 'waiter' ? 'waiter' : 'counter';
+    }
+
     /** Who marked it paid. @return BelongsTo<User, $this> */
     public function payer(): BelongsTo
     {

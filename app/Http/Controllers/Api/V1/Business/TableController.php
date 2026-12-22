@@ -49,8 +49,8 @@ class TableController extends Controller
             ->whereIn('status', [OrderStatus::Placed->value, OrderStatus::Confirmed->value])
             ->where('placed_at', '>=', now()->subHours(12))
             ->orderBy('placed_at')
-            ->with('customer:id,name')
-            ->get(['id', 'uuid', 'token', 'table_id', 'table_bill', 'table_tag', 'joined_tables', 'customer_id', 'customer_label', 'delivery_phone', 'total', 'placed_at', 'kitchen_status', 'bill_printed_at']);
+            ->with(['customer:id,name', 'creator:id,name,role', 'creator.staffProfile:id,user_id,role'])
+            ->get(['id', 'uuid', 'token', 'status', 'source', 'created_by', 'table_id', 'table_bill', 'table_tag', 'joined_tables', 'customer_id', 'customer_label', 'delivery_phone', 'total', 'placed_at', 'kitchen_status', 'bill_printed_at']);
         $open = $openOrders->groupBy('table_id');
         $label = $tables->pluck('label', 'id');
         // Tables a party joined to its bill on another table (T4 → T3-A).
@@ -108,6 +108,9 @@ class TableController extends Controller
                         'printed' => $o->bill_printed_at !== null,
                         // Other tables this party also sits at ("T4").
                         'joined' => $joinedLabels($o),
+                        // placed: a table-QR order still to accept. channel: counter · waiter · table_qr · app.
+                        'status' => $o->status->value,
+                        'channel' => $o->channel(),
                     ])->values(),
                     // kot: food still with the kitchen · printed: every bill handed
                     // over, waiting for the money · running: eating.

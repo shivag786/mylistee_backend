@@ -135,6 +135,25 @@ class PaymentMessageTest extends TestCase
         $this->as($owner)->putJson('/api/v1/business/payment-message', ['mode' => 'loud'])->assertStatus(422);
     }
 
+    public function test_the_shop_picks_a_kot_for_dine_in_and_for_pickup(): void
+    {
+        [$owner] = $this->shop(upi: false);
+
+        // Not chosen yet: every device keeps its own KOT switch.
+        $this->as($owner)->getJson('/api/v1/business/payment-message')
+            ->assertOk()->assertJsonPath('data.kotDineIn', null)->assertJsonPath('data.kotPickup', null);
+
+        $this->as($owner)->putJson('/api/v1/business/payment-message', ['kotDineIn' => true, 'kotPickup' => false])
+            ->assertOk()->assertJsonPath('data.kotDineIn', true)->assertJsonPath('data.kotPickup', false)
+            ->assertJsonPath('data.billPrint', true);
+
+        // One switch at a time leaves the other alone.
+        $this->as($owner)->putJson('/api/v1/business/payment-message', ['kotPickup' => true])
+            ->assertOk()->assertJsonPath('data.kotDineIn', true)->assertJsonPath('data.kotPickup', true);
+
+        $this->as($owner)->putJson('/api/v1/business/payment-message', ['kotDineIn' => 'often'])->assertStatus(422);
+    }
+
     public function test_the_send_button_sends_the_amount_due_with_a_pay_link(): void
     {
         [$owner, $business, $product] = $this->shop();

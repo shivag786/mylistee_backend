@@ -49,6 +49,9 @@ class PaymentMessageController extends Controller
             'billPrint' => ['sometimes', 'boolean'],
             'orderAlerts' => ['sometimes', 'boolean'],
             'customerUpdates' => ['sometimes', 'boolean'],
+            // Kitchen ticket per order type; null hands it back to each device's switch.
+            'kotDineIn' => ['sometimes', 'nullable', 'boolean'],
+            'kotPickup' => ['sometimes', 'nullable', 'boolean'],
         ]);
 
         $changes = [];
@@ -63,6 +66,11 @@ class PaymentMessageController extends Controller
         }
         if (array_key_exists('customerUpdates', $data)) {
             $changes['wa_customer_updates'] = (bool) $data['customerUpdates'];
+        }
+        foreach (['kotDineIn' => 'kot_dine_in', 'kotPickup' => 'kot_pickup'] as $key => $column) {
+            if (array_key_exists($key, $data)) {
+                $changes[$column] = $data[$key] === null ? null : (bool) $data[$key];
+            }
         }
         if ($changes !== []) {
             $business->posSettings()->update($changes);
@@ -172,6 +180,9 @@ class PaymentMessageController extends Controller
         return [
             'mode' => $settings->pay_message ?: 'off',
             'billPrint' => (bool) ($settings->bill_print ?? true),
+            // KOT for dine-in, and for pickup / takeaway / delivery (null: not chosen yet).
+            'kotDineIn' => $settings->kot_dine_in,
+            'kotPickup' => $settings->kot_pickup,
             'upiReady' => filled($settings->upi_id),
             // Listee has the approved bill templates switched on.
             'ready' => $this->whatsapp->templateFor('order_payment') !== null || $this->whatsapp->templateFor('order_receipt') !== null,

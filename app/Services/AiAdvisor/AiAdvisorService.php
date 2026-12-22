@@ -77,16 +77,17 @@ class AiAdvisorService
      */
     public function generate(Business $business, string $kind, string $source = 'system'): array
     {
-        $stats = $kind === AiSuggestion::KIND_SALES ? $this->stats->sales($business) : $this->stats->growth($business);
+        $sales = AiSuggestion::isSalesKind($kind);
+        $stats = $sales ? $this->stats->sales($business) : $this->stats->growth($business);
         if ($stats['orders'] < self::MIN_ORDERS) {
             throw ValidationException::withMessages(['orders' => [
                 'AI ideas need at least '.self::MIN_ORDERS.' completed orders in the last '.$stats['windowDays'].' days. Keep billing on Listee and check back soon.',
             ]]);
         }
 
-        $catalog = collect($kind === AiSuggestion::KIND_SALES ? $stats['catalog'] : $this->stats->catalog($business))->keyBy('id')->all();
-        [$system, $prompt] = $kind === AiSuggestion::KIND_SALES
-            ? $this->salesPrompt($business, $stats)
+        $catalog = collect($sales ? $stats['catalog'] : $this->stats->catalog($business))->keyBy('id')->all();
+        [$system, $prompt] = $sales
+            ? $this->salesPrompt($business, $stats, $kind)
             : $this->growthPrompt($business, $stats, $catalog);
 
         $content = $this->ai->askGemini($system, [['text' => $prompt]], temperature: 0.7, timeout: 90);
@@ -98,7 +99,14 @@ class AiAdvisorService
             if (! is_array($row)) {
                 continue;
             }
-            $safe = $kind === AiSuggestion::KIND_SALES ? $this->guard->sales($row, $catalog) : $this->guard->growth($row);
+            $safe = $sales ? $this->guard->sales($row, $catalog) : $this->guard->growth($row);
+            // A Grow tab asks for one sort only: drop what does not belong there.
+            if ($safe !== null && $kind === AiSuggestion::KIND_COMBO && $safe['type'] !== 'combo') {
+                $safe = null;
+            }
+            if ($safe !== null && $kind === AiSuggestion::KIND_OFFER && $safe['type'] === 'combo') {
+                $safe = null;
+            }
             if ($safe !== null) {
                 $clean[] = $safe;
             }
@@ -148,7 +156,7 @@ class AiAdvisorService
         }
         $business = $s->business;
 
-        return $s->kind === AiSuggestion::KIND_SALES
+        return AiSuggestion::isSalesKind($s->kind)
             ? $this->approveSales($s, $business, $actor, $edits)
             : $this->approveGrowth($s, $business, $actor, $edits);
     }
@@ -179,7 +187,10 @@ class AiAdvisorService
         }
 
         $start = now();
-        $end = now()->addDays($safe['validityDays'])->endOfDay();
+        // The Grow page picks the last day (today = 24 h, tomorrow = 48 h, or a date).
+        $end = isset($edits['until'])
+            ? Carbon::parse((string) $edits['until'], $this->tz())->endOfDay()->setTimezone(config('app.timezone'))
+            : now()->addDays($safe['validityDays'])->endOfDay();
         $products = Product::query()->where('business_id', $business->id)->whereIn('id', $safe['productIds'])->get()->keyBy('id');
 
         $result = DB::transaction(function () use ($safe, $business, $actor, $start, $end, $products): array {
@@ -350,7 +361,7 @@ class AiAdvisorService
     // ------------------------------------------------------------- prompts
 
     /** @return array{0: string, 1: string} */
-    private function salesPrompt(Business $business, array $stats): array
+    private function salesPrompt(Business $business, array $stats, string $kind = AiSuggestion::KIND_SALES): array
     {
         $max = $this->guard->maxPercent();
         $ratio = (int) round((float) config('ai_advisor.rules.min_combo_price_ratio', 0.8) * 100);
@@ -365,8 +376,13 @@ class AiAdvisorService
         $prompt = "Shop: {$business->name}".($business->category ? " ({$business->category->name})" : '').($business->city ? ", {$business->city}" : '').".\n"
             ."Last {$stats['windowDays']} days of completed orders (aggregated):\n".json_encode($data, JSON_UNESCAPED_UNICODE)."\n\n"
             ."Menu (id | name | price | section):\n{$catalog}\n\n"
-            .'Give exactly '.$this->ai->ideasPerAnswer().' different suggestions to raise sales. Ideas: pair items that sell together into a combo, push slow items '
-            .'with a weak hour or weekday, a happy hour in the slowest hours, a bill-level offer to raise the average order value. '
+            .match ($kind) {
+                AiSuggestion::KIND_COMBO => 'Give exactly '.$this->ai->ideasPerAnswer().' different COMBO suggestions only (every "type" must be "combo"): pair items that sell together, a meal for one, a bigger pack for groups. ',
+                AiSuggestion::KIND_OFFER => 'Give exactly '.$this->ai->ideasPerAnswer().' different OFFER suggestions only, no combos (type percent | flat | bogo | happy_hour). Ideas: push slow items '
+                    .'with a weak hour or weekday, a happy hour in the slowest hours, a bill-level offer to raise the average order value. ',
+                default => 'Give exactly '.$this->ai->ideasPerAnswer().' different suggestions to raise sales. Ideas: pair items that sell together into a combo, push slow items '
+                    .'with a weak hour or weekday, a happy hour in the slowest hours, a bill-level offer to raise the average order value. ',
+            }
             ."Do not repeat an offer that is already active. A bill-level offer (product_ids []) works every day at all hours — for a day- or hour-specific deal, pick items.\n"
             ."Rules: no discount above {$max}%; a combo costs at least {$ratio}% of its items’ total; use only menu ids above; "
             .'BOGO must give at most '.$max.'% free (e.g. Buy 3 Get 1).'."\n"

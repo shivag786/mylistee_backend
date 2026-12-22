@@ -27,6 +27,9 @@ class SpinnerService
     /** Free-plan spin allowance (phase/02 §Spin Limit). */
     public const SPINS_PER_DAY = 1;
 
+    /** The wheel only runs with at least this many live prizes. */
+    public const MIN_PRIZES = 3;
+
     public function __construct(
         private readonly NotificationService $notifications,
         private readonly LoyaltyService $loyalty,
@@ -45,7 +48,7 @@ class SpinnerService
     public function isSpinnable(Business $business): bool
     {
         return $business->status === BusinessStatus::Active
-            && $business->offers()->live()->exists();
+            && $business->offers()->live()->count() >= self::MIN_PRIZES;
     }
 
     /**
@@ -74,7 +77,7 @@ class SpinnerService
             /** @var \Illuminate\Support\Collection<int, Offer> $offers */
             $offers = $business->offers()->live()->lockForUpdate()->get();
 
-            if ($offers->isEmpty()) {
+            if ($offers->count() < self::MIN_PRIZES) {
                 throw ValidationException::withMessages([
                     'business' => ['This business has no rewards available right now.'],
                 ]);

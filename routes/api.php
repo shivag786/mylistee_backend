@@ -62,6 +62,7 @@ use App\Http\Controllers\Api\V1\Business\PayoutAccountController;
 use App\Http\Controllers\Api\V1\Business\PersonalLinkController;
 use App\Http\Controllers\Api\V1\Business\ProductCategoryController;
 use App\Http\Controllers\Api\V1\Business\ProductController;
+use App\Http\Controllers\Api\V1\Business\GrowController;
 use App\Http\Controllers\Api\V1\Business\PromotionController;
 use App\Http\Controllers\Api\V1\Business\PushCampaignController;
 use App\Http\Controllers\Api\V1\Business\QrController;
@@ -588,6 +589,10 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::delete('tables/{uuid}', [TableController::class, 'destroy'])->name('tables.destroy');
 
             // Promotions — "Grow Sales" engine (Phase 7.2b)
+            // Grow page: what is running, use counts, stop (grow_sales module).
+            Route::get('grow', [GrowController::class, 'index'])->name('grow.index');
+            Route::post('grow/stop', [GrowController::class, 'stop'])->name('grow.stop');
+
             Route::get('promotions', [PromotionController::class, 'index'])->name('promotions.index');
             Route::post('promotions', [PromotionController::class, 'store'])->name('promotions.store');
             Route::put('promotions/{uuid}', [PromotionController::class, 'update'])->name('promotions.update');

@@ -40,7 +40,7 @@ class SpinFeedController extends Controller
 
         $shops = Business::query()
             ->where('status', BusinessStatus::Active->value)
-            ->whereHas('offers', fn ($q) => $q->live())
+            ->whereHas('offers', fn ($q) => $q->live(), '>=', \App\Services\SpinnerService::MIN_PRIZES)
             ->when($city !== '', fn ($q) => $q->where(fn ($w) => $w->where('city', $city)->orWhereNull('city')))
             ->with(['liveOffers'])
             ->latest('id')

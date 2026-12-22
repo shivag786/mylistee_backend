@@ -20,6 +20,21 @@ class AiSuggestion extends Model
 
     public const KIND_GROWTH = 'growth';
 
+    /** Grow page tabs: sales ideas narrowed to combos only, or to offers only. */
+    public const KIND_COMBO = 'combo';
+
+    public const KIND_OFFER = 'offer';
+
+    /** Kinds built from sales numbers and approved as offers / combos / coupons. */
+    public const SALES_KINDS = [self::KIND_SALES, self::KIND_COMBO, self::KIND_OFFER];
+
+    public const KINDS = [self::KIND_SALES, self::KIND_GROWTH, self::KIND_COMBO, self::KIND_OFFER];
+
+    public static function isSalesKind(string $kind): bool
+    {
+        return in_array($kind, self::SALES_KINDS, true);
+    }
+
     public const SALES_TYPES = ['percent', 'flat', 'combo', 'bogo', 'happy_hour'];
 
     public const GROWTH_TYPES = ['win_back', 'first_order', 'loyalty', 'review_request', 'slow_hour_push', 'item_highlight'];

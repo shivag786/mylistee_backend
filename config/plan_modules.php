@@ -21,7 +21,7 @@ return [
     'combos' => ['name' => 'Combos', 'description' => 'Combo deals', 'group' => 'Sell more', 'paths' => ['combos']],
     // Paid per use (OpenAI): like WhatsApp, off for plans nobody has set up.
     'ai_assistant' => ['name' => 'AI assistant', 'description' => 'Write dish text, offer ideas, notifications and replies with AI', 'group' => 'Sell more', 'paths' => ['ai']],
-    'grow_sales' => ['name' => 'Grow sales', 'description' => 'Promotions and timed discounts', 'group' => 'Sell more', 'paths' => ['promotions']],
+    'grow_sales' => ['name' => 'Grow sales', 'description' => 'Promotions and timed discounts', 'group' => 'Sell more', 'paths' => ['promotions', 'grow']],
     'rewards' => ['name' => 'Rewards & coupons', 'description' => 'Bill discount, come-back and loyalty-step coupons, coupon codes', 'group' => 'Bring customers back', 'paths' => ['rewards', 'coupons']],
     'loyalty' => ['name' => 'Loyalty coins', 'description' => 'Coins customers earn and spend at the shop', 'group' => 'Bring customers back', 'paths' => ['loyalty']],
     'spin_rewards' => ['name' => 'Spin rewards', 'description' => 'Spin-and-win offers', 'group' => 'Bring customers back', 'paths' => ['offers']],

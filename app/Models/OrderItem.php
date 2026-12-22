@@ -14,6 +14,7 @@ class OrderItem extends Model
         'order_id',
         'product_id',
         'combo_id',
+        'promotion_id',
         'item_type',
         'name',
         'options',

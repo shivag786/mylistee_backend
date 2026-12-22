@@ -99,7 +99,7 @@ class PublicBusinessController extends Controller
             'is_following',
             $user !== null && $business->followers()->where('customer_id', $user->id)->exists(),
         );
-        $hasOffers = $business->liveOffers->isNotEmpty();
+        $hasOffers = $business->liveOffers->count() >= \App\Services\SpinnerService::MIN_PRIZES;
 
         // Count the profile open as a visit (document/phase/02 §Customer Visit).
         // Best-effort: analytics logging must never break the page load.

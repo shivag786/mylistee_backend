@@ -19,7 +19,7 @@ class SpinFeedTest extends TestCase
     public function test_lists_only_shops_with_a_live_wheel_with_counts(): void
     {
         $wheel = Business::factory()->create(['total_rewards' => 3]);
-        Offer::factory()->count(2)->create(['business_id' => $wheel->id]);
+        Offer::factory()->count(3)->create(['business_id' => $wheel->id]);
         $archived = Business::factory()->create();
         Offer::factory()->archived()->create(['business_id' => $archived->id]);
         Business::factory()->create();
@@ -32,7 +32,7 @@ class SpinFeedTest extends TestCase
 
         $res->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.slug', $wheel->slug)
-            ->assertJsonCount(2, 'data.0.offers')
+            ->assertJsonCount(3, 'data.0.offers')
             ->assertJsonPath('data.0.players', 2)
             ->assertJsonPath('data.0.wins', 3)
             ->assertJsonPath('data.0.alreadySpunToday', null)
@@ -42,7 +42,7 @@ class SpinFeedTest extends TestCase
     public function test_counts_hidden_when_the_admin_turns_them_off(): void
     {
         $wheel = Business::factory()->create();
-        Offer::factory()->create(['business_id' => $wheel->id]);
+        Offer::factory()->count(3)->create(['business_id' => $wheel->id]);
         app(SettingService::class)->set(['spinShowCounts' => false]);
 
         $row = $this->getJson('/api/v1/spins')->assertOk()->json('data.0');
@@ -54,7 +54,7 @@ class SpinFeedTest extends TestCase
     public function test_signed_in_customer_sees_todays_spin_used(): void
     {
         $wheel = Business::factory()->create();
-        Offer::factory()->create(['business_id' => $wheel->id]);
+        Offer::factory()->count(3)->create(['business_id' => $wheel->id]);
         $customer = User::factory()->create();
         Spin::create(['customer_id' => $customer->id, 'business_id' => $wheel->id]);
 

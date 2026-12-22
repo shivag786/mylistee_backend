@@ -87,6 +87,8 @@ class AiAdvisorController extends Controller
             'value' => ['sometimes', 'numeric', 'min:0', 'max:100000'],
             'minOrder' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:100000'],
             'validityDays' => ['sometimes', 'integer', 'min:1', 'max:90'],
+            // Grow page: the offer's last day (today = 24 h, tomorrow = 48 h, or a date).
+            'until' => ['sometimes', 'date_format:Y-m-d', 'after_or_equal:yesterday', 'before_or_equal:+90 days'],
             'timeFrom' => ['sometimes', 'nullable', 'date_format:H:i'],
             'timeTo' => ['sometimes', 'nullable', 'date_format:H:i'],
             'days' => ['sometimes', 'array'],
@@ -118,7 +120,7 @@ class AiAdvisorController extends Controller
 
     private function kind(Request $request): string
     {
-        $data = $request->validate(['kind' => ['required', Rule::in([AiSuggestion::KIND_SALES, AiSuggestion::KIND_GROWTH])]]);
+        $data = $request->validate(['kind' => ['required', Rule::in(AiSuggestion::KINDS)]]);
 
         return $data['kind'];
     }

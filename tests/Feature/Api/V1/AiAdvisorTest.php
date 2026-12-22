@@ -260,4 +260,32 @@ class AiAdvisorTest extends TestCase
         $this->assertTrue(AiSuggestion::where('business_id', $this->shop->id)->where('kind', 'growth')->exists());
         $this->assertFalse(AiSuggestion::where('business_id', $quiet->id)->exists());
     }
+
+    public function test_grow_tabs_keep_only_their_own_kind_and_end_on_the_chosen_day(): void
+    {
+        $this->orders(5);
+        $chai = $this->menu['Chai']->id;
+        $samosa = $this->menu['Samosa']->id;
+        $this->fakeAi([
+            ['type' => 'combo', 'title' => 'Chai Samosa combo', 'product_ids' => [$chai, $samosa], 'value' => 45],
+            ['type' => 'percent', 'title' => 'Chai 10% off', 'product_ids' => [$chai], 'value' => 10],
+        ]);
+
+        // Combo tab: the percent offer is dropped; the sales tab is untouched.
+        $ideas = $this->as($this->owner)->postJson('/api/v1/business/ai/advisor/refresh', ['kind' => 'combo'])
+            ->assertOk()->assertJsonCount(1, 'data.suggestions')->json('data.suggestions');
+        $this->assertSame('combo', $ideas[0]['type']);
+        $this->as($this->owner)->getJson('/api/v1/business/ai/advisor?kind=combo')->assertOk()->assertJsonCount(1, 'data.suggestions');
+
+        // Offer tab next: the combo ideas stay pending.
+        $this->as($this->owner)->postJson('/api/v1/business/ai/advisor/refresh', ['kind' => 'offer'])
+            ->assertOk()->assertJsonCount(1, 'data.suggestions')->assertJsonPath('data.suggestions.0.type', 'percent');
+        $this->as($this->owner)->getJson('/api/v1/business/ai/advisor?kind=combo')->assertJsonCount(1, 'data.suggestions');
+
+        // "24 hours": it ends tonight, shop time.
+        $today = now('Asia/Kolkata')->toDateString();
+        $this->as($this->owner)->postJson("/api/v1/business/ai/advisor/{$ideas[0]['id']}/approve", ['until' => $today])->assertOk();
+        $combo = Combo::where('business_id', $this->shop->id)->firstOrFail();
+        $this->assertSame($today.' 23:59', $combo->ends_at->setTimezone('Asia/Kolkata')->format('Y-m-d H:i'));
+    }
 }

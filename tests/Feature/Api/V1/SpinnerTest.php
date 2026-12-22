@@ -23,7 +23,7 @@ class SpinnerTest extends TestCase
         return $user->createToken('api')->plainTextToken;
     }
 
-    private function businessWithOffers(int $offers = 2): Business
+    private function businessWithOffers(int $offers = 3): Business
     {
         $business = Business::factory()->create();
         Offer::factory()->count($offers)->create(['business_id' => $business->id]);
@@ -41,7 +41,7 @@ class SpinnerTest extends TestCase
             ->assertJsonPath('data.spin.available', true)
             ->assertJsonPath('data.spin.requiresLogin', true)
             ->assertJsonPath('data.spin.alreadySpunToday', null)
-            ->assertJsonCount(2, 'data.business.offers');
+            ->assertJsonCount(3, 'data.business.offers');
     }
 
     public function test_public_profile_hides_owner_only_fields(): void
@@ -128,13 +128,14 @@ class SpinnerTest extends TestCase
     {
         $customer = $this->customer();
         $business = Business::factory()->create();
-        $offer = Offer::factory()->limited(5)->create(['business_id' => $business->id]);
+        // The wheel needs three prizes; all limited, so whichever wins loses one.
+        $offers = Offer::factory()->count(3)->limited(5)->create(['business_id' => $business->id]);
 
         $this->withToken($this->token($customer))
             ->postJson('/api/v1/spinner/spin', ['businessSlug' => $business->slug])
             ->assertOk();
 
-        $this->assertSame(4, $offer->fresh()->remaining_quantity);
+        $this->assertSame(14, (int) Offer::whereIn('id', $offers->pluck('id'))->sum('remaining_quantity'));
     }
 
     public function test_alreadySpunToday_flag_reflects_history(): void

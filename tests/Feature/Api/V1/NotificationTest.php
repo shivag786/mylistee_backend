@@ -107,7 +107,7 @@ class NotificationTest extends TestCase
         $customer = User::factory()->create();
         $owner = User::factory()->businessOwner()->create();
         $business = Business::factory()->create(['owner_id' => $owner->id]);
-        Offer::factory()->create(['business_id' => $business->id]);
+        Offer::factory()->count(3)->create(['business_id' => $business->id]);
 
         $this->withToken($this->token($customer))
             ->postJson('/api/v1/spinner/spin', ['businessSlug' => $business->slug])

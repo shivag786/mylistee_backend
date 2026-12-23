@@ -17,6 +17,7 @@ return [
         'business.profile.show',
         'business.dashboard',
         'business.dashboard.today',
+        'business.dashboard.daily-idea.seen',
         'business.subscription.show',
         'business.product-categories.index',
         'business.products.index',

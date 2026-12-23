@@ -28,13 +28,13 @@ use RuntimeException;
  *
  * generate(): last-30-day aggregates → Gemini → AiAdvisorGuard → saved as
  * pending suggestions (the previous pending ones of that kind expire).
+ * A shop without enough orders gets a few "starter" ideas from its menu alone
+ * (config ai_advisor.starter); more unlock with real sales.
  * approve(): turns one into real promotions / a combo / a coupon through the
  * existing services, and for growth fires AiCampaignApproved (push).
  */
 class AiAdvisorService
 {
-    public const MIN_ORDERS = 3;
-
     public function __construct(
         private readonly AiAssistantService $ai,
         private readonly AdvisorStatsService $stats,
@@ -48,6 +48,38 @@ class AiAdvisorService
     public function available(): bool
     {
         return $this->ai->enabled() && $this->ai->provider() === 'gemini';
+    }
+
+    /** Orders in the window before the AI works from real sales. */
+    public function minOrders(): int
+    {
+        return max(1, (int) config('ai_advisor.starter.min_orders', 3));
+    }
+
+    /**
+     * Where the shop stands on the way to sales-based ideas. `active` = too
+     * few orders yet, so only starter ideas (from the menu) are given.
+     *
+     * @return array{active: bool, orders: int, ordersNeeded: int, windowDays: int, total: int, left: int}
+     */
+    public function starter(Business $business, string $kind): array
+    {
+        $orders = $this->stats->orderCount($business);
+        $total = max(0, (int) config('ai_advisor.starter.total', 5));
+        $active = $orders < $this->minOrders();
+        // Growth ideas write to past customers; a new shop has none to write to.
+        $left = $active && AiSuggestion::isSalesKind($kind)
+            ? max(0, $total - AiSuggestion::query()->where('business_id', $business->id)->where('stats->starter', true)->count())
+            : 0;
+
+        return [
+            'active' => $active,
+            'orders' => $orders,
+            'ordersNeeded' => $this->minOrders(),
+            'windowDays' => max(7, (int) config('ai_advisor.window_days', 30)),
+            'total' => $total,
+            'left' => $left,
+        ];
     }
 
     public function refreshesLeft(Business $business, string $kind): int
@@ -78,17 +110,25 @@ class AiAdvisorService
     public function generate(Business $business, string $kind, string $source = 'system'): array
     {
         $sales = AiSuggestion::isSalesKind($kind);
-        $stats = $sales ? $this->stats->sales($business) : $this->stats->growth($business);
-        if ($stats['orders'] < self::MIN_ORDERS) {
-            throw ValidationException::withMessages(['orders' => [
-                'AI ideas need at least '.self::MIN_ORDERS.' completed orders in the last '.$stats['windowDays'].' days. Keep billing on Listee and check back soon.',
-            ]]);
+        $starter = $this->starter($business, $kind);
+        $isStarter = $starter['active'];
+        if ($isStarter && $starter['left'] === 0) {
+            throw ValidationException::withMessages(['orders' => [$this->needSalesMessage($starter, $sales)]]);
         }
+        $stats = $sales ? $this->stats->sales($business) : $this->stats->growth($business);
+        $max = $isStarter
+            ? min($this->ai->ideasPerAnswer(), $starter['left'], max(1, (int) config('ai_advisor.starter.per_ask', 3)))
+            : $this->ai->ideasPerAnswer();
 
         $catalog = collect($sales ? $stats['catalog'] : $this->stats->catalog($business))->keyBy('id')->all();
-        [$system, $prompt] = $sales
-            ? $this->salesPrompt($business, $stats, $kind)
-            : $this->growthPrompt($business, $stats, $catalog);
+        if ($isStarter && count($catalog) < 2) {
+            throw ValidationException::withMessages(['menu' => ['Add at least 2 items with prices to your menu first. AI makes your first ideas from it.']]);
+        }
+        [$system, $prompt] = match (true) {
+            $isStarter => $this->starterPrompt($business, $stats, $kind, $max),
+            $sales => $this->salesPrompt($business, $stats, $kind),
+            default => $this->growthPrompt($business, $stats, $catalog),
+        };
 
         $content = $this->ai->askGemini($system, [['text' => $prompt]], temperature: 0.7, timeout: 90);
         $json = $this->ai->decodeJson($content);
@@ -108,9 +148,12 @@ class AiAdvisorService
                 $safe = null;
             }
             if ($safe !== null) {
+                if ($isStarter) {
+                    $safe['expectedImpact'] = ''; // no sales yet, so any forecast is a guess
+                }
                 $clean[] = $safe;
             }
-            if (count($clean) >= $this->ai->ideasPerAnswer()) {
+            if (count($clean) >= $max) {
                 break;
             }
         }
@@ -121,11 +164,17 @@ class AiAdvisorService
 
         $this->ai->record($business, 'advisor_'.$kind, $source);
         unset($stats['catalog']);
+        if ($isStarter) {
+            $stats['starter'] = true;
+        }
         $batch = (string) Str::uuid();
 
-        return DB::transaction(function () use ($business, $kind, $clean, $stats, $batch): array {
-            AiSuggestion::query()->where('business_id', $business->id)->where('kind', $kind)
-                ->where('status', 'pending')->update(['status' => 'expired']);
+        return DB::transaction(function () use ($business, $kind, $clean, $stats, $batch, $isStarter): array {
+            // Starter ideas are few, so a second ask adds to the first instead of replacing it.
+            if (! $isStarter) {
+                AiSuggestion::query()->where('business_id', $business->id)->where('kind', $kind)
+                    ->where('status', 'pending')->update(['status' => 'expired']);
+            }
 
             return array_map(fn (array $s) => AiSuggestion::create([
                 'business_id' => $business->id,
@@ -360,6 +409,53 @@ class AiAdvisorService
 
     // ------------------------------------------------------------- prompts
 
+    /** @param  array{orders: int, ordersNeeded: int, total: int}  $starter */
+    private function needSalesMessage(array $starter, bool $sales): string
+    {
+        $more = $starter['ordersNeeded'] - $starter['orders'];
+        $bills = $more.' more '.($more === 1 ? 'bill' : 'bills');
+
+        return $sales
+            ? "Your {$starter['total']} starter ideas are used. AI can not see what sells in your shop yet. Make {$bills} on Listee to get more ideas."
+            : "AI can not see your customers yet. Make {$bills} on Listee with the customer’s mobile number to get these ideas.";
+    }
+
+    /**
+     * First ideas for a shop with no sales history: the menu and its prices only.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function starterPrompt(Business $business, array $stats, string $kind, int $n): array
+    {
+        $max = $this->guard->maxPercent();
+        $ratio = (int) round((float) config('ai_advisor.rules.min_combo_price_ratio', 0.8) * 100);
+        $catalog = implode("\n", array_map(fn ($p) => "{$p['id']} | {$p['name']} | ₹{$p['price']}".($p['category'] ? " | {$p['category']}" : ''), $stats['catalog']));
+
+        $system = 'You are the sales manager of a small Indian shop that is new on Listee (local ordering + rewards app). '
+            .'There is no sales history yet, so you work only from its menu and prices. Never claim or imply sales numbers, best sellers, busy or slow hours. '
+            .'Reply with JSON only.';
+
+        $prompt = "Shop: {$business->name}".($business->category ? " ({$business->category->name})" : '').($business->city ? ", {$business->city}" : '').".\n"
+            ."Menu (id | name | price | section):\n{$catalog}\n\n"
+            .'Already running: '.json_encode($stats['activeOffers'], JSON_UNESCAPED_UNICODE)."\n\n"
+            ."Give exactly {$n} different ".match ($kind) {
+                AiSuggestion::KIND_COMBO => 'COMBO suggestions only (every "type" must be "combo"): items people naturally eat or buy together. ',
+                AiSuggestion::KIND_OFFER => 'OFFER suggestions only, no combos (type percent | flat | bogo): simple offers that bring in first customers. ',
+                default => 'suggestions (type percent | flat | combo | bogo) that bring in first customers. ',
+            }
+        ."Do not repeat what is already running.\n"
+        ."Rules: no discount above {$max}%; a combo costs at least {$ratio}% of its items’ total; use only menu ids above; "
+        ."BOGO must give at most {$max}% free (e.g. Buy 3 Get 1).\n"
+        .'Each suggestion: "type", "title" (short, English), '
+        .'"message" (what customers see, Hinglish in Roman script, max 120 characters), '
+        .'"reasoning" (1 sentence on why these items and prices fit, no sales claims), "product_ids" (menu ids; [] for a bill-level offer), '
+        .'"value" (percent number, ₹ amount, or the combo price — the message must use exactly this number), "items" (combo only: [{"id":5,"qty":2}]), '
+        .'"min_order" (₹ or null), "buy_qty"/"get_qty" (BOGO only), "validity_days" (1–30).'."\n"
+        .'Shape: {"suggestions":[{...}]}';
+
+        return [$system, $prompt];
+    }
+
     /** @return array{0: string, 1: string} */
     private function salesPrompt(Business $business, array $stats, string $kind = AiSuggestion::KIND_SALES): array
     {
@@ -383,16 +479,16 @@ class AiAdvisorService
                 default => 'Give exactly '.$this->ai->ideasPerAnswer().' different suggestions to raise sales. Ideas: pair items that sell together into a combo, push slow items '
                     .'with a weak hour or weekday, a happy hour in the slowest hours, a bill-level offer to raise the average order value. ',
             }
-            ."Do not repeat an offer that is already active. A bill-level offer (product_ids []) works every day at all hours — for a day- or hour-specific deal, pick items.\n"
-            ."Rules: no discount above {$max}%; a combo costs at least {$ratio}% of its items’ total; use only menu ids above; "
-            .'BOGO must give at most '.$max.'% free (e.g. Buy 3 Get 1).'."\n"
-            .'Each suggestion: "type" (percent | flat | combo | bogo | happy_hour), "title" (short, English), '
-            .'"message" (what customers see, Hinglish in Roman script, max 120 characters, e.g. "Shaam 4–6 baje sabhi starters pe 15% off!"), '
-            .'"reasoning" (1–2 sentences quoting the numbers above), "product_ids" (menu ids; [] for a bill-level offer), '
-            .'"value" (percent number, ₹ amount, or the combo price — the message must use exactly this number), "items" (combo only: [{"id":5,"qty":2}] for quantities), "min_order" (₹ or null), "buy_qty"/"get_qty" (BOGO only), '
-            .'"days" (e.g. ["mon","tue"] or [] for every day; item offers only), "time_window" (e.g. "16:00-18:00" or null; item offers only), '
-            .'"validity_days" (1–30), "expected_impact" (e.g. "+10–15 orders a week").'."\n"
-            .'Shape: {"suggestions":[{...}]}';
+        ."Do not repeat an offer that is already active. A bill-level offer (product_ids []) works every day at all hours — for a day- or hour-specific deal, pick items.\n"
+        ."Rules: no discount above {$max}%; a combo costs at least {$ratio}% of its items’ total; use only menu ids above; "
+        .'BOGO must give at most '.$max.'% free (e.g. Buy 3 Get 1).'."\n"
+        .'Each suggestion: "type" (percent | flat | combo | bogo | happy_hour), "title" (short, English), '
+        .'"message" (what customers see, Hinglish in Roman script, max 120 characters, e.g. "Shaam 4–6 baje sabhi starters pe 15% off!"), '
+        .'"reasoning" (1–2 sentences quoting the numbers above), "product_ids" (menu ids; [] for a bill-level offer), '
+        .'"value" (percent number, ₹ amount, or the combo price — the message must use exactly this number), "items" (combo only: [{"id":5,"qty":2}] for quantities), "min_order" (₹ or null), "buy_qty"/"get_qty" (BOGO only), '
+        .'"days" (e.g. ["mon","tue"] or [] for every day; item offers only), "time_window" (e.g. "16:00-18:00" or null; item offers only), '
+        .'"validity_days" (1–30), "expected_impact" (e.g. "+10–15 orders a week").'."\n"
+        .'Shape: {"suggestions":[{...}]}';
 
         return [$system, $prompt];
     }

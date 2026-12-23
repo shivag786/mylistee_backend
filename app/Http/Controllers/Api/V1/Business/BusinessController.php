@@ -7,6 +7,7 @@ use App\Http\Requests\Api\V1\Business\StoreBusinessRequest;
 use App\Http\Requests\Api\V1\Business\UpdateBusinessRequest;
 use App\Http\Resources\BusinessResource;
 use App\Services\BusinessService;
+use App\Services\DailyIdeaService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -102,7 +103,7 @@ class BusinessController extends Controller
     }
 
     /** GET /business/dashboard — headline metrics + onboarding + plan. */
-    public function dashboard(Request $request): JsonResponse
+    public function dashboard(Request $request, DailyIdeaService $dailyIdea): JsonResponse
     {
         $business = $request->user()->business();
 
@@ -115,9 +116,23 @@ class BusinessController extends Controller
         // Staff see the shop, not its money, unless allowed to see sales.
         if (! $request->user()->canAtShop('reports')) {
             unset($data['sales'], $data['metrics']);
+        } else {
+            $data['dailyIdea'] = $dailyIdea->forDashboard($business, $request->user());
         }
 
         return ApiResponse::success($data, 'Dashboard data.');
+    }
+
+    /** POST /business/dashboard/daily-idea/seen — the popup was shown; not again today. */
+    public function dailyIdeaSeen(Request $request, DailyIdeaService $dailyIdea): JsonResponse
+    {
+        $business = $request->user()->business();
+        if ($business === null) {
+            return ApiResponse::error('No business found for this account.', status: 404);
+        }
+        $dailyIdea->markSeen($business, $request->user());
+
+        return ApiResponse::success(null, 'Seen.');
     }
 
     /**

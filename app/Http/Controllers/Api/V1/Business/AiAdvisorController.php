@@ -50,6 +50,7 @@ class AiAdvisorController extends Controller
             'available' => $this->advisor->available(),
             'inPlan' => $this->access->allows($business, 'ai_assistant'),
             'refreshesLeft' => $this->advisor->refreshesLeft($business, $kind),
+            'starter' => $this->advisor->starter($business, $kind),
             'generatedAt' => $pending->first()?->created_at?->toIso8601String(),
             'stats' => $pending->first()?->stats ?? $rows->first()?->stats,
             'suggestions' => $this->present($business, $pending),
@@ -75,6 +76,7 @@ class AiAdvisorController extends Controller
             'suggestions' => $this->present($business, collect($rows)),
             'stats' => $rows[0]->stats ?? null,
             'refreshesLeft' => $this->advisor->refreshesLeft($business, $kind),
+            'starter' => $this->advisor->starter($business, $kind),
         ], count($rows).' new ideas.');
     }
 

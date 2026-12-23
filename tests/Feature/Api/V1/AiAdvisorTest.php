@@ -222,13 +222,8 @@ class AiAdvisorTest extends TestCase
 
     public function test_limits_data_and_plan(): void
     {
-        // Too few orders.
-        $this->orders(2);
-        $this->as($this->owner)->postJson('/api/v1/business/ai/advisor/refresh', ['kind' => 'sales'])
-            ->assertStatus(422)->assertJsonValidationErrors('orders', 'errors');
-
         // Three refreshes a day.
-        $this->orders(3);
+        $this->orders(5);
         $this->fakeAi([['type' => 'percent', 'title' => 'Chai 10%', 'product_ids' => [$this->menu['Chai']->id], 'value' => 10]]);
         foreach (range(1, 3) as $_) {
             $this->as($this->owner)->postJson('/api/v1/business/ai/advisor/refresh', ['kind' => 'sales'])->assertOk();
@@ -245,6 +240,45 @@ class AiAdvisorTest extends TestCase
         $other = User::factory()->businessOwner()->create();
         Business::factory()->create(['owner_id' => $other->id]);
         $this->as($other)->postJson("/api/v1/business/ai/advisor/{$id}/approve")->assertNotFound();
+    }
+
+    public function test_a_shop_without_sales_gets_five_starter_ideas_then_must_sell_first(): void
+    {
+        $chai = $this->menu['Chai']->id;
+        $samosa = $this->menu['Samosa']->id;
+        $combo = fn (string $t) => ['type' => 'combo', 'title' => $t, 'product_ids' => [$chai, $samosa], 'value' => 45, 'expected_impact' => '+15 orders'];
+        $offer = fn (string $t) => ['type' => 'percent', 'title' => $t, 'product_ids' => [$chai], 'value' => 10];
+        $this->fakeAi([$combo('A'), $combo('B'), $combo('C'), $combo('D'), $offer('E'), $offer('F'), $offer('G')]);
+        $ask = fn (string $kind) => $this->as($this->owner)->postJson('/api/v1/business/ai/advisor/refresh', ['kind' => $kind]);
+
+        $this->as($this->owner)->getJson('/api/v1/business/ai/advisor?kind=combo')->assertOk()
+            ->assertJsonPath('data.starter.active', true)->assertJsonPath('data.starter.orders', 0)
+            ->assertJsonPath('data.starter.ordersNeeded', 3)->assertJsonPath('data.starter.left', 5);
+
+        // 3 combos, then the 2 that are left as offers; no made-up forecast.
+        $ask('combo')->assertOk()->assertJsonCount(3, 'data.suggestions')
+            ->assertJsonPath('data.suggestions.0.details.expectedImpact', '')->assertJsonPath('data.starter.left', 2);
+        $id = AiSuggestion::where('title', 'A')->value('uuid');
+        $this->as($this->owner)->postJson("/api/v1/business/ai/advisor/{$id}/dismiss")->assertOk();
+        $ask('offer')->assertOk()->assertJsonCount(2, 'data.suggestions')->assertJsonPath('data.starter.left', 0);
+
+        // Used up: dismissing does not earn new ones, and customer ideas need customers.
+        $ask('combo')->assertStatus(422)->assertJsonValidationErrors('orders', 'errors');
+        $ask('growth')->assertStatus(422)->assertJsonValidationErrors('orders', 'errors');
+
+        // Real sales unlock the normal ideas.
+        $this->orders(3);
+        $ask('combo')->assertOk()->assertJsonPath('data.starter.active', false);
+        $this->assertSame(0, AiSuggestion::where('kind', 'combo')->where('status', 'pending')->where('stats->starter', true)->count());
+    }
+
+    public function test_starter_ideas_need_a_menu(): void
+    {
+        Product::query()->where('business_id', $this->shop->id)->delete();
+        Http::fake();
+        $this->as($this->owner)->postJson('/api/v1/business/ai/advisor/refresh', ['kind' => 'combo'])
+            ->assertStatus(422)->assertJsonValidationErrors('menu', 'errors');
+        Http::assertNothingSent();
     }
 
     public function test_nightly_run_generates_for_eligible_shops(): void

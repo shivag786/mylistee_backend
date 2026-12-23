@@ -33,7 +33,7 @@ class AiAdvisorNightlyCommand extends Command
         }
 
         $delay = max(0, (int) ($this->option('delay') ?? config('ai_advisor.nightly.delay_seconds', 8)));
-        $minOrders = max(AiAdvisorService::MIN_ORDERS, (int) config('ai_advisor.nightly.min_orders', 5));
+        $minOrders = max($advisor->minOrders(), (int) config('ai_advisor.nightly.min_orders', 5));
         $since = now()->subDays((int) config('ai_advisor.window_days', 30));
         $statuses = (array) config('ai_advisor.counted_statuses', ['paid', 'completed']);
 

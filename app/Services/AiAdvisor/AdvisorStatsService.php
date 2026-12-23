@@ -64,6 +64,31 @@ class AdvisorStatsService
         ];
     }
 
+    /** Counted orders in the window: decides between starter and sales-based ideas. */
+    public function orderCount(Business $business): int
+    {
+        return Order::query()
+            ->where('business_id', $business->id)
+            ->whereIn('status', $this->statuses())
+            ->where('created_at', '>=', now()->subDays($this->window()))
+            ->count();
+    }
+
+    /** Customers who ordered 30–90 days ago and not since. */
+    public function lapsedCount(Business $business): int
+    {
+        $lapsedFrom = now()->subDays((int) config('ai_advisor.lapsed_from_days', 90));
+        $lapsedTo = now()->subDays((int) config('ai_advisor.lapsed_to_days', 30));
+        $recent = Order::query()->where('business_id', $business->id)->whereIn('status', $this->statuses())
+            ->whereNotNull('customer_id')->where('created_at', '>=', $lapsedTo)->select('customer_id');
+
+        return Order::query()->where('business_id', $business->id)->whereIn('status', $this->statuses())
+            ->whereNotNull('customer_id')
+            ->whereBetween('created_at', [$lapsedFrom, $lapsedTo])
+            ->whereNotIn('customer_id', $recent)
+            ->distinct()->count('customer_id');
+    }
+
     /**
      * Stats for the AI Customer Growth Advisor.
      *
@@ -90,15 +115,7 @@ class AdvisorStatsService
         $repeat = $history->filter(fn ($h) => (int) $h->n >= 2)->count();
         $unique = $customerIds->count();
 
-        $lapsedFrom = now()->subDays((int) config('ai_advisor.lapsed_from_days', 90));
-        $lapsedTo = now()->subDays((int) config('ai_advisor.lapsed_to_days', 30));
-        $recent = Order::query()->where('business_id', $business->id)->whereIn('status', $this->statuses())
-            ->whereNotNull('customer_id')->where('created_at', '>=', $lapsedTo)->select('customer_id');
-        $lapsed = Order::query()->where('business_id', $business->id)->whereIn('status', $this->statuses())
-            ->whereNotNull('customer_id')
-            ->whereBetween('created_at', [$lapsedFrom, $lapsedTo])
-            ->whereNotIn('customer_id', $recent)
-            ->distinct()->count('customer_id');
+        $lapsed = $this->lapsedCount($business);
 
         $hours = $this->byHour($orders);
         $open = array_filter($hours, fn ($h) => $h['orders'] > 0);

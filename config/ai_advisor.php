@@ -32,6 +32,15 @@ return [
         'max_products_per_offer' => 10,
     ],
 
+    // A shop without sales history gets a few ideas from its menu alone, then
+    // nothing more until it has `min_orders` counted orders in the window.
+    'starter' => [
+        'min_orders' => 3,
+        // All starter ideas a shop ever gets, combos and offers together.
+        'total' => 5,
+        'per_ask' => 3,
+    ],
+
     // Nightly run (ai:advisor-nightly): shops with at least this many counted
     // orders in the window, a pause between AI calls so the free tier's
     // requests-per-minute limit is never hit.

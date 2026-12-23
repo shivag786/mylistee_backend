@@ -69,4 +69,13 @@ class DailyIdeaTest extends TestCase
         $this->assertNotContains('combo', $idea['ideas']);
         $this->assertNotContains('bill', $idea['ideas']); // a counter bill already has its customer
     }
+
+    public function test_a_walk_in_number_on_a_bill_counts_as_done(): void
+    {
+        $bill = Order::factory()->create(['business_id' => $this->shop->id, 'source' => 'counter', 'status' => 'completed', 'customer_id' => null]);
+        $this->assertContains('bill', $this->idea()['ideas']);
+
+        $bill->update(['delivery_phone' => '9000000033']);
+        $this->assertNotContains('bill', $this->idea()['ideas']);
+    }
 }

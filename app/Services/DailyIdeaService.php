@@ -68,7 +68,9 @@ class DailyIdeaService
         $done = [
             'qr' => (bool) $business->qrCode?->download_count,
             'bill' => Order::query()->where('business_id', $business->id)->where('source', 'counter')
-                ->whereNotNull('customer_id')->where('created_at', '>=', $since)->exists(),
+                // A walk-in's number is kept on the bill; customer_id is set only for Listee accounts.
+                ->where(fn ($q) => $q->whereNotNull('delivery_phone')->orWhereNotNull('customer_id'))
+                ->where('created_at', '>=', $since)->exists(),
             'combo' => Combo::query()->where('business_id', $business->id)->where('is_visible', true)->get()
                 ->contains(fn (Combo $c) => $c->isActiveNow(now())),
             'spin' => $business->offers()->live()->count() >= SpinnerService::MIN_PRIZES,

@@ -186,6 +186,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     Route::get('home/spotlight', [HomeSpotlightController::class, 'index'])->name('home.spotlight');
     Route::get('home/popular-items', [HomePopularController::class, 'index'])->name('home.popular');
     Route::get('spins', [SpinFeedController::class, 'index'])->name('spins.index');
+    // Anyone may turn the wheel; opening the box it stops on needs a sign-in (spinner/open).
+    Route::post('spinner/draw', [SpinnerController::class, 'draw'])->middleware('throttle:30,1')->name('spinner.draw');
 
     // Shop Reels
     Route::get('reels', [ReelFeedController::class, 'index'])->name('reels.index');
@@ -316,6 +318,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
         Route::post('spinner/spin', [SpinnerController::class, 'spin'])
             ->middleware('throttle:30,1')
             ->name('spinner.spin');
+        Route::post('spinner/open', [SpinnerController::class, 'open'])->middleware('throttle:30,1')->name('spinner.open');
 
         // Delete my account (Google Play asks for an in-app way).
         Route::delete('account', [AccountController::class, 'destroy'])
@@ -606,6 +609,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             // Grow page: what is running, use counts, stop (grow_sales module).
             Route::get('grow', [GrowController::class, 'index'])->name('grow.index');
             Route::post('grow/stop', [GrowController::class, 'stop'])->name('grow.stop');
+            Route::post('grow/spin-again', [GrowController::class, 'spinAgain'])->name('grow.spin-again');
 
             Route::get('promotions', [PromotionController::class, 'index'])->name('promotions.index');
             Route::post('promotions', [PromotionController::class, 'store'])->name('promotions.store');

@@ -230,6 +230,15 @@ class AiAdvisorService
             $s->payload ?? [],
             array_intersect_key($edits, array_flip(['title', 'message', 'value', 'minOrder', 'validityDays', 'timeFrom', 'timeTo', 'days', 'productIds', 'quantities'])),
         );
+        // The owner changed the price: words they did not rewrite must not keep the old one.
+        $was = $s->payload['value'] ?? null;
+        if (isset($edits['value']) && is_numeric($was) && (float) $was !== (float) $edits['value']) {
+            foreach (['title', 'message'] as $text) {
+                if (! isset($edits[$text]) || $edits[$text] === $s->{$text}) {
+                    $merged[$text] = $this->guard->withNumber((string) $merged[$text], (float) $was, (float) $edits['value']);
+                }
+            }
+        }
         $safe = $this->guard->sales($merged, $catalog);
         if ($safe === null) {
             throw ValidationException::withMessages(['suggestion' => ['These items are no longer on your menu, so this idea cannot be used. Refresh for new ideas.']]);
@@ -237,12 +246,17 @@ class AiAdvisorService
 
         $start = now();
         // The Grow page picks the last day (today = 24 h, tomorrow = 48 h, or a date).
-        $end = isset($edits['until'])
-            ? Carbon::parse((string) $edits['until'], $this->tz())->endOfDay()->setTimezone(config('app.timezone'))
-            : now()->addDays($safe['validityDays'])->endOfDay();
+        // or the exact hour ("endsAt": 2, 4 or 24 hours from now, or a picked time).
+        $byHour = isset($edits['endsAt']);
+        $end = match (true) {
+            $byHour => Carbon::parse((string) $edits['endsAt'])->setTimezone(config('app.timezone')),
+            isset($edits['until']) => Carbon::parse((string) $edits['until'], $this->tz())->endOfDay()->setTimezone(config('app.timezone')),
+            default => now()->addDays($safe['validityDays'])->endOfDay(),
+        };
+        $till = $byHour ? $end->copy()->setTimezone($this->tz())->format('g:i A, j M') : $end->format('j M');
         $products = Product::query()->where('business_id', $business->id)->whereIn('id', $safe['productIds'])->get()->keyBy('id');
 
-        $result = DB::transaction(function () use ($safe, $business, $actor, $start, $end, $products): array {
+        $result = DB::transaction(function () use ($safe, $business, $actor, $start, $end, $till, $products): array {
             $type = $safe['type'];
 
             if ($type === 'combo') {
@@ -254,14 +268,14 @@ class AiAdvisorService
                     'ends_at' => $end,
                 ], $products->values()->map(fn (Product $p) => ['product_id' => $p->uuid, 'quantity' => (int) ($safe['quantities'][$p->id] ?? 1)])->all(), null, $actor);
 
-                return ['combo' => $combo->uuid, 'summary' => "Combo “{$combo->name}” at ₹".$this->n($safe['value']).' is live till '.$end->format('j M').'.'];
+                return ['combo' => $combo->uuid, 'summary' => "Combo “{$combo->name}” at ₹".$this->n($safe['value']).' is live till '.$till.'.'];
             }
 
             if (in_array($type, ['percent', 'flat'], true) && $safe['productIds'] === []) {
                 $this->needModule($business, 'rewards', 'Coupons');
                 $coupon = $this->coupon($business, $safe['title'], $type, $safe['value'], $safe['minOrder'], $end);
 
-                return ['coupon' => $coupon->code, 'summary' => "Coupon {$coupon->code} is live till ".$end->format('j M').'. Share it with your customers.'];
+                return ['coupon' => $coupon->code, 'summary' => "Coupon {$coupon->code} is live till ".$till.'. Share it with your customers.'];
             }
 
             $this->needModule($business, 'grow_sales', 'Offers');
@@ -292,7 +306,7 @@ class AiAdvisorService
                 $uuids[] = $promo->uuid;
             }
 
-            return ['promotions' => $uuids, 'summary' => count($uuids).' '.(count($uuids) === 1 ? 'offer is' : 'offers are').' live on your menu till '.$end->format('j M').'.'];
+            return ['promotions' => $uuids, 'summary' => count($uuids).' '.(count($uuids) === 1 ? 'offer is' : 'offers are').' live on your menu till '.$till.'.'];
         });
 
         $s->update([

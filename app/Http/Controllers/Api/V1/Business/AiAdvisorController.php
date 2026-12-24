@@ -91,6 +91,8 @@ class AiAdvisorController extends Controller
             'validityDays' => ['sometimes', 'integer', 'min:1', 'max:90'],
             // Grow page: the offer's last day (today = 24 h, tomorrow = 48 h, or a date).
             'until' => ['sometimes', 'date_format:Y-m-d', 'after_or_equal:yesterday', 'before_or_equal:+90 days'],
+            // …or the exact end: 2, 4 or 24 hours from now, or a picked time.
+            'endsAt' => ['sometimes', 'date', 'after:now', 'before:+91 days'],
             'timeFrom' => ['sometimes', 'nullable', 'date_format:H:i'],
             'timeTo' => ['sometimes', 'nullable', 'date_format:H:i'],
             'days' => ['sometimes', 'array'],

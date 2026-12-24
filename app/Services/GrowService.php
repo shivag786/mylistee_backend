@@ -10,7 +10,10 @@ use App\Models\Coupon;
 use App\Models\Offer;
 use App\Models\OrderItem;
 use App\Models\Promotion;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -23,6 +26,9 @@ use Illuminate\Validation\ValidationException;
  */
 class GrowService
 {
+    /** "The same prizes again" is offered for this many days after they ended. */
+    public const AGAIN_DAYS = 7;
+
     public function __construct(
         private readonly PromotionService $promotions,
         private readonly OfferService $offers,
@@ -57,6 +63,8 @@ class GrowService
         $wins = DB::table('spins')->where('business_id', $business->id)->whereIn('offer_id', $prizes->pluck('id'))
             ->selectRaw('offer_id, COUNT(*) as n')->groupBy('offer_id')->pluck('n', 'offer_id');
         $spins = DB::table('spins')->where('business_id', $business->id);
+        $upcoming = $business->offers()->where('status', OfferStatus::Active->value)
+            ->whereDate('starts_at', '>', SpinnerService::today()->toDateString())->orderBy('starts_at')->get();
 
         return [
             'combos' => $combos->map(fn (Combo $c) => [
@@ -99,11 +107,60 @@ class GrowService
                     'endsAt' => $o->ends_at?->toDateString(),
                     'wins' => (int) ($wins[$o->id] ?? 0),
                 ])->all(),
+                // Prizes set for a coming day.
+                'upcoming' => $upcoming->map(fn (Offer $o) => [
+                    'id' => $o->uuid,
+                    'title' => $o->title,
+                    'startsAt' => $o->starts_at->toDateString(),
+                    'endsAt' => $o->ends_at->toDateString(),
+                ])->all(),
+                // The last day's prizes not on the wheel now: one tap puts them back.
+                'again' => $this->lastPrizes($business)->pluck('title')->all(),
                 'spins' => (clone $spins)->count(),
-                'spinsToday' => (clone $spins)->whereDate('created_at', Carbon::today())->count(),
+                'spinsToday' => (clone $spins)->where('created_at', '>=', SpinnerService::startOfToday())->count(),
                 'players' => (clone $spins)->distinct()->count('customer_id'),
             ],
         ];
+    }
+
+    /**
+     * Prizes of the last day the wheel had any, without those running now.
+     *
+     * @return Collection<int, Offer>
+     */
+    public function lastPrizes(Business $business): Collection
+    {
+        $today = SpinnerService::today();
+        $ended = $business->offers()->where('status', OfferStatus::Active->value)
+            ->whereDate('ends_at', '<', $today->toDateString())
+            ->whereDate('ends_at', '>=', $today->copy()->subDays(self::AGAIN_DAYS)->toDateString())
+            ->latest('ends_at')->latest('id')->get();
+        $day = $ended->first()?->ends_at->toDateString();
+        $running = $business->offers()->live()->pluck('title')->map(fn (string $t) => mb_strtolower($t))->all();
+
+        return $ended->filter(fn (Offer $o) => $o->ends_at->toDateString() === $day)
+            ->unique(fn (Offer $o) => mb_strtolower($o->title))
+            ->reject(fn (Offer $o) => in_array(mb_strtolower($o->title), $running, true))
+            ->values();
+    }
+
+    /** Put the last day's prizes on the wheel for today. Returns how many. */
+    public function spinAgain(Business $business, User $actor): int
+    {
+        $last = $this->lastPrizes($business);
+        if ($last->isEmpty()) {
+            throw ValidationException::withMessages(['prizes' => ['There are no old prizes to bring back. Add new ones.']]);
+        }
+        $today = SpinnerService::today()->toDateString();
+
+        DB::transaction(fn () => $last->each(fn (Offer $o) => $this->offers->create($business, [
+            ...$o->only(['title', 'description', 'reward_value', 'total_quantity', 'weight', 'priority', 'premium_only', 'visibility']),
+            'type' => $o->type->value,
+            'starts_at' => $today,
+            'ends_at' => $today,
+        ], author: $actor)));
+
+        return $last->count();
     }
 
     /** Stop one running thing. `$type`: combo | promotion | coupon | prize. */
@@ -140,7 +197,7 @@ class GrowService
     /**
      * @template T of \Illuminate\Database\Eloquent\Model
      *
-     * @param  \Illuminate\Database\Eloquent\Builder<T>  $query
+     * @param  Builder<T>  $query
      * @return T
      */
     private function owned($query, Business $business, string $uuid)

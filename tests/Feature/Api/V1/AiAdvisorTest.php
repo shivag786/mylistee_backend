@@ -318,8 +318,17 @@ class AiAdvisorTest extends TestCase
 
         // "24 hours": it ends tonight, shop time.
         $today = now('Asia/Kolkata')->toDateString();
+        $this->as($this->owner)->postJson("/api/v1/business/ai/advisor/{$ideas[0]['id']}/approve", ['endsAt' => now()->subHour()->toIso8601String()])->assertUnprocessable();
         $this->as($this->owner)->postJson("/api/v1/business/ai/advisor/{$ideas[0]['id']}/approve", ['until' => $today])->assertOk();
         $combo = Combo::where('business_id', $this->shop->id)->firstOrFail();
         $this->assertSame($today.' 23:59', $combo->ends_at->setTimezone('Asia/Kolkata')->format('Y-m-d H:i'));
+
+        // Edited first, for 2 hours: the old number leaves the words the owner did not touch.
+        $offer = AiSuggestion::where('business_id', $this->shop->id)->where('kind', 'offer')->firstOrFail();
+        $offer->update(['message' => 'Chai par 10% off!']);
+        $end = now()->addHours(2)->startOfSecond();
+        $this->as($this->owner)->postJson("/api/v1/business/ai/advisor/{$offer->uuid}/approve", ['value' => 15, 'endsAt' => $end->toIso8601String()])
+            ->assertOk()->assertJsonPath('data.title', 'Chai 15% off')->assertJsonPath('data.message', 'Chai par 15% off!');
+        $this->assertTrue($end->equalTo(Promotion::where('business_id', $this->shop->id)->firstOrFail()->ends_at));
     }
 }

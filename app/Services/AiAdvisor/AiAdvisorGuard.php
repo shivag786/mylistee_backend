@@ -174,14 +174,20 @@ class AiAdvisorGuard
         // Keep the customer text in step with a changed price or percentage.
         $original = is_numeric($raw['value'] ?? null) ? (float) $raw['value'] : null;
         if ($original !== null && $out['value'] !== null && abs($original - (float) $out['value']) > 0.001) {
-            $old = $this->n($original);
-            $new = $this->n((float) $out['value']);
-            $out['message'] = preg_replace(['/₹\s?'.preg_quote($old, '/').'\b/u', '/\b'.preg_quote($old, '/').'\s?%/u'], ['₹'.$new, $new.'%'], $out['message']) ?? $out['message'];
+            $out['message'] = $this->withNumber($out['message'], $original, (float) $out['value']);
         }
 
         $out['adjustments'] = $notes;
 
         return $out;
+    }
+
+    /** The text with a changed price or percentage put in ("₹149" → "₹139", "10%" → "15%"). */
+    public function withNumber(string $text, float $from, float $to): string
+    {
+        [$old, $new] = [$this->n($from), $this->n($to)];
+
+        return preg_replace(['/₹\s?'.preg_quote($old, '/').'\b/u', '/\b'.preg_quote($old, '/').'\s?%/u'], ['₹'.$new, $new.'%'], $text) ?? $text;
     }
 
     /**

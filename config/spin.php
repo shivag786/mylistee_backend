@@ -1,0 +1,25 @@
+<?php
+
+/**
+ * The spin wheel with the treasure box. The shop's own prizes come out most;
+ * Listee adds "1 more spin", and coins now and then. Numbers are parts of 100.
+ */
+return [
+    'odds' => [
+        'prize' => (int) env('SPIN_ODDS_PRIZE', 60),
+        'again' => (int) env('SPIN_ODDS_AGAIN', 35),
+        'coins' => (int) env('SPIN_ODDS_COINS', 5),
+    ],
+
+    // Coins in the box when it is a coin box (given only while coins are on).
+    'coins' => (int) env('SPIN_COINS', 15),
+
+    // "1 more spin" at most this many times in a row; then a box comes.
+    'max_again' => (int) env('SPIN_MAX_AGAIN', 3),
+
+    // How long a locked box waits for its sign-in.
+    'box_minutes' => (int) env('SPIN_BOX_MINUTES', 60),
+
+    // Morning reminder to shops whose wheel ran out (business time zone).
+    'reminder_at' => env('SPIN_REMINDER_AT', '10:00'),
+];

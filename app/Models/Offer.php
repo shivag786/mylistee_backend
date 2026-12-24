@@ -4,18 +4,19 @@ namespace App\Models;
 
 use App\Enums\OfferStatus;
 use App\Enums\OfferType;
+use App\Services\SpinnerService;
+use Database\Factories\OfferFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
 class Offer extends Model
 {
-    /** @use HasFactory<\Database\Factories\OfferFactory> */
+    /** @use HasFactory<OfferFactory> */
     use HasFactory, SoftDeletes;
 
     protected $fillable = [
@@ -76,8 +77,8 @@ class Offer extends Model
         if ($this->status !== OfferStatus::Active) {
             return false;
         }
-        $today = Carbon::today();
-        if ($this->starts_at->gt($today) || $this->ends_at->lt($today)) {
+        $today = SpinnerService::today()->toDateString();
+        if ($this->starts_at->toDateString() > $today || $this->ends_at->toDateString() < $today) {
             return false;
         }
 
@@ -93,11 +94,11 @@ class Offer extends Model
         if ($this->status === OfferStatus::Archived) {
             return 'archived';
         }
-        $today = Carbon::today();
-        if ($this->starts_at->gt($today)) {
+        $today = SpinnerService::today()->toDateString();
+        if ($this->starts_at->toDateString() > $today) {
             return 'scheduled';
         }
-        if ($this->ends_at->lt($today)) {
+        if ($this->ends_at->toDateString() < $today) {
             return 'expired';
         }
         if ($this->remaining_quantity !== null && $this->remaining_quantity <= 0) {
@@ -111,13 +112,13 @@ class Offer extends Model
     public function scopeCountsAsActive(Builder $query): Builder
     {
         return $query->where('status', OfferStatus::Active->value)
-            ->whereDate('ends_at', '>=', Carbon::today());
+            ->whereDate('ends_at', '>=', SpinnerService::today()->toDateString());
     }
 
     /** Offers eligible to appear on the spinner. */
     public function scopeLive(Builder $query): Builder
     {
-        $today = Carbon::today();
+        $today = SpinnerService::today()->toDateString();
 
         return $query->where('status', OfferStatus::Active->value)
             ->where('visibility', 'public')

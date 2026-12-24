@@ -8,10 +8,12 @@ use App\Models\Combo;
 use App\Models\Coupon;
 use App\Models\Offer;
 use App\Models\Order;
+use App\Models\OwnerAlert;
 use App\Models\Product;
 use App\Models\Promotion;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -75,13 +77,38 @@ class GrowTest extends TestCase
         $this->assertTrue((bool) $other->fresh()->is_visible);
     }
 
-    public function test_the_wheel_runs_only_with_three_prizes(): void
+    public function test_the_wheel_runs_only_with_two_prizes(): void
     {
-        Offer::factory()->count(2)->create(['business_id' => $this->shop->id]);
+        Offer::factory()->create(['business_id' => $this->shop->id]);
         $this->actingAs($this->owner)->getJson('/api/v1/business/grow')
-            ->assertJsonPath('data.spin.running', false)->assertJsonPath('data.spin.minPrizes', 3)->assertJsonCount(2, 'data.spin.prizes');
+            ->assertJsonPath('data.spin.running', false)->assertJsonPath('data.spin.minPrizes', 2)->assertJsonCount(1, 'data.spin.prizes');
 
         Offer::factory()->create(['business_id' => $this->shop->id]);
         $this->actingAs($this->owner)->getJson('/api/v1/business/grow')->assertJsonPath('data.spin.running', true);
+    }
+
+    public function test_yesterdays_prizes_go_back_on_the_wheel_in_one_tap(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-24 20:00', 'UTC')); // 1:30 am on the 25th in India
+        foreach (['₹20 off', 'Free chai'] as $title) {
+            Offer::factory()->create(['business_id' => $this->shop->id, 'title' => $title, 'starts_at' => '2026-12-24', 'ends_at' => '2026-12-24']);
+        }
+        Offer::factory()->create(['business_id' => $this->shop->id, 'title' => 'Older', 'starts_at' => '2026-12-20', 'ends_at' => '2026-12-20']);
+        Offer::factory()->create(['business_id' => $this->shop->id, 'title' => 'Next', 'starts_at' => '2026-12-26', 'ends_at' => '2026-12-26']);
+
+        $this->actingAs($this->owner)->getJson('/api/v1/business/grow')->assertOk()
+            ->assertJsonPath('data.spin.running', false)
+            ->assertJsonPath('data.spin.again', ['Free chai', '₹20 off'])
+            ->assertJsonPath('data.spin.upcoming.0.title', 'Next');
+
+        $this->artisan('spin:remind')->assertSuccessful();
+        $this->artisan('spin:remind')->assertSuccessful();
+        $this->assertSame(1, OwnerAlert::where('business_id', $this->shop->id)->where('type', 'spin_off')->count());
+
+        $this->actingAs($this->owner)->postJson('/api/v1/business/grow/spin-again')->assertOk()
+            ->assertJsonPath('data.spin.running', true)
+            ->assertJsonPath('data.spin.prizes.0.endsAt', '2026-12-25')
+            ->assertJsonPath('data.spin.again', []);
+        $this->actingAs($this->owner)->postJson('/api/v1/business/grow/spin-again')->assertUnprocessable();
     }
 }

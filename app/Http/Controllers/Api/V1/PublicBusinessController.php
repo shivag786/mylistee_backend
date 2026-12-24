@@ -8,6 +8,7 @@ use App\Http\Resources\BusinessListItemResource;
 use App\Http\Resources\PublicBusinessResource;
 use App\Models\Business;
 use App\Services\BusinessDiscoveryService;
+use App\Services\RewardService;
 use App\Services\SpinnerService;
 use App\Services\VisitService;
 use App\Support\ApiResponse;
@@ -99,7 +100,7 @@ class PublicBusinessController extends Controller
             'is_following',
             $user !== null && $business->followers()->where('customer_id', $user->id)->exists(),
         );
-        $hasOffers = $business->liveOffers->count() >= \App\Services\SpinnerService::MIN_PRIZES;
+        $hasOffers = $business->liveOffers->count() >= SpinnerService::MIN_PRIZES;
 
         // Count the profile open as a visit (document/phase/02 §Customer Visit).
         // Best-effort: analytics logging must never break the page load. The
@@ -116,15 +117,17 @@ class PublicBusinessController extends Controller
             'business' => new PublicBusinessResource($business),
             // Bill discount, come-back, loyalty progress and coupons — the
             // "why order here" strip. Guests see the rules, not their progress.
-            'perks' => app(\App\Services\RewardService::class)->perks($business, $user),
+            'perks' => app(RewardService::class)->perks($business, $user),
             'spin' => [
                 'available' => $hasOffers,
                 'requiresLogin' => $user === null,
+                // Coins that may be in the box; 0 while the shop's coins are off.
+                'coins' => $this->spinner->coinsInBox($business),
                 'alreadySpunToday' => $user !== null
                     ? $this->spinner->hasSpunToday($user, $business)
                     : null,
                 // "1,240 played · 860 won" -- only while the admin shows counts.
-                ...\App\Http\Controllers\Api\V1\SpinFeedController::counts($business),
+                ...SpinFeedController::counts($business),
             ],
         ], 'Business profile.');
     }

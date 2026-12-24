@@ -20,6 +20,10 @@ return [
     // How long a locked box waits for its sign-in.
     'box_minutes' => (int) env('SPIN_BOX_MINUTES', 60),
 
+    // "12 people opened a box today" is told from this many people on; with
+    // fewer today, the last 7 days are counted, and below it nothing is said.
+    'show_opened_from' => (int) env('SPIN_SHOW_OPENED_FROM', 5),
+
     // Morning reminder to shops whose wheel ran out (business time zone).
     'reminder_at' => env('SPIN_REMINDER_AT', '10:00'),
 ];

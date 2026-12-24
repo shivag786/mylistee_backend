@@ -128,6 +128,7 @@ class PublicBusinessController extends Controller
                     : null,
                 // "1,240 played · 860 won" -- only while the admin shows counts.
                 ...SpinFeedController::counts($business),
+                'opened' => SpinFeedController::showCounts() ? $this->spinner->openedLately($business) : null,
             ],
         ], 'Business profile.');
     }

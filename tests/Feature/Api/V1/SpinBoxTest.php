@@ -6,6 +6,7 @@ use App\Models\Business;
 use App\Models\Offer;
 use App\Models\SpinBox;
 use App\Models\User;
+use App\Services\SettingService;
 use App\Services\SpinnerService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -67,6 +68,33 @@ class SpinBoxTest extends TestCase
         $this->open($a, $customer)->assertOk();
         $this->open($b, $customer)->assertJsonValidationErrors(['spin']);
         $this->draw()->assertJsonValidationErrors(['spin']);
+    }
+
+    public function test_the_shop_page_tells_how_many_really_opened_a_box(): void
+    {
+        config()->set('spin.show_opened_from', 2);
+        $opened = fn () => $this->getJson("/api/v1/businesses/{$this->shop->slug}")->assertOk()->json('data.spin.opened');
+        $box = fn (?int $customer, ?Carbon $at) => SpinBox::create([
+            'token_hash' => SpinBox::hashOf((string) random_int(1, PHP_INT_MAX)), 'business_id' => $this->shop->id, 'kind' => SpinBox::COINS,
+            'agains' => 0, 'customer_id' => $customer, 'opened_at' => $at, 'expires_at' => now()->addHour(),
+        ]);
+        [$a, $b, $c] = User::factory()->count(3)->create()->modelKeys();
+
+        $box($a, now());
+        $box(null, null); // not opened: not counted
+        $box($b, now()->subDays(8)); // too long ago
+        $this->assertNull($opened());
+
+        $box($a, now()->subDays(2)); // the same person twice is one person
+        $this->assertNull($opened());
+        $box($b, now()->subDays(2));
+        $this->assertSame(['people' => 2, 'period' => 'week'], $opened());
+
+        $box($c, now());
+        $this->assertSame(['people' => 2, 'period' => 'today'], $opened());
+
+        app(SettingService::class)->set(['spinShowCounts' => false]);
+        $this->assertNull($opened());
     }
 
     public function test_one_more_spin_ends_in_a_box(): void

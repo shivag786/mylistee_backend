@@ -193,6 +193,26 @@ class SpinnerService
         return $result;
     }
 
+    /**
+     * How many customers really opened a box here: today, else in the last 7
+     * days. Null while too few did to be worth telling.
+     *
+     * @return array{people: int, period: 'today'|'week'}|null
+     */
+    public function openedLately(Business $business): ?array
+    {
+        $from = max(1, (int) config('spin.show_opened_from'));
+        foreach (['today' => self::startOfToday(), 'week' => self::startOfToday()->subDays(6)] as $period => $since) {
+            $people = SpinBox::query()->where('business_id', $business->id)
+                ->where('opened_at', '>=', $since)->distinct()->count('customer_id');
+            if ($people >= $from) {
+                return ['people' => $people, 'period' => $period];
+            }
+        }
+
+        return null;
+    }
+
     /** Coins a box may hold at this shop, 0 while coins are off. */
     public function coinsInBox(Business $business): int
     {

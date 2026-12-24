@@ -14,11 +14,12 @@ use App\Http\Controllers\Api\V1\Admin\CustomerController as AdminCustomerControl
 use App\Http\Controllers\Api\V1\Admin\DashboardController as AdminDashboardController;
 use App\Http\Controllers\Api\V1\Admin\FeatureFlagController;
 use App\Http\Controllers\Api\V1\Admin\InsightsController;
+use App\Http\Controllers\Api\V1\Admin\ListeePaySettlementController;
 use App\Http\Controllers\Api\V1\Admin\ModuleUsageController;
 use App\Http\Controllers\Api\V1\Admin\OfferController as AdminOfferController;
 use App\Http\Controllers\Api\V1\Admin\OrderController as AdminOrderController;
+use App\Http\Controllers\Api\V1\Admin\OwnerMenuLayoutController;
 use App\Http\Controllers\Api\V1\Admin\PaymentController as AdminPaymentController;
-use App\Http\Controllers\Api\V1\Admin\ListeePaySettlementController;
 use App\Http\Controllers\Api\V1\Admin\PayoutController;
 use App\Http\Controllers\Api\V1\Admin\PlanController as AdminPlanController;
 use App\Http\Controllers\Api\V1\Admin\ReportController;
@@ -50,10 +51,13 @@ use App\Http\Controllers\Api\V1\Business\ComboController;
 use App\Http\Controllers\Api\V1\Business\CustomerController as OwnerCustomerController;
 use App\Http\Controllers\Api\V1\Business\DayReportController;
 use App\Http\Controllers\Api\V1\Business\FollowerController;
+use App\Http\Controllers\Api\V1\Business\GrowController;
 use App\Http\Controllers\Api\V1\Business\KhataController;
 use App\Http\Controllers\Api\V1\Business\KitchenController;
+use App\Http\Controllers\Api\V1\Business\ListeePayController;
 use App\Http\Controllers\Api\V1\Business\LoyaltyController;
 use App\Http\Controllers\Api\V1\Business\MenuScanController;
+use App\Http\Controllers\Api\V1\Business\NextVisitController;
 use App\Http\Controllers\Api\V1\Business\OfferController;
 use App\Http\Controllers\Api\V1\Business\OrderAlertController;
 use App\Http\Controllers\Api\V1\Business\OrderController as OwnerOrderController;
@@ -62,15 +66,13 @@ use App\Http\Controllers\Api\V1\Business\PayoutAccountController;
 use App\Http\Controllers\Api\V1\Business\PersonalLinkController;
 use App\Http\Controllers\Api\V1\Business\ProductCategoryController;
 use App\Http\Controllers\Api\V1\Business\ProductController;
-use App\Http\Controllers\Api\V1\Business\GrowController;
+use App\Http\Controllers\Api\V1\Business\ProductSheetController;
 use App\Http\Controllers\Api\V1\Business\PromotionController;
 use App\Http\Controllers\Api\V1\Business\PushCampaignController;
 use App\Http\Controllers\Api\V1\Business\QrController;
 use App\Http\Controllers\Api\V1\Business\RawMaterialController;
 use App\Http\Controllers\Api\V1\Business\RedemptionController;
 use App\Http\Controllers\Api\V1\Business\ReelController;
-use App\Http\Controllers\Api\V1\Business\ListeePayController;
-use App\Http\Controllers\Api\V1\Business\ProductSheetController;
 use App\Http\Controllers\Api\V1\Business\ReportHistoryController;
 use App\Http\Controllers\Api\V1\Business\ReportPackController;
 use App\Http\Controllers\Api\V1\Business\ReviewController as OwnerReviewController;
@@ -83,6 +85,7 @@ use App\Http\Controllers\Api\V1\Business\SubscriptionPaymentController;
 use App\Http\Controllers\Api\V1\Business\TableBookingAdminController;
 use App\Http\Controllers\Api\V1\Business\TableController;
 use App\Http\Controllers\Api\V1\Business\TokenLookupController;
+use App\Http\Controllers\Api\V1\Business\UpsellSetupController;
 use App\Http\Controllers\Api\V1\Business\WhatsAppCampaignController;
 use App\Http\Controllers\Api\V1\Business\WhatsAppWalletController;
 use App\Http\Controllers\Api\V1\CakeOrderController;
@@ -103,8 +106,6 @@ use App\Http\Controllers\Api\V1\MyOrderCountsController;
 use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\OrderController;
 use App\Http\Controllers\Api\V1\OrderPaymentController;
-use App\Http\Controllers\Api\V1\UpsellController;
-use App\Http\Controllers\Api\V1\Business\UpsellSetupController;
 use App\Http\Controllers\Api\V1\PageController;
 use App\Http\Controllers\Api\V1\PinResetController;
 use App\Http\Controllers\Api\V1\PlanController;
@@ -117,6 +118,7 @@ use App\Http\Controllers\Api\V1\RewardCardController;
 use App\Http\Controllers\Api\V1\SpinFeedController;
 use App\Http\Controllers\Api\V1\SpinnerController;
 use App\Http\Controllers\Api\V1\TableBookingController;
+use App\Http\Controllers\Api\V1\UpsellController;
 use App\Http\Controllers\Api\V1\WalletController;
 use App\Http\Controllers\Api\V1\WalletTokenController;
 use App\Http\Controllers\Api\V1\Webhooks\RazorpayWebhookController;
@@ -533,6 +535,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             // Kitchen screen: queued -> preparing -> ready, and the shop's switch.
             Route::patch('orders/{uuid}/kitchen', [OwnerOrderController::class, 'kitchen'])->name('orders.kitchen');
             Route::post('orders/{uuid}/kitchen/seen', [OwnerOrderController::class, 'kitchenSeen'])->name('orders.kitchen.seen');
+            Route::post('orders/{uuid}/cancel-kot', [OwnerOrderController::class, 'cancelKot'])->name('orders.cancel-kot');
             Route::patch('orders/{uuid}/timer', [OwnerOrderController::class, 'timer'])->name('orders.timer');
             // Suggestions the shop sets up once.
             Route::get('upsell', [UpsellSetupController::class, 'show'])->name('upsell.show');
@@ -636,8 +639,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
                 Route::get('messages', 'messages')->name('messages');
             });
             // Next-visit offer: the paid bill + a one-time code on WhatsApp after every POS bill.
-            Route::get('whatsapp/next-visit', [\App\Http\Controllers\Api\V1\Business\NextVisitController::class, 'show'])->name('whatsapp.next-visit.show');
-            Route::put('whatsapp/next-visit', [\App\Http\Controllers\Api\V1\Business\NextVisitController::class, 'update'])->name('whatsapp.next-visit.update');
+            Route::get('whatsapp/next-visit', [NextVisitController::class, 'show'])->name('whatsapp.next-visit.show');
+            Route::put('whatsapp/next-visit', [NextVisitController::class, 'update'])->name('whatsapp.next-visit.update');
             Route::post('whatsapp', [WhatsAppCampaignController::class, 'store'])
                 ->middleware('throttle:5,1')->name('whatsapp.store');
 
@@ -848,8 +851,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::get('feature-flags', [FeatureFlagController::class, 'index'])->name('flags.index');
             Route::patch('feature-flags/{key}', [FeatureFlagController::class, 'update'])->name('flags.update');
             // Menu position: arrange the vendor web sidebar.
-            Route::get('owner-menu-layout', [\App\Http\Controllers\Api\V1\Admin\OwnerMenuLayoutController::class, 'show'])->name('owner-menu-layout.show');
-            Route::put('owner-menu-layout', [\App\Http\Controllers\Api\V1\Admin\OwnerMenuLayoutController::class, 'update'])->name('owner-menu-layout.update');
+            Route::get('owner-menu-layout', [OwnerMenuLayoutController::class, 'show'])->name('owner-menu-layout.show');
+            Route::put('owner-menu-layout', [OwnerMenuLayoutController::class, 'update'])->name('owner-menu-layout.update');
             // AI usage (who uses how much), AI add-on packs, ideas per answer.
             Route::prefix('ai')->name('ai.')->controller(AiCreditAdminController::class)->group(function (): void {
                 Route::get('/', 'index')->name('index');

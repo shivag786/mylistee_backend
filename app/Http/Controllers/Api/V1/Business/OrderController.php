@@ -9,12 +9,15 @@ use App\Enums\ServiceType;
 use App\Http\Controllers\Api\V1\Business\Concerns\ResolvesBusiness;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\OrderResource;
+use App\Models\Business;
 use App\Models\Order;
 use App\Services\DayReportService;
 use App\Services\KhataService;
 use App\Services\OrderService;
 use App\Services\ShopPushService;
 use App\Support\ApiResponse;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -291,6 +294,8 @@ class OrderController extends Controller
             'quantities.*' => ['integer', 'min:0', 'max:99'],
             // Why food was taken off after the kitchen had it (optional).
             'cancelReason' => ['sometimes', 'nullable', 'string', 'max:120'],
+            // Ask on the bill whether to print a cancel KOT for it.
+            'askCancelKot' => ['sometimes', 'boolean'],
             'add' => ['sometimes', 'array', 'max:50'],
             'add.*.type' => ['required', Rule::in(['product', 'combo'])],
             'add.*.id' => ['required', 'string'],
@@ -382,6 +387,28 @@ class OrderController extends Controller
         return ApiResponse::success(
             new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name,role', 'creator.staffProfile:id,user_id,role', 'latestWhatsApp'])),
             'Noted.',
+        );
+    }
+
+    /**
+     * POST /business/orders/{uuid}/cancel-kot — "print a cancel KOT?" answered:
+     * `printed` yes or no, for the food cancelled up to `upTo`.
+     */
+    public function cancelKot(Request $request, string $uuid): JsonResponse
+    {
+        $validated = $request->validate([
+            'printed' => ['required', 'boolean'],
+            'upTo' => ['required', 'date'],
+        ]);
+        $order = $this->business($request)->orders()->where('uuid', $uuid)->first();
+        if ($order === null) {
+            return ApiResponse::error('Order not found.', status: 404);
+        }
+        $order = $this->orders->answerCancelKot($order, (bool) $validated['printed'], Carbon::parse($validated['upTo']));
+
+        return ApiResponse::success(
+            new OrderResource($order->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name,role', 'creator.staffProfile:id,user_id,role', 'latestWhatsApp'])),
+            'Saved.',
         );
     }
 
@@ -518,7 +545,7 @@ class OrderController extends Controller
      * Orders, sales and where the money came from, over the whole filtered list.
      * Cancelled bills count nowhere; a bill not paid yet counts as due.
      *
-     * @param  \Illuminate\Database\Eloquent\Builder<Order>|\Illuminate\Database\Eloquent\Relations\HasMany<Order, \App\Models\Business>  $query
+     * @param  Builder<Order>|HasMany<Order, Business>  $query
      * @return array{orders: int, sales: float, due: float, payments: list<array{method: string, label: string, orders: int, amount: float}>}
      */
     private function summary($query): array

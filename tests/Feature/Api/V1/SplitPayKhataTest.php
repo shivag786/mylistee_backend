@@ -377,6 +377,45 @@ class SplitPayKhataTest extends TestCase
         }
     }
 
+    public function test_the_cancel_kot_is_asked_once_for_all_cancelled_food(): void
+    {
+        [$owner, , $paneer, $dosa] = $this->shop();
+        $res = $this->order($owner, [
+            ['type' => 'product', 'id' => $dosa->uuid, 'quantity' => 2],
+            ['type' => 'product', 'id' => $paneer->uuid, 'quantity' => 1],
+        ], ['serviceType' => 'dine_in', 'table' => $this->table($owner, 'T8')]);
+        $id = $res->json('data.id');
+        [$a, $b] = array_column($res->json('data.items'), 'id');
+        $url = "/api/v1/business/orders/{$id}";
+        $kots = fn ($o): array => array_column($o->json('data.cancelledItems'), 'kot');
+
+        // Two cancelled one after the other: both wait for one answer.
+        $this->as($owner)->patchJson($url, ['quantities' => [$a => 1], 'askCancelKot' => true])->assertOk();
+        $o = $this->as($owner)->patchJson($url, ['quantities' => [$b => 0], 'askCancelKot' => true])->assertOk();
+        $this->assertSame(['ask', 'ask'], $kots($o));
+
+        // "No": it stays answered.
+        $upTo = max(array_column($o->json('data.cancelledItems'), 'at'));
+        $this->as($owner)->postJson("{$url}/cancel-kot", ['printed' => false])->assertStatus(422);
+        $this->assertSame(['skipped', 'skipped'], $kots($this->as($owner)->postJson("{$url}/cancel-kot", ['printed' => false, 'upTo' => $upTo])->assertOk()));
+
+        // More cancelled later is a new question, and the old answer stays.
+        $this->travel(5)->seconds();
+        $o = $this->as($owner)->patchJson($url, ['add' => [['type' => 'product', 'id' => $paneer->uuid, 'quantity' => 2]]])->assertOk();
+        $line = collect($o->json('data.items'))->firstWhere('kotNo', 2)['id'];
+        $o = $this->as($owner)->patchJson($url, ['quantities' => [$line => 1], 'askCancelKot' => true])->assertOk();
+        $this->assertSame(['skipped', 'skipped', 'ask'], $kots($o));
+        $this->assertSame(['skipped', 'skipped', 'ask'], $kots($this->as($owner)->postJson("{$url}/cancel-kot", ['printed' => true, 'upTo' => $upTo])->assertOk()));
+        $upTo = max(array_column($o->json('data.cancelledItems'), 'at'));
+        $this->assertSame(['skipped', 'skipped', 'printed'], $kots($this->as($owner)->postJson("{$url}/cancel-kot", ['printed' => true, 'upTo' => $upTo])->assertOk()));
+
+        // Another shop cannot answer; a cancel that does not ask has no question.
+        [$other] = $this->shop();
+        $this->as($other)->postJson("{$url}/cancel-kot", ['printed' => true, 'upTo' => $upTo])->assertNotFound();
+        $o = $this->as($owner)->patchJson($url, ['quantities' => [$line => 0]])->assertOk();
+        $this->assertNull(last($kots($o)));
+    }
+
     public function test_a_party_at_a_shared_table_gets_a_label_and_the_board_shows_who(): void
     {
         [$owner, $business, $paneer, $dosa] = $this->shop();

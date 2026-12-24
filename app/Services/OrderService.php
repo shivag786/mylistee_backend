@@ -21,6 +21,7 @@ use App\Models\Product;
 use App\Models\Reward;
 use App\Models\User;
 use App\Services\Payouts\RouteService;
+use App\Services\WhatsApp\NextVisitService;
 use App\Services\WhatsApp\WhatsAppEventService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -478,6 +479,8 @@ class OrderService
                             'reason' => $reason,
                             'by' => $actor?->name,
                             'at' => now()->toIso8601String(),
+                            // Print a cancel KOT for it? The shop answers once: see answerCancelKot().
+                            'kot' => ($changes['askCancelKot'] ?? false) ? 'ask' : null,
                         ];
                     }
                     $qty === 0 ? $line->delete() : $line->update(['quantity' => $qty]);
@@ -1586,7 +1589,7 @@ class OrderService
         $this->releaseAdvance($order);
         // A POS bill with the shop's next-visit offer on: the paid bill and a
         // one-time code for the next visit go together on WhatsApp.
-        app(\App\Services\WhatsApp\NextVisitService::class)->afterPaid($order);
+        app(NextVisitService::class)->afterPaid($order);
         // A counter order paid at the end gets its paid bill on WhatsApp (shop's setting).
         $this->whatsapp->autoBill($order);
 
@@ -1715,6 +1718,28 @@ class OrderService
             );
             $this->whatsapp->order('order_cancelled', $order);
         }
+    }
+
+    /**
+     * The shop's answer to "print a cancel KOT?", for the food taken off up to
+     * `$upTo`: printed or not, it is never asked again. Food cancelled after
+     * that moment (on another device) still waits for its own answer.
+     */
+    public function answerCancelKot(Order $order, bool $printed, Carbon $upTo): Order
+    {
+        return DB::transaction(function () use ($order, $printed, $upTo): Order {
+            $order = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $lines = array_map(function (array $c) use ($printed, $upTo): array {
+                if (($c['kot'] ?? null) === 'ask' && Carbon::parse($c['at'])->lte($upTo)) {
+                    $c['kot'] = $printed ? 'printed' : 'skipped';
+                }
+
+                return $c;
+            }, $order->cancelled_items ?? []);
+            $order->forceFill(['cancelled_items' => $lines === [] ? null : $lines])->saveQuietly();
+
+            return $order;
+        });
     }
 
     /** Create a reward coupon for each combo in the order that offers one. */

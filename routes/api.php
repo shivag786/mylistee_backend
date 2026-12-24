@@ -565,6 +565,10 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             // Dining tables (Phase 7.6) — literal `reorder` before {uuid}
             Route::get('tables', [TableController::class, 'index'])->name('tables.index');
             Route::get('tables/live', [TableController::class, 'live'])->name('tables.live');
+            // The shop's places (Cafe, Rooftop…), added once and picked per table.
+            Route::get('tables/areas', [TableController::class, 'areas'])->name('tables.areas');
+            Route::post('tables/areas', [TableController::class, 'storeArea'])->name('tables.areas.store');
+            Route::delete('tables/areas/{uuid}', [TableController::class, 'destroyArea'])->name('tables.areas.destroy');
             // Table booking: the shop's rules, floor plan and bookings.
             Route::get('booking/settings', [TableBookingAdminController::class, 'settings'])->name('booking.settings');
             Route::put('booking/settings', [TableBookingAdminController::class, 'updateSettings'])->name('booking.settings.update');

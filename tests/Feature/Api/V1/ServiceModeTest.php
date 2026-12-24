@@ -83,6 +83,56 @@ class ServiceModeTest extends TestCase
             ->assertJsonPath('data.business.tables.0.label', 'Table 5');
     }
 
+    public function test_a_place_is_added_once_and_tables_use_it(): void
+    {
+        [$owner] = $this->shop();
+        $api = '/api/v1/business/tables';
+
+        $roof = $this->token($owner)->postJson("{$api}/areas", ['name' => 'Rooftop', 'kind' => 'rooftop'])->assertCreated()->json('data.id');
+        // The same name again gives the same place back.
+        $this->token($owner)->postJson("{$api}/areas", ['name' => ' rooftop '])->assertCreated()->assertJsonPath('data.id', $roof);
+        $this->token($owner)->postJson("{$api}/areas", ['name' => 'Other'])->assertStatus(422);
+
+        $r1 = $this->token($owner)->postJson($api, ['label' => 'R1', 'capacity' => 4, 'areaId' => $roof])
+            ->assertCreated()->assertJsonPath('data.areaId', $roof)->json('data.id');
+        $this->token($owner)->postJson($api, ['label' => 'R2', 'areaId' => $roof])->assertCreated();
+        // No place picked: it is "Other".
+        $this->token($owner)->postJson($api, ['label' => 'T1'])->assertCreated()->assertJsonPath('data.areaId', null);
+
+        // An app that does not send the place leaves it as it is.
+        $this->token($owner)->putJson("{$api}/{$r1}", ['label' => 'R1', 'capacity' => 6, 'status' => 'active'])
+            ->assertOk()->assertJsonPath('data.areaId', $roof);
+
+        $live = collect($this->token($owner)->getJson("{$api}/live")->assertOk()->json('data.tables'))->pluck('areaId', 'label');
+        $this->assertSame(['R1' => $roof, 'R2' => $roof, 'T1' => null], $live->sortKeys()->all());
+
+        // Both stand on the floor plan, apart, and the plan still saves.
+        $floor = $this->token($owner)->getJson('/api/v1/business/booking/floor')->assertOk()->json('data');
+        $this->assertCount(2, $floor[0]['tables']);
+        $this->assertNotSame([$floor[0]['tables'][0]['x'], $floor[0]['tables'][0]['y']], [$floor[0]['tables'][1]['x'], $floor[0]['tables'][1]['y']]);
+        $this->token($owner)->putJson('/api/v1/business/booking/floor', ['areas' => [$floor[0]]])->assertOk();
+
+        // A place with tables stays; an empty one can go.
+        $this->token($owner)->deleteJson("{$api}/areas/{$roof}")->assertStatus(422);
+        foreach (['R1', 'R2'] as $label) {
+            $id = collect($this->token($owner)->getJson($api)->json('data'))->firstWhere('label', $label)['id'];
+            $this->token($owner)->putJson("{$api}/{$id}", ['label' => $label, 'status' => 'active', 'areaId' => null])
+                ->assertOk()->assertJsonPath('data.areaId', null);
+        }
+        $this->token($owner)->deleteJson("{$api}/areas/{$roof}")->assertOk();
+        $this->token($owner)->getJson("{$api}/areas")->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_a_shop_cannot_use_another_shops_place(): void
+    {
+        [$owner] = $this->shop();
+        [$other] = $this->shop();
+        $id = $this->token($other)->postJson('/api/v1/business/tables/areas', ['name' => 'Garden'])->json('data.id');
+
+        $this->token($owner)->postJson('/api/v1/business/tables', ['label' => 'T1', 'areaId' => $id])->assertStatus(422);
+        $this->token($owner)->deleteJson("/api/v1/business/tables/areas/{$id}")->assertNotFound();
+    }
+
     public function test_dine_in_order_binds_to_a_table(): void
     {
         [$owner, $business] = $this->shop();

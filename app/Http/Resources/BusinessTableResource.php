@@ -21,6 +21,8 @@ class BusinessTableResource extends JsonResource
             'label' => $this->label,
             'capacity' => $this->capacity,
             'sortOrder' => $this->sort_order,
+            // The place it stands in (Cafe, Rooftop…); null shows under "Other".
+            'areaId' => $this->area?->active ? $this->area->uuid : null,
             'scanCount' => $this->scan_count,
             'status' => $this->status,
             // The scan URL a customer opens; QR image is rendered client-side.

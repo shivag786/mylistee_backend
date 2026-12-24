@@ -2,17 +2,21 @@
 
 namespace App\Http\Controllers\Api\V1\Business;
 
+use App\Enums\OrderStatus;
 use App\Http\Controllers\Api\V1\Business\Concerns\ResolvesBusiness;
 use App\Http\Controllers\Controller;
-use App\Enums\OrderStatus;
 use App\Http\Resources\BusinessTableResource;
+use App\Models\Business;
+use App\Models\BusinessArea;
 use App\Models\BusinessTable;
+use App\Models\Order;
 use App\Models\TableBooking;
 use App\Services\TableService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Exists;
 
 /**
  * Dining tables for the owner's business. Each table carries a derived QR the
@@ -28,7 +32,7 @@ class TableController extends Controller
     public function index(Request $request): JsonResponse
     {
         $business = $this->business($request);
-        $tables = $business->tables()->with('business:id,slug')->get();
+        $tables = $business->tables()->with(['business:id,slug', 'area:id,uuid,active'])->get();
 
         return ApiResponse::success(BusinessTableResource::collection($tables), 'Tables retrieved.');
     }
@@ -158,10 +162,10 @@ class TableController extends Controller
                 ];
             }
 
-            return (new BusinessTableResource($t))->toArray($request) + [
+            return [
                 'areaId' => $areaUuid->get($t->area_id),
                 'live' => $live,
-            ];
+            ] + (new BusinessTableResource($t))->toArray($request);
         })->values();
 
         $today = TableBooking::where('business_id', $business->id)
@@ -178,6 +182,46 @@ class TableController extends Controller
         ], 'Tables right now.');
     }
 
+    /** GET /business/tables/areas — the shop's places (Cafe, Rooftop…) and how many tables stand in each. */
+    public function areas(Request $request): JsonResponse
+    {
+        return ApiResponse::success($this->areaRows($this->business($request)), 'Places retrieved.');
+    }
+
+    /** POST /business/tables/areas — add a place once; every table can then use it. */
+    public function storeArea(Request $request): JsonResponse
+    {
+        $business = $this->business($request);
+        $request->merge(['name' => trim((string) $request->input('name'))]);
+        $validated = $request->validate([
+            // "Other" is what a table without a place is called.
+            'name' => ['required', 'string', 'max:60', 'not_regex:/^other$/i'],
+            'kind' => ['sometimes', Rule::in(BusinessArea::KINDS)],
+        ], ['name.not_regex' => 'Tables without a place already show under “Other”.']);
+
+        $area = $this->tables->addArea($business, $validated['name'], $validated['kind'] ?? 'indoor');
+        if ($area === null) {
+            return ApiResponse::error('A shop can have up to '.TableService::MAX_AREAS.' places.', status: 422);
+        }
+
+        return ApiResponse::success(['id' => $area->uuid, 'name' => $area->name, 'kind' => $area->kind], 'Place added.', status: 201);
+    }
+
+    /** DELETE /business/tables/areas/{uuid} — only a place no table stands in. */
+    public function destroyArea(Request $request, string $uuid): JsonResponse
+    {
+        $area = $this->area($this->business($request), $uuid);
+        if ($area === null) {
+            return ApiResponse::error('Place not found.', status: 404);
+        }
+        if ($area->tables()->exists()) {
+            return ApiResponse::error('Move its tables to another place first.', status: 422);
+        }
+        $area->delete();
+
+        return ApiResponse::success(message: 'Place removed.');
+    }
+
     /** POST /business/tables */
     public function store(Request $request): JsonResponse
     {
@@ -185,9 +229,10 @@ class TableController extends Controller
         $validated = $request->validate([
             'label' => ['required', 'string', 'max:40'],
             'capacity' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'areaId' => ['sometimes', 'nullable', 'string', $this->areaRule($business)],
         ]);
 
-        $table = $this->tables->create($business, $validated['label'], $validated['capacity'] ?? null);
+        $table = $this->tables->create($business, $validated['label'], $validated['capacity'] ?? null, $this->area($business, $validated['areaId'] ?? null));
         $table->setRelation('business', $business);
 
         return ApiResponse::success(new BusinessTableResource($table), 'Table added.', status: 201);
@@ -201,14 +246,20 @@ class TableController extends Controller
             return ApiResponse::error('Table not found.', status: 404);
         }
 
+        $business = $this->business($request);
         $validated = $request->validate([
             'label' => ['required', 'string', 'max:40'],
             'capacity' => ['nullable', 'integer', 'min:1', 'max:100'],
             'status' => ['required', Rule::in(['active', 'inactive'])],
+            // Left out: the table stays where it is. Null: it goes to "Other".
+            'areaId' => ['sometimes', 'nullable', 'string', $this->areaRule($business)],
         ]);
 
         $table = $this->tables->update($table, $validated['label'], $validated['capacity'] ?? null, $validated['status']);
-        $table->setRelation('business', $this->business($request));
+        if (array_key_exists('areaId', $validated)) {
+            $table = $this->tables->place($table, $this->area($business, $validated['areaId']));
+        }
+        $table->setRelation('business', $business);
 
         return ApiResponse::success(new BusinessTableResource($table), 'Table updated.');
     }
@@ -240,13 +291,31 @@ class TableController extends Controller
         return $this->index($request);
     }
 
+    /** @return list<array<string, mixed>> */
+    private function areaRows(Business $business): array
+    {
+        return $business->areas()->where('active', true)->withCount('tables')->get()
+            ->map(fn (BusinessArea $a) => ['id' => $a->uuid, 'name' => $a->name, 'kind' => $a->kind, 'tables' => $a->tables_count])
+            ->all();
+    }
+
+    private function areaRule(Business $business): Exists
+    {
+        return Rule::exists('business_areas', 'uuid')->where('business_id', $business->id);
+    }
+
+    private function area(Business $business, ?string $uuid): ?BusinessArea
+    {
+        return $uuid === null ? null : $business->areas()->where('uuid', $uuid)->first();
+    }
+
     private function find(Request $request, string $uuid): ?BusinessTable
     {
         return $this->business($request)->tables()->where('uuid', $uuid)->first();
     }
 
     /** Where a bill on a table is: with the kitchen, bill printed, or eating. */
-    private static function billStage(\App\Models\Order $o): string
+    private static function billStage(Order $o): string
     {
         if ($o->bill_printed_at !== null) {
             return 'printed';

@@ -2,14 +2,17 @@
 
 namespace App\Services;
 
+use App\Enums\OrderStatus;
 use App\Models\Business;
 use App\Models\Coupon;
-use App\Models\FeatureFlag;
 use App\Models\CouponRedemption;
+use App\Models\FeatureFlag;
 use App\Models\Order;
 use App\Models\RewardRule;
+use App\Models\ShopCustomer;
 use App\Models\ShopRewardSetting;
 use App\Models\User;
+use App\Models\WhatsAppMessage;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
@@ -262,17 +265,24 @@ class RewardService
     /**
      * Coupons a customer could apply here: the shop's live codes plus their own
      * earned ones, minus any they have used up. A guest sees the shop's codes.
+     * A code given to one mobile (WhatsApp next-visit offer) shows to that
+     * mobile only.
      *
      * @return Collection<int, Coupon>
      */
-    public function couponsFor(Business $business, ?User $customer): Collection
+    public function couponsFor(Business $business, ?User $customer, ?string $phone = null): Collection
     {
         if (! $this->enabled()) {
             return collect();
         }
+        $phone = ShopCustomer::normalizePhone($customer?->phone ?: $phone);
+
         return Coupon::where('business_id', $business->id)
             ->where('active', true)
-            ->where(fn ($q) => $q->whereNull('customer_id')->when($customer, fn ($q) => $q->orWhere('customer_id', $customer->id)))
+            ->where(fn ($q) => $q
+                ->where(fn ($shop) => $shop->whereNull('customer_id')->whereNull('phone'))
+                ->when($customer, fn ($q) => $q->orWhere('customer_id', $customer->id))
+                ->when($phone, fn ($q) => $q->orWhere('phone', $phone)))
             ->orderByRaw('customer_id is null')
             ->latest('id')
             ->get()
@@ -328,11 +338,170 @@ class RewardService
         $coupon->increment('used_count');
     }
 
+    /** Days an expired or used coupon still shows on the final bill, so the shop can say why. */
+    private const SHOW_ENDED_DAYS = 30;
+
+    /**
+     * The coupons this bill's customer holds at this shop, for the final bill:
+     * earned on their account, given to their mobile, or a shop code sent to
+     * them on WhatsApp. Nobody else's, and no other shop's. Ones that ended
+     * lately stay in the list with the reason they no longer work.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function billCoupons(Order $order, ?User $customer, ?string $phone): array
+    {
+        $subtotal = (float) $order->subtotal;
+        $since = Carbon::now()->subDays(self::SHOW_ENDED_DAYS);
+
+        return $this->customerCoupons($order->business, $customer, $phone)
+            ->filter(fn (Coupon $c) => $c->id === $order->coupon_id || (
+                $c->active
+                && ($c->starts_at === null || $c->starts_at->isPast())
+                && ($c->expires_at === null || $c->expires_at->gte($since))
+                && ($c->usage_limit === null || $c->used_count < $c->usage_limit || $c->updated_at?->gte($since))
+            ))
+            ->map(function (Coupon $c) use ($order, $customer, $phone, $subtotal): array {
+                $blocked = $this->billCouponProblem($c, $order, $customer, $phone, $subtotal);
+
+                return $this->couponPayload($c) + [
+                    'usable' => $blocked === null,
+                    'reason' => $blocked,
+                    'expired' => (bool) $c->expires_at?->isPast(),
+                    'saves' => $c->min_bill === null || $subtotal >= (float) $c->min_bill ? $c->discountFor($subtotal) : 0.0,
+                ];
+            })
+            ->sortBy([['usable', 'desc'], ['saves', 'desc']])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * The coupon behind a code for this bill, only when it is this customer's
+     * own and works on a bill of `$subtotal`. Locked, so two bills can't use
+     * a one-time coupon together: call it inside a transaction.
+     *
+     * @throws ValidationException with a message the bill can show as-is
+     */
+    public function couponForBill(Order $order, ?User $customer, ?string $phone, string $code, float $subtotal): Coupon
+    {
+        $code = Str::upper(trim($code));
+        $own = $this->customerCoupons($order->business, $customer, $phone)->firstWhere('code', $code);
+        if ($own === null) {
+            throw ValidationException::withMessages(['couponCode' => ["{$code} is not this customer's coupon at your shop."]]);
+        }
+        $coupon = Coupon::whereKey($own->id)->lockForUpdate()->firstOrFail();
+        $problem = $this->billCouponProblem($coupon, $order, $customer, $phone, $subtotal);
+        if ($problem !== null) {
+            throw ValidationException::withMessages(['couponCode' => ["{$code}: {$problem}"]]);
+        }
+
+        return $coupon;
+    }
+
+    /** A coupon made for one customer that is not this one (a shop code is anyone's). */
+    public function belongsToAnother(Coupon $coupon, ?User $customer, ?string $phone): bool
+    {
+        if ($coupon->customer_id === null && $coupon->phone === null) {
+            return false;
+        }
+
+        return ! ($customer !== null && $coupon->customer_id === $customer->id)
+            && ! ($coupon->phone !== null && $coupon->phone === ShopCustomer::normalizePhone($phone));
+    }
+
+    /** @return Collection<int, Coupon> */
+    private function customerCoupons(Business $business, ?User $customer, ?string $phone): Collection
+    {
+        $phone = ShopCustomer::normalizePhone($phone);
+        if (! $this->enabled() || ($customer === null && $phone === null)) {
+            return collect();
+        }
+        $own = Coupon::where('business_id', $business->id)
+            ->where(fn ($q) => $q
+                ->when($customer, fn ($q) => $q->orWhere('customer_id', $customer->id))
+                ->when($phone, fn ($q) => $q->orWhere('phone', $phone)))
+            ->latest('id')->limit(50)->get();
+        if ($phone === null) {
+            return $own;
+        }
+
+        // Shop codes that went out to this mobile in a WhatsApp offer.
+        $sent = WhatsAppMessage::query()->where('business_id', $business->id)->where('phone', $phone)
+            ->where('status', '!=', 'failed')->whereNotNull('body')
+            ->latest('id')->limit(100)->pluck('body')->implode("\n");
+        if ($sent === '') {
+            return $own;
+        }
+
+        return $own->concat(
+            Coupon::where('business_id', $business->id)->whereNull('customer_id')->whereNull('phone')->get()
+                ->filter(fn (Coupon $c) => preg_match('/(?<![A-Z0-9])'.preg_quote($c->code, '/').'(?![A-Z0-9])/i', $sent) === 1),
+        );
+    }
+
+    /** Why a coupon can't go on this bill, in the shop's words; null when it can. */
+    private function billCouponProblem(Coupon $coupon, Order $order, ?User $customer, ?string $phone, float $subtotal): ?string
+    {
+        // One already on this bill has been counted as used by this very bill.
+        if ($coupon->id !== $order->coupon_id) {
+            if (($coupon->usage_limit !== null && $coupon->used_count >= $coupon->usage_limit)
+                || $this->usedElsewhere($coupon, $order, $customer, $phone) >= $coupon->per_customer_limit) {
+                return 'Already used.';
+            }
+            if ($coupon->expires_at?->isPast()) {
+                return 'Expired.';
+            }
+            if (! $coupon->isLive()) {
+                return 'Not active right now.';
+            }
+        }
+        if ($coupon->min_bill !== null && $subtotal < (float) $coupon->min_bill) {
+            return 'Add ₹'.RewardRule::money((float) $coupon->min_bill - $subtotal).' more to use it.';
+        }
+        $offer = $this->billDiscount($order->business, $subtotal);
+        if ($offer > 0 && $coupon->discountFor($subtotal) <= $offer) {
+            return 'Your bill offer of ₹'.RewardRule::money($offer).' already saves more.';
+        }
+
+        return null;
+    }
+
+    /** Times this customer used the coupon on other bills, with or without a Listee account. */
+    private function usedElsewhere(Coupon $coupon, Order $order, ?User $customer, ?string $phone): int
+    {
+        $phone = ShopCustomer::normalizePhone($phone);
+
+        return Order::where('business_id', $coupon->business_id)
+            ->where('coupon_id', $coupon->id)
+            ->whereKeyNot($order->id)
+            ->where('status', '!=', OrderStatus::Cancelled->value)
+            ->where(fn ($q) => $q
+                ->when($customer, fn ($q) => $q->orWhere('customer_id', $customer->id))
+                ->when($phone, fn ($q) => $q->orWhere('delivery_phone', $phone)))
+            ->count();
+    }
+
+    /** Put a coupon on a bill: counted once, with the account when there is one. */
+    public function redeemOnBill(Coupon $coupon, Order $order, float $amount): void
+    {
+        if ($order->customer !== null) {
+            $this->redeem($coupon, $order, $order->customer, $amount);
+        } else {
+            $coupon->increment('used_count');
+        }
+    }
+
     /** A cancelled order gives its coupon back. Safe to call more than once. */
     public function release(Order $order): void
     {
         $redemption = CouponRedemption::where('order_id', $order->id)->first();
         if ($redemption === null) {
+            // A customer without an account has no redemption row, only the count.
+            if ($order->coupon_id !== null && $order->customer_id === null) {
+                Coupon::whereKey($order->coupon_id)->where('used_count', '>', 0)->decrement('used_count');
+            }
+
             return;
         }
         Coupon::whereKey($redemption->coupon_id)->where('used_count', '>', 0)->decrement('used_count');

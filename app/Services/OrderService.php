@@ -336,7 +336,7 @@ class OrderService
     {
         $customer = $this->customerByPhone($this->counterPhone($customerPhone));
 
-        return $this->quote($business, $customer, $items, $couponCode, $serviceType) + [
+        return $this->quote($business, $customer, $items, $couponCode, $serviceType, phone: $this->counterPhone($customerPhone)) + [
             'customer' => $customer ? ['name' => $customer->name, 'registered' => true] : null,
         ];
     }
@@ -537,6 +537,7 @@ class OrderService
                 }
                 $order->delivery_phone = $phone;
             }
+            $couponChanged = $this->changeCoupon($order, $changes);
             if (array_key_exists('tableTag', $changes)) {
                 $tag = trim((string) $changes['tableTag']);
                 $order->table_tag = $tag !== '' ? mb_substr($tag, 0, 30) : null;
@@ -555,6 +556,10 @@ class OrderService
                 $order->discount_by = null;
                 $wanted = $changes['discount'];
                 if (is_array($wanted) && (float) ($wanted['value'] ?? 0) > 0) {
+                    // One discount on a bill at a time.
+                    if ($order->coupon_id !== null) {
+                        throw ValidationException::withMessages(['discount' => ['A coupon is on this bill. Remove it first to give a shop discount.']]);
+                    }
                     $order->setRelation('items', $order->items()->get());
                     $base = round((float) $order->items->sum(fn ($i) => (float) $i->unit_price * (int) $i->quantity)
                         - (float) $order->bill_discount - (float) $order->coupon_discount, 2);
@@ -568,8 +573,11 @@ class OrderService
             }
 
             $order->cancelled_items = $cancelled === [] ? null : $cancelled;
-            if ($itemsChanged || $discountChanged) {
+            if ($itemsChanged || $discountChanged || $couponChanged) {
                 $this->reprice($order);
+            }
+            if ($couponChanged && $order->coupon_id !== null) {
+                $this->rewards->redeemOnBill(Coupon::findOrFail($order->coupon_id), $order, (float) $order->coupon_discount);
             }
             if ($kitchenDelta !== []) {
                 $this->tellKitchen($order, $kitchenDelta);
@@ -902,6 +910,79 @@ class OrderService
     }
 
     /**
+     * Put one of the customer's coupons on the bill, or take it off (an empty
+     * code). A coupon replaces the shop's own discount. A bill moved to another
+     * mobile loses a coupon that was the old customer's. True when it changed;
+     * the caller prices the bill again and counts the coupon as used.
+     *
+     * @param  array<string, mixed>  $changes
+     *
+     * @throws ValidationException
+     */
+    private function changeCoupon(Order $order, array $changes): bool
+    {
+        $asked = array_key_exists('couponCode', $changes);
+        if (! $asked && ! ($order->coupon_id !== null && $order->isDirty('delivery_phone'))) {
+            return false;
+        }
+        $order->unsetRelation('customer');
+        [$customer, $phone] = $this->billCustomer($order);
+        $subtotal = round((float) $order->items()->get()->sum(fn ($i) => (float) $i->unit_price * (int) $i->quantity), 2);
+
+        $coupon = null;
+        if ($asked) {
+            $code = trim((string) $changes['couponCode']);
+            $coupon = $code === '' ? null : $this->rewards->couponForBill($order, $customer, $phone, $code, $subtotal);
+        } else {
+            $current = Coupon::withTrashed()->find($order->coupon_id);
+            if ($current !== null && ! $this->rewards->belongsToAnother($current, $customer, $phone)) {
+                return false;
+            }
+        }
+        if ($coupon?->id === $order->coupon_id) {
+            return false;
+        }
+
+        // Released with the customer it was counted for, before the bill changes hands.
+        if ($order->coupon_id !== null) {
+            $this->rewards->release((clone $order)->setRawAttributes($order->getRawOriginal()));
+        }
+        $order->coupon_id = $coupon?->id;
+        $order->coupon_discount = $coupon?->discountFor($subtotal) ?? 0;
+        $order->bill_discount = $coupon !== null ? 0 : $this->rewards->billDiscount($order->business, $subtotal);
+        if ($coupon !== null) {
+            $order->manual_discount = 0;
+            $order->manual_discount_percent = null;
+            $order->discount_reason = null;
+            $order->discount_by = null;
+            // As at the counter: a coupon links the bill to the customer's account.
+            if ($order->customer_id === null && $customer !== null) {
+                $order->customer_id = $customer->id;
+                $order->unsetRelation('customer');
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whose bill it is: their account when they have one, and their mobile.
+     * [$typed] is a mobile typed on the bill but not saved yet.
+     *
+     * @return array{0: ?User, 1: ?string}
+     */
+    public function billCustomer(Order $order, ?string $typed = null): array
+    {
+        $phone = $this->counterPhone($typed);
+        if ($phone !== null && $phone !== $order->delivery_phone && $order->source === 'counter') {
+            return [$this->customerByPhone($phone), $phone];
+        }
+        $customer = $order->customer ?? $this->customerByPhone($this->counterPhone($order->delivery_phone));
+
+        return [$customer, $customer?->phone ?: $order->delivery_phone];
+    }
+
+    /**
      * Work an edited order's bill out again from its lines (their prices stay
      * as they were when added). Coins spent beyond the new bill go back.
      *
@@ -1188,7 +1269,7 @@ class OrderService
      *
      * @throws ValidationException for an item that can't be sold (not for a bad coupon)
      */
-    public function quote(Business $business, ?User $customer, array $items, ?string $couponCode, ?ServiceType $serviceType, int $coinsToUse = 0): array
+    public function quote(Business $business, ?User $customer, array $items, ?string $couponCode, ?ServiceType $serviceType, int $coinsToUse = 0, ?string $phone = null): array
     {
         $priced = $this->priceItems($business, $items);
         $subtotal = $priced['subtotal'];
@@ -1243,7 +1324,7 @@ class OrderService
                 'serviceChargePercent' => $quoteBill['serviceChargePercent'],
                 'roundOff' => $quoteBill['roundOff'],
             ] : null,
-            'coupons' => $this->rewards->couponsFor($business, $customer)
+            'coupons' => $this->rewards->couponsFor($business, $customer, $phone)
                 ->map(fn ($c) => $this->rewards->couponPayload($c) + [
                     'minBillMet' => $c->min_bill === null || $subtotal >= (float) $c->min_bill,
                     // A coupon replaces the bill discount (one offer per order).

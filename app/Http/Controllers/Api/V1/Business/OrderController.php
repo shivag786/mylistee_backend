@@ -313,13 +313,15 @@ class OrderController extends Controller
             'customerName' => ['sometimes', 'nullable', 'string', 'max:80'],
             'customerPhone' => ['sometimes', 'nullable', 'string', 'max:20'],
             // "Seat 2": the shop's label for this party at the table (empty clears).
+            // One of the customer's own coupons on the bill (empty takes it off).
+            'couponCode' => ['sometimes', 'nullable', 'string', 'max:40'],
             'tableTag' => ['sometimes', 'nullable', 'string', 'max:30'],
             // One party on more tables: every other table this bill holds (empty: none).
             'joinTables' => ['sometimes', 'nullable', 'array', 'max:10'],
             'joinTables.*' => ['string', 'max:64'],
         ]);
         $user = $request->user();
-        $editsOrder = array_intersect_key($validated, array_flip(['table', 'quantities', 'add', 'customerName', 'customerPhone', 'tableTag', 'joinTables'])) !== [];
+        $editsOrder = array_intersect_key($validated, array_flip(['table', 'quantities', 'add', 'customerName', 'customerPhone', 'couponCode', 'tableTag', 'joinTables'])) !== [];
         if ($editsOrder && ! $user->canAtShop('take_orders') && ! $user->canAtShop('cancel_orders')) {
             return ApiResponse::error('You are not allowed to change orders. Please ask the owner.', status: 403);
         }

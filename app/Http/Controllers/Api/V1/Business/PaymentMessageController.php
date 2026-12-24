@@ -9,6 +9,8 @@ use App\Http\Resources\OrderResource;
 use App\Models\Business;
 use App\Models\BusinessPosSetting;
 use App\Models\WhatsAppMessage;
+use App\Services\OrderService;
+use App\Services\RewardService;
 use App\Services\ShopCustomerService;
 use App\Services\WhatsApp\WhatsAppEventService;
 use App\Services\WhatsApp\WhatsAppShopWalletService;
@@ -34,6 +36,8 @@ class PaymentMessageController extends Controller
         private readonly WhatsAppEventService $whatsapp,
         private readonly WhatsAppShopWalletService $shopWallet,
         private readonly ShopCustomerService $customers,
+        private readonly OrderService $orders,
+        private readonly RewardService $rewards,
     ) {}
 
     /** GET /business/payment-message */
@@ -134,18 +138,33 @@ class PaymentMessageController extends Controller
     }
 
     /**
-     * POST /business/final-bill/customer — an old customer's name for the
-     * mobile typed on the final bill (null: new here). A POST, so the number
+     * POST /business/final-bill/customer — who the final bill is for: an old
+     * customer's name for the mobile typed (null: new here), and the coupons
+     * they hold at this shop, priced for this bill. A POST, so the number
      * stays out of web addresses and logs.
      */
     public function finalBillCustomer(Request $request): JsonResponse
     {
-        $data = $request->validate(['phone' => ['required', 'string', 'max:20']]);
+        $data = $request->validate([
+            'phone' => ['required_without:order', 'nullable', 'string', 'max:20'],
+            'order' => ['nullable', 'string', 'max:64'],
+        ]);
+        $business = $this->business($request);
+        $order = null;
+        if (filled($data['order'] ?? null)) {
+            $order = $business->orders()->with(['business', 'customer:id,name,phone'])->where('uuid', $data['order'])->first();
+            if ($order === null) {
+                return ApiResponse::error('Order not found.', status: 404);
+            }
+        }
+        [$customer, $phone] = $order !== null ? $this->orders->billCustomer($order, $data['phone'] ?? null) : [null, $data['phone']];
 
-        return ApiResponse::success(
-            ['name' => $this->customers->knownName($this->business($request), $data['phone'])],
-            'Customer looked up.',
-        );
+        return ApiResponse::success([
+            'name' => $this->customers->knownName($business, $phone) ?? $customer?->name,
+            'coupons' => $order !== null ? $this->rewards->billCoupons($order, $customer, $phone) : [],
+            // The shop's own offer that comes back when a coupon is taken off.
+            'billOffer' => $order !== null ? $this->rewards->billDiscount($business, (float) $order->subtotal) : 0.0,
+        ], 'Customer looked up.');
     }
 
     /**

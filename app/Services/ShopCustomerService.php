@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Business;
 use App\Models\ShopCustomer;
+use App\Models\User;
 
 /**
  * A shop's customer book. The owner adds and edits rows by hand; a review left
@@ -73,6 +74,23 @@ class ShopCustomerService
         if ($name !== null && $customer->name === null) {
             $customer->update(['name' => $name]);
         }
+    }
+
+    /**
+     * The name for a mobile typed at the counter, when the customer is known:
+     * the shop's own book first, then the name on their last bill here, then
+     * their Listee account. Null when nobody knows them.
+     */
+    public function knownName(Business $business, ?string $phone): ?string
+    {
+        $phone = ShopCustomer::normalizePhone($phone);
+        if ($phone === null) {
+            return null;
+        }
+
+        return $business->shopCustomers()->where('phone', $phone)->value('name')
+            ?: $business->orders()->where('delivery_phone', $phone)->whereNotNull('customer_label')->latest('id')->value('customer_label')
+            ?: User::query()->where('phone', $phone)->value('name');
     }
 
     /**

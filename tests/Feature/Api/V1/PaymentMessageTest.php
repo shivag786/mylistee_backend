@@ -273,6 +273,27 @@ class PaymentMessageTest extends TestCase
         $this->assertSame(0, WhatsAppMessage::count());
     }
 
+    public function test_the_final_bill_knows_an_old_customer_by_mobile(): void
+    {
+        [$owner, $business, $product] = $this->shop();
+        $name = fn (string $phone) => $this->as($owner)->postJson('/api/v1/business/final-bill/customer', ['phone' => $phone])->assertOk()->json('data.name');
+
+        $this->assertNull($name('9876500001'));
+        // On their Listee account; from a bill here; and as the shop itself wrote it.
+        User::factory()->create(['phone' => '9876500001', 'name' => 'Asha Account']);
+        $this->assertSame('Asha Account', $name('9876500001'));
+        $this->bill($owner, $product, ['customerPhone' => '9876500003', 'customerName' => 'Ravi ji']);
+        $this->assertSame('Ravi ji', $name('+91 98765 00003'));
+        $business->shopCustomers()->where('phone', '9876500003')->update(['name' => 'Ravi Sharma']);
+        $this->assertSame('Ravi Sharma', $name('9876500003'));
+        $this->assertNull($name('12345'));
+
+        // Another shop's book stays private.
+        $business->shopCustomers()->create(['phone' => '9876500002', 'name' => 'Only here', 'source' => 'manual']);
+        [$other] = $this->shop();
+        $this->as($other)->postJson('/api/v1/business/final-bill/customer', ['phone' => '9876500002'])->assertOk()->assertJsonPath('data.name', null);
+    }
+
     public function test_the_final_bill_box_shows_what_will_happen_and_follows_its_switches(): void
     {
         [$owner, $business, $product] = $this->shop();

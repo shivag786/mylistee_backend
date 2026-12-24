@@ -9,6 +9,7 @@ use App\Http\Resources\OrderResource;
 use App\Models\Business;
 use App\Models\BusinessPosSetting;
 use App\Models\WhatsAppMessage;
+use App\Services\ShopCustomerService;
 use App\Services\WhatsApp\WhatsAppEventService;
 use App\Services\WhatsApp\WhatsAppShopWalletService;
 use App\Support\ApiResponse;
@@ -32,6 +33,7 @@ class PaymentMessageController extends Controller
     public function __construct(
         private readonly WhatsAppEventService $whatsapp,
         private readonly WhatsAppShopWalletService $shopWallet,
+        private readonly ShopCustomerService $customers,
     ) {}
 
     /** GET /business/payment-message */
@@ -129,6 +131,21 @@ class PaymentMessageController extends Controller
             'balance' => $this->shopWallet->balance($business),
             'price' => $this->shopWallet->price('utility'),
         ], 'Final bill preview.');
+    }
+
+    /**
+     * POST /business/final-bill/customer — an old customer's name for the
+     * mobile typed on the final bill (null: new here). A POST, so the number
+     * stays out of web addresses and logs.
+     */
+    public function finalBillCustomer(Request $request): JsonResponse
+    {
+        $data = $request->validate(['phone' => ['required', 'string', 'max:20']]);
+
+        return ApiResponse::success(
+            ['name' => $this->customers->knownName($this->business($request), $data['phone'])],
+            'Customer looked up.',
+        );
     }
 
     /**

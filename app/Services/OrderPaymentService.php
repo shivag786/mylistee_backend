@@ -70,12 +70,9 @@ class OrderPaymentService
         $setting = $this->serviceSettings->for($business);
         // The shop's plan decides which ways to pay are open at all.
         $access = app(PlanAccessService::class);
-        $planOnline = $access->allows($business, 'pay_online');
         $planCounter = $access->allows($business, 'pay_counter');
-        // The admin can hide paying online for one shop: pay at the counter only.
-        $online = $planOnline && $this->razorpay->isConfigured() && ! $business->online_pay_hidden
-            // With Route on, only once the shop's own bank account is active.
-            && app(RouteService::class)->onlineAllowed($business);
+        // The owner's Listee Pay switch: off means pay at the counter only.
+        $online = ! $business->online_pay_hidden && $this->onlinePayBlocker($business) === null;
 
         return [
             'onlineAvailable' => $online,
@@ -86,6 +83,21 @@ class OrderPaymentService
             // gateway's cost is now part of Listee's fee to the shop.
             'feePercent' => $online ? max(0.0, (float) app(SettingService::class)->get('customerFeePercent', 0.0)) : 0.0,
         ];
+    }
+
+    /**
+     * What stops this shop from taking money online, whatever its own switch
+     * says: 'plan' (not in the plan), 'gateway' (not connected) or 'bank'
+     * (with Route on, its bank account is not active yet). Null: nothing.
+     */
+    public function onlinePayBlocker(Business $business): ?string
+    {
+        return match (true) {
+            ! app(PlanAccessService::class)->allows($business, 'pay_online') => 'plan',
+            ! $this->razorpay->isConfigured() => 'gateway',
+            ! app(RouteService::class)->onlineAllowed($business) => 'bank',
+            default => null,
+        };
     }
 
     /**

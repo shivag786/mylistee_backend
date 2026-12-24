@@ -9,15 +9,13 @@ use App\Models\Order;
 use App\Models\ShopNextVisitOffer;
 use App\Models\User;
 use App\Services\AiAdvisor\AdvisorStatsService;
-use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Cache;
 
 /**
  * The owner dashboard's "today's way to sell more": one simple step a day the
  * shop has not taken yet, with the shop's own numbers on what it is missing.
- * The popup opens once a day per person, on their first visit to the
- * dashboard; the server remembers it, so a second device does not repeat it.
+ * The popup opens once per person, ever; the server remembers it, so a second
+ * device does not repeat it. The dashboard card stays and changes every day.
  *
  * Only real counts leave this class. Costs no AI tokens.
  */
@@ -39,7 +37,7 @@ class DailyIdeaService
 
         return [
             'ideas' => $ideas,
-            'showPopup' => $ideas !== [] && ! $this->store()->has($this->key($business, $user)),
+            'showPopup' => $ideas !== [] && $user->ideas_popup_seen_at === null,
             'windowDays' => $days,
             'visits' => $business->visits()->where('created_at', '>=', $since)->count(),
             // Orders customers placed themselves; counter bills are not from a shop visit on Listee.
@@ -49,13 +47,15 @@ class DailyIdeaService
                 ->where('status', '!=', OrderStatus::AwaitingPayment->value)
                 ->count(),
             'lapsedCustomers' => $this->stats->lapsedCount($business),
-            'orderingOpen' => $business->ordering_approved !== false && $this->access->orderingOpen($business),
+            'orderingOpen' => $this->access->orderingOpen($business),
         ];
     }
 
-    public function markSeen(Business $business, User $user): void
+    public function markSeen(User $user): void
     {
-        $this->store()->put($this->key($business, $user), true, $this->today()->endOfDay());
+        if ($user->ideas_popup_seen_at === null) {
+            $user->forceFill(['ideas_popup_seen_at' => now()])->save();
+        }
     }
 
     /**
@@ -88,16 +88,5 @@ class DailyIdeaService
     private function today(): Carbon
     {
         return now((string) config('app.business_timezone', 'Asia/Kolkata'));
-    }
-
-    private function key(Business $business, User $user): string
-    {
-        return 'daily-idea:'.$business->id.':'.$user->id.':'.$this->today()->toDateString();
-    }
-
-    /** The limiter store (file in production; the default cache there is `null`). */
-    private function store(): Repository
-    {
-        return Cache::store(config('cache.limiter') ?: 'file');
     }
 }

@@ -11,7 +11,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
-/** The dashboard's daily idea: once a day, real numbers, only steps not taken yet. */
+/** The dashboard's daily idea: the popup once ever, real numbers, only steps not taken yet. */
 class DailyIdeaTest extends TestCase
 {
     use RefreshDatabase;
@@ -39,7 +39,7 @@ class DailyIdeaTest extends TestCase
         return $this->actingAs($this->owner)->getJson('/api/v1/business/dashboard')->assertOk()->json('data.dailyIdea');
     }
 
-    public function test_the_popup_shows_once_a_day_and_the_idea_changes(): void
+    public function test_the_popup_shows_once_ever_and_the_card_idea_changes_daily(): void
     {
         $first = $this->idea();
         $this->assertTrue($first['showPopup']);
@@ -51,7 +51,7 @@ class DailyIdeaTest extends TestCase
         // Past midnight in the shop's time zone.
         Carbon::setTestNow(now()->addHours(2));
         $next = $this->idea();
-        $this->assertTrue($next['showPopup']);
+        $this->assertFalse($next['showPopup']);
         $this->assertNotSame($first['ideas'][0], $next['ideas'][0]);
     }
 

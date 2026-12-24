@@ -29,6 +29,20 @@ class ServiceSettingService
     }
 
     /**
+     * Table QR orders were switched on: they are dine-in orders, so Dine-in
+     * goes on with them. A stall or cart has no tables and stays as it is.
+     */
+    public function enableDineIn(Business $business): void
+    {
+        $setting = $this->for($business);
+        $modes = (array) $setting->modes;
+        if ($setting->isCounter() || in_array(ServiceType::DineIn->value, $modes, true)) {
+            return;
+        }
+        $setting->update(['modes' => [...$modes, ServiceType::DineIn->value]]);
+    }
+
+    /**
      * Update the enabled modes, default mode, and delivery fee. Pickup is always
      * kept enabled as a floor, and the default mode is coerced into the set.
      *

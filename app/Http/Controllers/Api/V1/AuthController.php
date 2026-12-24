@@ -88,6 +88,26 @@ class AuthController extends Controller
     }
 
     /**
+     * Staff sign-in on the web panel: mobile, PIN and today's code from the
+     * owner. POST /api/v1/auth/staff-web-login (public, throttled).
+     */
+    public function staffWebLogin(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'mobile' => ['required', 'string', 'max:16'],
+            'pin' => ['required', 'string', 'max:8'],
+            'code' => ['required', 'string', 'digits:6'],
+        ], ['code.digits' => 'Today\'s code has 6 digits.']);
+
+        $session = app(StaffService::class)->webLogin($validated['mobile'], $validated['pin'], $validated['code']);
+
+        return ApiResponse::success(
+            data: $this->sessionPayload($session),
+            message: 'Signed in successfully.',
+        );
+    }
+
+    /**
      * Public business-owner sign-up (mobile + PIN).
      * POST /api/v1/auth/register-owner (public, throttled).
      */

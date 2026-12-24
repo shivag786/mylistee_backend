@@ -123,14 +123,14 @@ class BusinessController extends Controller
         return ApiResponse::success($data, 'Dashboard data.');
     }
 
-    /** POST /business/dashboard/daily-idea/seen — the popup was shown; not again today. */
+    /** POST /business/dashboard/daily-idea/seen — the popup was shown; it never opens again for this person. */
     public function dailyIdeaSeen(Request $request, DailyIdeaService $dailyIdea): JsonResponse
     {
         $business = $request->user()->business();
         if ($business === null) {
             return ApiResponse::error('No business found for this account.', status: 404);
         }
-        $dailyIdea->markSeen($business, $request->user());
+        $dailyIdea->markSeen($request->user());
 
         return ApiResponse::success(null, 'Seen.');
     }

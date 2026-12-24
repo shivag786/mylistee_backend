@@ -244,39 +244,6 @@ class AdminTest extends TestCase
         $this->withToken($token)->getJson('/api/v1/admin/qr-scans?days=7')->assertOk()->assertJsonCount(7, 'data.series');
     }
 
-    public function test_new_shop_is_menu_only_with_online_pay_hidden_until_admin_allows(): void
-    {
-        $owner = User::factory()->create(['role' => UserRole::BusinessOwner]);
-        // A real new shop (not the factory's ready-made one).
-        $shop = \App\Models\Business::create([
-            'owner_id' => $owner->id, 'name' => 'New Momos', 'slug' => 'new-momos', 'status' => 'active',
-        ]);
-        $this->assertFalse($shop->fresh()->ordering_approved);
-        $this->assertTrue($shop->fresh()->online_pay_hidden);
-        // The owner's own "Online orders" switch starts off too.
-        $this->assertTrue($shop->fresh()->orders_paused);
-
-        $this->getJson('/api/v1/businesses/new-momos')
-            ->assertOk()->assertJsonPath('data.business.menuOnly', true)->assertJsonPath('data.business.ordersPaused', true);
-
-        $token = $this->token($this->admin());
-        $this->withToken($token)->patchJson("/api/v1/admin/businesses/{$shop->uuid}/ordering")
-            ->assertOk()->assertJsonPath('data.orderingApproved', true);
-        $this->assertDatabaseHas('notifications', ['user_id' => $owner->id, 'title' => 'Ordering is ON for New Momos 🎉']);
-
-        $body = \App\Models\Notification::query()->where('user_id', $owner->id)->latest('id')->value('body');
-        $this->assertStringContainsString('Online orders', (string) $body);
-
-        $this->getJson('/api/v1/businesses/new-momos')->assertOk()
-            ->assertJsonPath('data.business.menuOnly', false)
-            ->assertJsonPath('data.business.ordersPaused', true);
-
-        // The owner turns online orders on: now customers can order.
-        $this->app['auth']->forgetGuards();
-        $this->withToken($this->token($owner))->putJson('/api/v1/business/orders-paused', ['paused' => false])->assertOk();
-        $this->getJson('/api/v1/businesses/new-momos')->assertOk()->assertJsonPath('data.business.ordersPaused', false);
-    }
-
     public function test_admin_can_change_owner_login_mobile(): void
     {
         $owner = User::factory()->create(['role' => UserRole::BusinessOwner, 'phone' => '9000000099', 'pin' => '4321']);

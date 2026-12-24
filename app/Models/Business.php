@@ -48,7 +48,6 @@ class Business extends Model
         'verified',
         'featured',
         'online_pay_hidden',
-        'ordering_approved',
         'created_by',
         'updated_by',
         // SPEC-011 — Google Business Import fields (URLs/references only).
@@ -71,7 +70,6 @@ class Business extends Model
             'verified' => 'boolean',
             'featured' => 'boolean',
             'online_pay_hidden' => 'boolean',
-            'ordering_approved' => 'boolean',
             'latitude' => 'decimal:7',
             'longitude' => 'decimal:7',
             'average_rating' => 'decimal:2',
@@ -93,14 +91,11 @@ class Business extends Model
 
     protected static function booted(): void
     {
-        // A new shop starts menu-only (customers see the menu, ordering waits
-        // for the admin) with Pay online hidden and the owner's "Online
-        // orders" switch off — unless the creator chose.
+        // A new shop starts as a menu to look at: online orders, table QR
+        // orders and Listee Pay are off until the owner turns each one on
+        // (Settings → Order & KOT) — unless the creator chose.
         static::creating(function (Business $b): void {
             $attrs = $b->getAttributes();
-            if (! array_key_exists('ordering_approved', $attrs)) {
-                $b->ordering_approved = false;
-            }
             if (! array_key_exists('online_pay_hidden', $attrs)) {
                 $b->online_pay_hidden = true;
             }
@@ -540,7 +535,7 @@ class Business extends Model
      */
     public function acceptsOrders(bool $forTable = false, bool $scanned = false): bool
     {
-        return ! $this->isTemporarilyClosed() && $this->ordering_approved !== false && $this->takesFrom($forTable, $scanned);
+        return ! $this->isTemporarilyClosed() && $this->takesFrom($forTable, $scanned);
     }
 
     /**

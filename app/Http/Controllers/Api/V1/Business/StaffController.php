@@ -40,6 +40,18 @@ class StaffController extends Controller
         ], 'Staff.');
     }
 
+    /** GET /business/staff/day-code — today's code for staff signing in on the web (owner only). */
+    public function dayCode(Request $request): JsonResponse
+    {
+        $business = $this->business($request);
+
+        return ApiResponse::success([
+            'code' => $this->staff->dayCode($business),
+            'until' => StaffService::dayCodeEnds()->toIso8601String(),
+            'staffCount' => $business->staff()->where('active', true)->count(),
+        ], 'Today\'s staff code.');
+    }
+
     /** POST /business/staff */
     public function store(Request $request): JsonResponse
     {

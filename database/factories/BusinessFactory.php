@@ -38,7 +38,6 @@ class BusinessFactory extends Factory
             'status' => BusinessStatus::Active,
             'setup_completed_at' => now(),
             'verified' => false,
-            'ordering_approved' => true,
             'online_pay_hidden' => false,
             'orders_paused' => false,
             'featured' => false,

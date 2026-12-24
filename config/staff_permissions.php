@@ -11,6 +11,10 @@
  * `roles` are starting sets of ticks the owner can change per person.
  */
 return [
+    // Staff sign in on the web with a code only the owner sees. A new one starts
+    // at this hour (shop time): after a late-night restaurant has closed.
+    'day_code_hour' => (int) env('STAFF_DAY_CODE_HOUR', 5),
+
     // Every signed-in staff member: what the app needs to open, read the menu
     // and tables, and take their own attendance.
     'always' => [

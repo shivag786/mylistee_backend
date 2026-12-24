@@ -7,6 +7,7 @@ use App\Enums\UserStatus;
 use App\Models\Business;
 use App\Models\BusinessStaff;
 use App\Models\User;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
@@ -14,7 +15,8 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * The owner's staff: adding people, what each may do, their shift and pay,
- * turning access off — and staff signing in with the shop code + PIN.
+ * turning access off — and staff signing in: with the shop code + PIN in the
+ * app, or with the owner's code of the day + PIN on the web.
  */
 class StaffService
 {
@@ -198,6 +200,68 @@ class StaffService
         $this->alerts->raise($business, 'staff_login', "{$staff->name} signed in", 'On the Listee vendor app.', 'info', [], $user);
 
         return ['user' => $user, 'token' => $user->createToken('staff')->plainTextToken];
+    }
+
+    /**
+     * Staff sign-in on the web panel: their mobile, their PIN and the code the
+     * owner sees that day. The session ends when that code does, so nobody
+     * stays signed in on a shop computer past the day the owner let them in.
+     *
+     * @return array{user: User, token: string}
+     */
+    public function webLogin(string $phone, string $pin, string $code): array
+    {
+        $phone = self::phone($phone);
+        $key = 'staff-web-login:'.$phone;
+        if (RateLimiter::tooManyAttempts($key, self::PIN_MAX_ATTEMPTS)) {
+            $minutes = (int) ceil(RateLimiter::availableIn($key) / 60);
+            throw ValidationException::withMessages(['pin' => ["Too many attempts. Please try again in {$minutes} minutes."]]);
+        }
+
+        // The same mobile may work at two shops: the PIN and the code say which.
+        $known = BusinessStaff::query()->where('phone', $phone)->with(['user', 'business'])->get()
+            ->filter(fn (BusinessStaff $s) => $s->business !== null && $s->user?->pin !== null && Hash::check($pin, $s->user->pin));
+        if ($known->isEmpty()) {
+            RateLimiter::hit($key, self::PIN_DECAY_SECONDS);
+            throw ValidationException::withMessages(['pin' => ['Wrong mobile number or PIN.']]);
+        }
+        $staff = $known->first(fn (BusinessStaff $s) => hash_equals($this->dayCode($s->business), $code));
+        if ($staff === null) {
+            RateLimiter::hit($key, self::PIN_DECAY_SECONDS);
+            throw ValidationException::withMessages(['code' => ['This is not today\'s code. Ask the owner for today\'s code.']]);
+        }
+        RateLimiter::clear($key);
+
+        $user = $staff->user;
+        if (! $staff->active || $user->status !== UserStatus::Active) {
+            throw ValidationException::withMessages(['pin' => ['Your access to this shop is turned off. Please ask the owner.']]);
+        }
+
+        $user->forceFill(['last_login_at' => now()])->save();
+        $this->alerts->raise($staff->business, 'staff_login', "{$staff->name} signed in", 'On the web, with today\'s code.', 'info', [], $user);
+
+        return ['user' => $user, 'token' => $user->createToken('staff-web', ['*'], self::dayCodeEnds()->setTimezone(config('app.timezone')))->plainTextToken];
+    }
+
+    /**
+     * The shop's 6-digit code of the day for staff on the web. Worked out from
+     * the app key, so nothing is stored and it changes by itself every morning.
+     */
+    public function dayCode(Business $business): string
+    {
+        $day = self::dayCodeEnds()->subDay()->toDateString();
+        $hash = hash_hmac('sha256', "staff-day-code|{$business->uuid}|{$day}", (string) config('app.key'));
+
+        return (string) (100000 + hexdec(substr($hash, 0, 12)) % 900000);
+    }
+
+    /** When today's code (and every session opened with it) ends: early morning, shop time. */
+    public static function dayCodeEnds(): Carbon
+    {
+        $now = now((string) config('app.business_timezone', 'Asia/Kolkata'));
+        $change = $now->copy()->startOfDay()->addHours((int) config('staff_permissions.day_code_hour', 5));
+
+        return $now->lt($change) ? $change : $change->addDay();
     }
 
     /** Check a staff member's PIN (the attendance tablet). */

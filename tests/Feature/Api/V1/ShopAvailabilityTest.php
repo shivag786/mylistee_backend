@@ -95,6 +95,40 @@ class ShopAvailabilityTest extends TestCase
         $this->token($owner)->putJson('/api/v1/business/orders-paused', [])->assertStatus(422);
     }
 
+    /** No one at Listee has to allow it: the owner's switch is all there is. */
+    public function test_a_new_shop_is_a_menu_until_its_owner_turns_each_switch_on(): void
+    {
+        $owner = User::factory()->businessOwner()->create();
+        // A real new shop (not the factory's ready-made one).
+        $business = Business::create(['owner_id' => $owner->id, 'name' => 'New Momos', 'slug' => 'new-momos', 'status' => 'active'])->fresh();
+        $this->assertTrue($business->orders_paused);
+        $this->assertTrue($business->table_orders_paused);
+        $this->assertTrue($business->online_pay_hidden);
+        $table = BusinessTable::create(['business_id' => $business->id, 'label' => 'T1', 'status' => 'active']);
+        $product = Product::factory()->create(['business_id' => $business->id, 'selling_price' => 100]);
+        $customer = User::factory()->create(['role' => UserRole::Customer, 'status' => UserStatus::Active]);
+        $cart = ['business' => $business->slug, 'items' => [['type' => 'product', 'id' => $product->uuid, 'quantity' => 1]]];
+
+        $this->getJson('/api/v1/businesses/new-momos')->assertOk()
+            ->assertJsonPath('data.business.menuOnly', true)->assertJsonPath('data.business.ordersPaused', true);
+        $this->token($customer)->postJson('/api/v1/orders', $cart)->assertStatus(422);
+
+        // Table QR on: Dine-in, which it needs, comes on with it.
+        $this->token($owner)->putJson('/api/v1/business/orders-paused', ['table' => true])->assertOk()
+            ->assertJsonPath('data.tableOrdersPaused', false)
+            ->assertJsonPath('data.ordersPaused', true)
+            ->assertJsonPath('data.orderingInPlan', true);
+        $this->assertContains('dine_in', $business->serviceSetting()->first()->modes);
+        $this->token($customer)->postJson('/api/v1/orders', $cart + ['serviceType' => 'dine_in', 'table' => $table->uuid, 'tableScanned' => true])->assertCreated();
+        $this->token($customer)->postJson('/api/v1/orders', $cart)->assertStatus(422);
+
+        // Online on: that works at once too.
+        $this->token($owner)->putJson('/api/v1/business/orders-paused', ['online' => true])->assertOk();
+        $this->getJson('/api/v1/businesses/new-momos')
+            ->assertJsonPath('data.business.menuOnly', false)->assertJsonPath('data.business.ordersPaused', false);
+        $this->token($customer)->postJson('/api/v1/orders', $cart)->assertCreated();
+    }
+
     public function test_reopen_early_and_pause_orders(): void
     {
         $owner = User::factory()->businessOwner()->create();

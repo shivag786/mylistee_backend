@@ -51,8 +51,10 @@ class AdminBusinessResource extends JsonResource
             'status' => $this->status instanceof \App\Enums\BusinessStatus ? $this->status->value : $this->status,
             'verified' => (bool) $this->verified,
             'featured' => (bool) $this->featured,
+            // The owner's own switches, for the admin to see.
             'onlinePayHidden' => (bool) $this->online_pay_hidden,
-            'orderingApproved' => $this->ordering_approved !== false,
+            'ordersPaused' => (bool) $this->orders_paused,
+            'tableOrdersPaused' => (bool) $this->table_orders_paused,
             'averageRating' => (float) $this->average_rating,
             'totalReviews' => (int) $this->total_reviews,
             'totalVisits' => (int) $this->total_visits,

@@ -91,6 +91,7 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'last_login_at' => 'datetime',
+            'ideas_popup_seen_at' => 'datetime',
             'dob' => 'date',
             'anniversary' => 'date',
             'password' => 'hashed',

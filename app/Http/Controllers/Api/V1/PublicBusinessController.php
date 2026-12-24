@@ -102,9 +102,12 @@ class PublicBusinessController extends Controller
         $hasOffers = $business->liveOffers->count() >= \App\Services\SpinnerService::MIN_PRIZES;
 
         // Count the profile open as a visit (document/phase/02 §Customer Visit).
-        // Best-effort: analytics logging must never break the page load.
+        // Best-effort: analytics logging must never break the page load. The
+        // owner's preview in Settings (?preview=1) is not a visit.
         try {
-            $this->visits->record($business, $user, $request);
+            if (! $request->boolean('preview')) {
+                $this->visits->record($business, $user, $request);
+            }
         } catch (\Throwable) {
             // swallow — visit tracking is non-critical
         }

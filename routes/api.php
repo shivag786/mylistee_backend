@@ -251,6 +251,10 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
         Route::post('staff-login', [AuthController::class, 'staffLogin'])
             ->middleware('throttle:10,1')
             ->name('auth.staff-login');
+        // The same person on the web panel: mobile, PIN and the owner's code of the day.
+        Route::post('staff-web-login', [AuthController::class, 'staffWebLogin'])
+            ->middleware('throttle:10,1')
+            ->name('auth.staff-web-login');
         Route::post('register-owner', [AuthController::class, 'registerOwner'])
             ->middleware('throttle:10,1')
             ->name('auth.register-owner');
@@ -405,6 +409,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::post('close', [AvailabilityController::class, 'close'])->name('close');
             Route::post('reopen', [AvailabilityController::class, 'reopen'])->name('reopen');
             Route::put('orders-paused', [AvailabilityController::class, 'pauseOrders'])->name('orders-paused');
+            Route::put('online-pay', [AvailabilityController::class, 'onlinePay'])->name('online-pay');
 
             // Analytics (document/phase/07 §Analytics, Milestone 12)
             Route::get('analytics', [AnalyticsController::class, 'index'])->name('analytics');
@@ -709,6 +714,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
 
             // Staff & roles.
             Route::get('staff', [StaffController::class, 'index'])->name('staff.index');
+            // Today's code for staff signing in on the web: the owner's only.
+            Route::get('staff/day-code', [StaffController::class, 'dayCode'])->name('staff.day-code');
             Route::post('staff', [StaffController::class, 'store'])->name('staff.store');
             Route::put('staff/{uuid}', [StaffController::class, 'update'])->name('staff.update');
             Route::delete('staff/{uuid}', [StaffController::class, 'destroy'])->name('staff.destroy');
@@ -778,8 +785,6 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::patch('businesses/{uuid}/status', [AdminBusinessController::class, 'updateStatus'])->name('businesses.status');
             Route::patch('businesses/{uuid}/verify', [AdminBusinessController::class, 'verify'])->name('businesses.verify');
             Route::patch('businesses/{uuid}/feature', [AdminBusinessController::class, 'feature'])->name('businesses.feature');
-            Route::patch('businesses/{uuid}/online-pay', [AdminBusinessController::class, 'onlinePay'])->name('businesses.online-pay');
-            Route::patch('businesses/{uuid}/ordering', [AdminBusinessController::class, 'ordering'])->name('businesses.ordering');
             Route::post('businesses/{uuid}/welcome', [AdminBusinessController::class, 'sendWelcome'])->middleware('throttle:20,1')->name('businesses.welcome');
 
             // Master category management (Phase 7.1)

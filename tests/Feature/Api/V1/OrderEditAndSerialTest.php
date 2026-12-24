@@ -148,21 +148,34 @@ class OrderEditAndSerialTest extends TestCase
             ->assertJsonCount(2, 'data');
     }
 
-    public function test_admin_hides_pay_online_for_one_shop(): void
+    public function test_the_owner_turns_listee_pay_off_and_on(): void
     {
         config(['razorpay.key_id' => 'rzp_test_key', 'razorpay.key_secret' => 'secret']);
-        [, $business] = $this->shop();
-        $admin = User::factory()->admin()->create();
+        [$owner, $business] = $this->shop();
 
         $this->getJson("/api/v1/businesses/{$business->slug}")
             ->assertJsonPath('data.business.service.payment.onlineAvailable', true);
 
-        $this->as($admin)->patchJson("/api/v1/admin/businesses/{$business->uuid}/online-pay")
+        $this->as($owner)->putJson('/api/v1/business/online-pay', ['on' => false])
             ->assertOk()
-            ->assertJsonPath('data.onlinePayHidden', true);
+            ->assertJsonPath('data.listeePay.on', false)
+            ->assertJsonPath('data.onlinePayAvailable', false);
 
         $this->getJson("/api/v1/businesses/{$business->slug}")
             ->assertJsonPath('data.business.service.payment.onlineAvailable', false)
             ->assertJsonPath('data.business.service.payment.codAvailable', true);
+
+        $this->as($owner)->putJson('/api/v1/business/online-pay', ['on' => true])
+            ->assertOk()
+            ->assertJsonPath('data.listeePay', ['on' => true, 'blocker' => null])
+            ->assertJsonPath('data.onlinePayAvailable', true);
+        $this->getJson("/api/v1/businesses/{$business->slug}")
+            ->assertJsonPath('data.business.service.payment.onlineAvailable', true);
+
+        // No gateway connected: the switch is kept, and the owner is told what is missing.
+        config(['razorpay.key_id' => null, 'razorpay.key_secret' => null]);
+        $this->as($owner)->getJson('/api/v1/business/profile')
+            ->assertJsonPath('data.listeePay', ['on' => true, 'blocker' => 'gateway'])
+            ->assertJsonPath('data.onlinePayAvailable', false);
     }
 }

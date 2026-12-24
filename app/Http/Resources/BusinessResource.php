@@ -3,8 +3,8 @@
 namespace App\Http\Resources;
 
 use App\Models\Business;
+use App\Services\OrderPaymentService;
 use App\Services\PlanAccessService;
-use App\Services\RazorpayService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Storage;
@@ -22,6 +22,8 @@ class BusinessResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        $payBlocker = app(OrderPaymentService::class)->onlinePayBlocker($this->resource);
+
         return [
             'id' => $this->uuid,
             'name' => $this->name,
@@ -44,8 +46,13 @@ class BusinessResource extends JsonResource
             // Online orders off; orders from a scanned table QR off.
             'ordersPaused' => (bool) $this->orders_paused,
             'tableOrdersPaused' => (bool) $this->table_orders_paused,
-            // Ordering on Listee is switched on by the Listee team (menu-only until then).
-            'orderingApproved' => $this->ordering_approved !== false,
+            // Always true now that the owner decides; an older vendor app still reads it.
+            'orderingApproved' => true,
+            // The shop's plan lets customers order; without it the switches can't work.
+            'orderingInPlan' => app(PlanAccessService::class)->orderingOpen($this->resource),
+            // Listee Pay: the owner's switch, and what still stops it
+            // (plan, gateway or bank) — null when nothing does.
+            'listeePay' => ['on' => ! $this->online_pay_hidden, 'blocker' => $payBlocker],
             'storeMode' => $this->hasStoreMode(),
             'phone' => $this->phone,
             'email' => $this->email,
@@ -66,12 +73,10 @@ class BusinessResource extends JsonResource
                 'available' => $this->customCakesAvailable(),
                 'enabled' => $this->customCakesAvailable() && (bool) $this->cakeSettings()->enabled,
             ],
-            // Can customers pay this shop online right now? Plan allows it, the
-            // gateway is connected and the admin has not hidden it. The owner
-            // panel shows "you get online ₹x" only when this is true.
-            'onlinePayAvailable' => app(PlanAccessService::class)->allows($this->resource, 'pay_online')
-                && app(RazorpayService::class)->isConfigured()
-                && ! $this->online_pay_hidden,
+            // Can customers pay this shop online right now? The owner has Listee
+            // Pay on and nothing stops it. The owner panel shows "you get
+            // online ₹x" only when this is true.
+            'onlinePayAvailable' => ! $this->online_pay_hidden && $payBlocker === null,
             'setupMissing' => $this->setup_completed_at !== null ? [] : $this->setupMissing(),
             'verified' => $this->verified,
             'featured' => $this->featured,

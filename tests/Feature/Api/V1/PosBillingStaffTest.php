@@ -225,6 +225,52 @@ class PosBillingStaffTest extends TestCase
         $staff->postJson('/api/v1/business/subscription/checkout', [])->assertForbidden();
     }
 
+    public function test_staff_sign_in_on_the_web_with_the_owners_code_of_the_day(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-24 20:00', 'Asia/Kolkata'));
+        [$owner, , $product] = $this->shop();
+        [$staffUser, $row] = $this->staff($owner, 'cashier');
+        $code = $this->as($owner)->getJson('/api/v1/business/staff/day-code')->assertOk()
+            ->assertJsonPath('data.staffCount', 1)->json('data.code');
+        $this->assertMatchesRegularExpression('/^[1-9]\d{5}$/', $code);
+        // Only the owner sees it, and another shop has its own.
+        $this->as($staffUser)->getJson('/api/v1/business/staff/day-code')->assertForbidden();
+        [$other] = $this->shop();
+        $this->assertNotSame($code, $this->as($other)->getJson('/api/v1/business/staff/day-code')->json('data.code'));
+
+        $login = fn (array $v = []) => $this->postJson('/api/v1/auth/staff-web-login', $v + ['mobile' => $row->phone, 'pin' => '4826', 'code' => $code]);
+        $wrong = $code === '123456' ? '654321' : '123456';
+        $login(['code' => $wrong])->assertStatus(422)->assertJsonValidationErrors('code');
+        $login(['pin' => '1111'])->assertStatus(422)->assertJsonValidationErrors('pin')->assertJsonMissingValidationErrors('code');
+        $token = $login()->assertOk()->assertJsonPath('data.user.role', 'staff')->json('data.token');
+
+        // Their name goes on the bill they make.
+        $this->app['auth']->forgetGuards();
+        $this->withToken($token)->postJson('/api/v1/business/orders', ['items' => [['type' => 'product', 'id' => $product->uuid]]])
+            ->assertCreated()->assertJsonPath('data.createdBy', 'Cashier Ravi');
+
+        // Past midnight it still works; at 5 in the morning the session and the code end.
+        $this->travelTo(Carbon::parse('2026-12-25 04:50', 'Asia/Kolkata'));
+        $this->app['auth']->forgetGuards();
+        $this->withToken($token)->getJson('/api/v1/auth/me')->assertOk();
+        $this->travelTo(Carbon::parse('2026-12-25 05:01', 'Asia/Kolkata'));
+        $this->app['auth']->forgetGuards();
+        $this->withToken($token)->getJson('/api/v1/auth/me')->assertUnauthorized();
+        $login()->assertStatus(422)->assertJsonValidationErrors('code');
+    }
+
+    public function test_staff_web_sign_in_locks_after_five_wrong_tries(): void
+    {
+        [$owner] = $this->shop();
+        [, $row] = $this->staff($owner, 'cashier');
+        $code = $this->as($owner)->getJson('/api/v1/business/staff/day-code')->json('data.code');
+        foreach (range(1, 5) as $_) {
+            $this->postJson('/api/v1/auth/staff-web-login', ['mobile' => $row->phone, 'pin' => '1111', 'code' => $code])->assertStatus(422);
+        }
+        $this->postJson('/api/v1/auth/staff-web-login', ['mobile' => $row->phone, 'pin' => '4826', 'code' => $code])
+            ->assertStatus(422)->assertJsonPath('errors.pin.0', fn (string $m) => str_starts_with($m, 'Too many attempts'));
+    }
+
     public function test_turning_staff_off_signs_them_out(): void
     {
         [$owner] = $this->shop();

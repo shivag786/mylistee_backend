@@ -3,6 +3,8 @@
 namespace App\Http\Resources;
 
 use App\Models\Business;
+use App\Services\PlanAccessService;
+use App\Services\RazorpayService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Storage;
@@ -39,7 +41,9 @@ class BusinessResource extends JsonResource
             // Temporarily closed by the owner until this time (null = not closed).
             'closedUntil' => $this->isTemporarilyClosed() ? $this->closed_until->toIso8601String() : null,
             'closedNote' => $this->isTemporarilyClosed() ? $this->closed_note : null,
+            // Online orders off; orders from a scanned table QR off.
             'ordersPaused' => (bool) $this->orders_paused,
+            'tableOrdersPaused' => (bool) $this->table_orders_paused,
             // Ordering on Listee is switched on by the Listee team (menu-only until then).
             'orderingApproved' => $this->ordering_approved !== false,
             'storeMode' => $this->hasStoreMode(),
@@ -65,8 +69,8 @@ class BusinessResource extends JsonResource
             // Can customers pay this shop online right now? Plan allows it, the
             // gateway is connected and the admin has not hidden it. The owner
             // panel shows "you get online ₹x" only when this is true.
-            'onlinePayAvailable' => app(\App\Services\PlanAccessService::class)->allows($this->resource, 'pay_online')
-                && app(\App\Services\RazorpayService::class)->isConfigured()
+            'onlinePayAvailable' => app(PlanAccessService::class)->allows($this->resource, 'pay_online')
+                && app(RazorpayService::class)->isConfigured()
                 && ! $this->online_pay_hidden,
             'setupMissing' => $this->setup_completed_at !== null ? [] : $this->setupMissing(),
             'verified' => $this->verified,

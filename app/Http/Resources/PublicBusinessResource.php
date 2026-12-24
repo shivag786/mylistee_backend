@@ -58,6 +58,8 @@ class PublicBusinessResource extends JsonResource
             // Paused by the owner, or the shop's plan has no online ordering —
             // either way the menu shows as a catalogue.
             'ordersPaused' => (bool) $this->orders_paused || $this->ordering_approved === false || ! $this->access()->orderingOpen($this->resource),
+            // The same for someone who scanned a table's QR (its own switch).
+            'tableOrdersPaused' => (bool) $this->table_orders_paused || $this->ordering_approved === false || ! $this->access()->orderingOpen($this->resource),
             // New shop, menu only: customers see the menu, ordering waits for Listee.
             'menuOnly' => $this->ordering_approved === false,
             // Arriving by link/QR locks the customer app to this shop (premium).

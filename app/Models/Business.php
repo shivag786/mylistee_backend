@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
 class Business extends Model
@@ -84,6 +85,7 @@ class Business extends Model
             'personal_link_reminded_on' => 'date',
             'closed_until' => 'datetime',
             'orders_paused' => 'boolean',
+            'table_orders_paused' => 'boolean',
             'setup_completed_at' => 'datetime',
             'kitchen_enabled' => 'boolean',
         ];
@@ -104,6 +106,9 @@ class Business extends Model
             }
             if (! array_key_exists('orders_paused', $attrs)) {
                 $b->orders_paused = true;
+            }
+            if (! array_key_exists('table_orders_paused', $attrs)) {
+                $b->table_orders_paused = (bool) $b->orders_paused;
             }
         });
         static::creating(function (Business $business): void {
@@ -241,13 +246,13 @@ class Business extends Model
      * shop's day-start hour that day to the same hour the next day, so a
      * restaurant open past midnight keeps those sales on the evening's day.
      *
-     * @return array{0: \Illuminate\Support\Carbon, 1: \Illuminate\Support\Carbon}
+     * @return array{0: Carbon, 1: Carbon}
      */
     public function businessDayWindow(string $date): array
     {
         $zone = config('app.business_timezone', 'Asia/Kolkata');
         $hour = $this->posSettings()->day_start_hour;
-        $start = \Illuminate\Support\Carbon::parse($date, $zone)->startOfDay()->addHours($hour);
+        $start = Carbon::parse($date, $zone)->startOfDay()->addHours($hour);
 
         return [$start->copy()->utc(), $start->copy()->addDay()->utc()];
     }
@@ -256,7 +261,7 @@ class Business extends Model
     public function businessDateOf(?\DateTimeInterface $moment = null): string
     {
         $zone = config('app.business_timezone', 'Asia/Kolkata');
-        $local = \Illuminate\Support\Carbon::instance($moment ?? now())->timezone($zone);
+        $local = Carbon::instance($moment ?? now())->timezone($zone);
 
         return $local->copy()->subHours($this->posSettings()->day_start_hour)->toDateString();
     }
@@ -530,11 +535,27 @@ class Business extends Model
 
     /**
      * Can a customer place an order right now? Not while temporarily closed or
-     * with orders paused. (Shop hours are shown, not enforced — as before.)
+     * with that kind of order switched off. (Shop hours are shown, not
+     * enforced — as before.)
      */
-    public function acceptsOrders(): bool
+    public function acceptsOrders(bool $forTable = false, bool $scanned = false): bool
     {
-        return ! $this->isTemporarilyClosed() && ! $this->orders_paused && $this->ordering_approved !== false;
+        return ! $this->isTemporarilyClosed() && $this->ordering_approved !== false && $this->takesFrom($forTable, $scanned);
+    }
+
+    /**
+     * The owner's two switches: orders from a scanned table QR
+     * (table_orders_paused) and online ones (orders_paused). An order that
+     * names a table without saying it was scanned (an older app, or a table
+     * picked in the cart) goes through while either is on.
+     */
+    public function takesFrom(bool $forTable, bool $scanned): bool
+    {
+        return match (true) {
+            $forTable && $scanned => ! $this->table_orders_paused,
+            $forTable => ! $this->table_orders_paused || ! $this->orders_paused,
+            default => ! $this->orders_paused,
+        };
     }
 
     /**

@@ -338,27 +338,27 @@ class RewardService
         $coupon->increment('used_count');
     }
 
-    /** Days an expired or used coupon still shows on the final bill, so the shop can say why. */
-    private const SHOW_ENDED_DAYS = 30;
+    /** Days a used coupon still shows on the final bill, so the shop can say why. */
+    private const SHOW_USED_DAYS = 30;
 
     /**
      * The coupons this bill's customer holds at this shop, for the final bill:
      * earned on their account, given to their mobile, or a shop code sent to
-     * them on WhatsApp. Nobody else's, and no other shop's. Ones that ended
-     * lately stay in the list with the reason they no longer work.
+     * them on WhatsApp. Nobody else's, and no other shop's. Expired ones
+     * are left out; one used lately stays with the reason it no longer works.
      *
      * @return list<array<string, mixed>>
      */
     public function billCoupons(Order $order, ?User $customer, ?string $phone): array
     {
         $subtotal = (float) $order->subtotal;
-        $since = Carbon::now()->subDays(self::SHOW_ENDED_DAYS);
+        $since = Carbon::now()->subDays(self::SHOW_USED_DAYS);
 
         return $this->customerCoupons($order->business, $customer, $phone)
             ->filter(fn (Coupon $c) => $c->id === $order->coupon_id || (
                 $c->active
                 && ($c->starts_at === null || $c->starts_at->isPast())
-                && ($c->expires_at === null || $c->expires_at->gte($since))
+                && ! $c->expires_at?->isPast()
                 && ($c->usage_limit === null || $c->used_count < $c->usage_limit || $c->updated_at?->gte($since))
             ))
             ->map(function (Coupon $c) use ($order, $customer, $phone, $subtotal): array {

@@ -50,7 +50,10 @@ class AvailabilityController extends Controller
         return ApiResponse::success($this->present($business), 'Shop is open again.');
     }
 
-    /** PUT /business/orders-paused { paused: bool } */
+    /**
+     * PUT /business/orders-paused — { paused } stops or starts every customer
+     * order; { online } and { table } switch only that kind on or off.
+     */
     public function pauseOrders(Request $request): JsonResponse
     {
         $business = $request->user()->business();
@@ -58,13 +61,21 @@ class AvailabilityController extends Controller
             return ApiResponse::error('No business found for this account.', status: 404);
         }
 
-        $v = $request->validate(['paused' => ['required', 'boolean']]);
-        $business->forceFill(['orders_paused' => (bool) $v['paused']])->save();
+        $v = $request->validate([
+            'paused' => ['required_without_all:online,table', 'boolean'],
+            'online' => ['sometimes', 'boolean'],
+            'table' => ['sometimes', 'boolean'],
+        ]);
+        $online = $v['online'] ?? (isset($v['paused']) ? ! $v['paused'] : ! $business->orders_paused);
+        $table = $v['table'] ?? (isset($v['paused']) ? ! $v['paused'] : ! $business->table_orders_paused);
+        $business->forceFill(['orders_paused' => ! $online, 'table_orders_paused' => ! $table])->save();
 
-        return ApiResponse::success(
-            $this->present($business),
-            $business->orders_paused ? 'New orders paused.' : 'Taking orders again.',
-        );
+        return ApiResponse::success($this->present($business), match (true) {
+            $online && $table => 'Taking orders.',
+            $online => 'Online orders are on. Table QR orders are off.',
+            $table => 'Table QR orders are on. Online orders are off.',
+            default => 'New orders paused.',
+        });
     }
 
     private function present($business): BusinessResource

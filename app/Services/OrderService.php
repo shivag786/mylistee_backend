@@ -77,6 +77,7 @@ class OrderService
         ?string $couponCode = null,
         ?array $delivery = null,
         ?string $pickupAt = null,
+        bool $tableScanned = false,
     ): Order {
         if ($items === []) {
             throw ValidationException::withMessages(['items' => ['Your cart is empty.']]);
@@ -89,7 +90,10 @@ class OrderService
         if ($business->ordering_approved === false) {
             throw ValidationException::withMessages(['business' => ["{$business->name} shows its menu on Listee — ordering isn't open here yet. Please order at the shop."]]);
         }
-        if ($business->orders_paused) {
+        if (! $business->takesFrom(filled($tableUuid), $tableScanned)) {
+            if (filled($tableUuid)) {
+                throw ValidationException::withMessages(['business' => ["{$business->name} is not taking orders from the table QR right now. Please order with the staff."]]);
+            }
             throw ValidationException::withMessages(['business' => ["{$business->name} is not taking orders right now. Please try again a little later."]]);
         }
 

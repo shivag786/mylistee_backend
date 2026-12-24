@@ -68,7 +68,6 @@ class FinalBillCouponTest extends TestCase
         $this->coupon($business, ['code' => 'NEXTOLD', 'expires_at' => now()->subDay()]);
         $this->coupon($business, ['code' => 'NEXTUSED', 'used_count' => 1]);
         $this->coupon($business, ['code' => 'NEXTBIG', 'min_bill' => 800]);
-        $this->coupon($business, ['code' => 'LONGAGO', 'expires_at' => now()->subDays(60)]);
         $this->coupon($business, ['code' => 'SOMEONE', 'phone' => '9876500099']);
         $this->coupon($otherShop, ['code' => 'ELSEWHERE']);
         // Shop codes: one was sent to this customer on WhatsApp, one was not.
@@ -77,12 +76,11 @@ class FinalBillCouponTest extends TestCase
         WhatsAppMessage::create(['business_id' => $business->id, 'purpose' => 'campaign', 'phone' => self::PHONE, 'status' => 'read', 'body' => 'Use code *DIWALI15* on your next order.']);
 
         $list = collect($this->look($owner, $this->bill($owner, $product))['coupons'])->keyBy('code');
-        $this->assertEqualsCanonicalizing([$good->code, 'NEXTOLD', 'NEXTUSED', 'NEXTBIG', 'DIWALI15'], $list->keys()->all());
+        $this->assertEqualsCanonicalizing([$good->code, 'NEXTUSED', 'NEXTBIG', 'DIWALI15'], $list->keys()->all());
         $this->assertTrue($list[$good->code]['usable']);
         $this->assertEquals(100, $list[$good->code]['saves']);
         $this->assertNotNull($list[$good->code]['expiresAt']);
         $this->assertTrue($list['DIWALI15']['usable']);
-        $this->assertSame('Expired.', $list['NEXTOLD']['reason']);
         $this->assertSame('Already used.', $list['NEXTUSED']['reason']);
         $this->assertSame('Add ₹300 more to use it.', $list['NEXTBIG']['reason']);
     }

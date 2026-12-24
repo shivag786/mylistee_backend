@@ -103,6 +103,8 @@ class OrderController extends Controller
             'note' => ['nullable', 'string', 'max:300'],
             'serviceType' => ['nullable', Rule::in(ServiceType::values())],
             'table' => ['nullable', 'string'],
+            // The table came from its scanned QR, not picked in the cart.
+            'tableScanned' => ['nullable', 'boolean'],
             'serviceAddress' => ['nullable', 'string', 'max:500'],
             // Home delivery: who to call, and the map pin when the customer set one.
             'deliveryPhone' => ['nullable', 'string', 'max:20'],
@@ -148,6 +150,7 @@ class OrderController extends Controller
                 'lng' => $validated['deliveryLng'] ?? null,
             ],
             $validated['pickupAt'] ?? null,
+            (bool) ($validated['tableScanned'] ?? false),
         );
 
         return ApiResponse::success(
@@ -201,6 +204,8 @@ class OrderController extends Controller
             'couponCode' => ['nullable', 'string', 'max:24'],
             'serviceType' => ['nullable', Rule::in(ServiceType::values())],
             'coinsToUse' => ['nullable', 'integer', 'min:0', 'max:100000'],
+            'table' => ['nullable', 'string'],
+            'tableScanned' => ['nullable', 'boolean'],
         ]);
 
         $business = Business::where('slug', $validated['business'])
@@ -219,7 +224,8 @@ class OrderController extends Controller
             (int) ($validated['coinsToUse'] ?? 0),
         );
         // A plan without ordering shows the menu as a catalogue.
-        $quote['acceptingOrders'] = ($quote['acceptingOrders'] ?? true) && $this->access()->orderingOpen($business);
+        $quote['acceptingOrders'] = $business->acceptsOrders(filled($validated['table'] ?? null), (bool) ($validated['tableScanned'] ?? false))
+            && $this->access()->orderingOpen($business);
 
         return ApiResponse::success($quote, 'Quote.');
     }

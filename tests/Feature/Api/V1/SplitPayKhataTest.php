@@ -278,6 +278,17 @@ class SplitPayKhataTest extends TestCase
         $this->assertSame(1, $waiter->appNotifications()->where('title', 'like', '%Food ready%')->count());
     }
 
+    public function test_kitchen_staff_can_note_changes_and_add_time_but_not_cancel(): void
+    {
+        [$owner, , $paneer] = $this->shop();
+        [$chef] = $this->staff($owner, 'kitchen');
+        $id = $this->order($owner, [['type' => 'product', 'id' => $paneer->uuid, 'quantity' => 1]])->assertCreated()->json('data.id');
+
+        $this->as($chef)->postJson("/api/v1/business/orders/{$id}/kitchen/seen")->assertOk();
+        $this->as($chef)->patchJson("/api/v1/business/orders/{$id}/timer", ['addMinutes' => 5])->assertOk();
+        $this->as($chef)->patchJson("/api/v1/business/orders/{$id}/status", ['status' => 'cancelled'])->assertForbidden();
+    }
+
     public function test_people_sharing_a_table_get_their_own_lettered_bills(): void
     {
         [$owner, $business, $paneer, $dosa] = $this->shop();

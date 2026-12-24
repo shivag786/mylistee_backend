@@ -47,7 +47,7 @@ return [
         'take_orders' => [
             'name' => 'Take & edit orders',
             'description' => 'Counter orders, add items, change table, accept customer orders',
-            'routes' => ['business.orders.index', 'business.orders.store', 'business.orders.quote', 'business.orders.update', 'business.orders.status', 'business.orders.merge', 'business.orders.split', 'business.walk-ins', 'business.token.lookup', 'business.kitchen.index', 'business.orders.payment-message', 'business.orders.final-bill', 'business.orders.final-bill.preview', 'business.payment-message.show', 'business.customers.store'],
+            'routes' => ['business.orders.index', 'business.orders.store', 'business.orders.quote', 'business.orders.update', 'business.orders.status', 'business.orders.timer', 'business.orders.merge', 'business.orders.split', 'business.walk-ins', 'business.token.lookup', 'business.kitchen.index', 'business.orders.payment-message', 'business.orders.final-bill', 'business.orders.final-bill.preview', 'business.payment-message.show', 'business.customers.store'],
         ],
         'settle_bills' => [
             'name' => 'Collect payment',
@@ -67,7 +67,7 @@ return [
         'kitchen' => [
             'name' => 'Kitchen screen',
             'description' => 'See orders to make and mark them preparing / ready',
-            'routes' => ['business.kitchen.index', 'business.orders.kitchen', 'business.orders.index'],
+            'routes' => ['business.kitchen.index', 'business.orders.kitchen', 'business.orders.kitchen.seen', 'business.orders.timer', 'business.orders.index'],
         ],
         'menu' => [
             'name' => 'Edit menu',

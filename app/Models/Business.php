@@ -609,6 +609,23 @@ class Business extends Model
             : ($now >= $open || $now < $close);
     }
 
+    /**
+     * When the shopping day that starts on `$day` is over: closing time (after
+     * midnight where the shop works through it), or the end of the day for a
+     * shop without hours or open round the clock.
+     */
+    public function closingOn(Carbon $day): Carbon
+    {
+        $day = Carbon::parse($day->toDateString(), (string) config('app.business_timezone', 'Asia/Kolkata'));
+        $open = $this->opening_time ? $this->normaliseTime((string) $this->opening_time) : null;
+        $close = $this->closing_time ? $this->normaliseTime((string) $this->closing_time) : null;
+        if ($open === null || $close === null || $open === $close) {
+            return $day->endOfDay();
+        }
+
+        return ($close > $open ? $day : $day->addDay())->setTimeFromTimeString($close);
+    }
+
     /** Coerce a time value to "H:i:s" for safe string comparison. */
     private function normaliseTime(string $time): string
     {

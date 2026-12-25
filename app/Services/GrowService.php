@@ -32,6 +32,7 @@ class GrowService
     public function __construct(
         private readonly PromotionService $promotions,
         private readonly OfferService $offers,
+        private readonly PrizeTerms $terms,
     ) {}
 
     /** @return array<string, mixed> */
@@ -101,6 +102,9 @@ class GrowService
             'spin' => [
                 'minPrizes' => SpinnerService::MIN_PRIZES,
                 'running' => $prizes->count() >= SpinnerService::MIN_PRIZES,
+                // When the wheel stops, and till when a prize won right now works.
+                'endsAt' => $this->terms->wheelEnds($business)?->toIso8601String(),
+                'prizeUntil' => $this->terms->until($business, SpinnerService::today())->toIso8601String(),
                 'prizes' => $prizes->map(fn (Offer $o) => [
                     'id' => $o->uuid,
                     'title' => $o->title,

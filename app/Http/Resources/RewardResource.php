@@ -29,6 +29,15 @@ class RewardResource extends JsonResource
             'code' => $this->code,
             'title' => $this->title,
             'rewardValue' => $this->reward_value,
+            // Before and now, in rupees; null when it is not on something priced.
+            'normalPrice' => $this->normal_price,
+            'payPrice' => $this->pay_price,
+            // Where it was won, so an ended one can be tried again.
+            'source' => match (true) {
+                $this->game_prize_id !== null => 'game',
+                $this->offer_id !== null => 'spin',
+                default => 'other',
+            },
             'type' => $this->type,
             'status' => $effectiveStatus,
             'wonAt' => $this->won_at?->toIso8601String(),

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\FoodType;
+use Database\Factories\ProductFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -15,7 +16,7 @@ use Illuminate\Support\Str;
  */
 class Product extends Model
 {
-    /** @use HasFactory<\Database\Factories\ProductFactory> */
+    /** @use HasFactory<ProductFactory> */
     use HasFactory, SoftDeletes;
 
     protected $fillable = [
@@ -236,5 +237,22 @@ class Product extends Model
         }
 
         return round($unit, 2);
+    }
+
+    /**
+     * What a customer pays for the dish today, offers included; the cheapest
+     * size (named) where it has sizes.
+     *
+     * @return array{0: string, 1: float}
+     */
+    public function menuPrice(): array
+    {
+        $variants = $this->variants();
+        if ($variants === []) {
+            return [$this->name, $this->priceFor(null)];
+        }
+        $cheapest = collect($variants)->sortBy(fn (array $v) => $this->priceFor($v['id']))->first();
+
+        return [trim($this->name.' '.self::variantLabel($cheapest)), $this->priceFor($cheapest['id'])];
     }
 }

@@ -24,6 +24,9 @@ class RedemptionResource extends JsonResource
             'code' => $this->code,
             'title' => $this->title,
             'rewardValue' => $this->reward_value,
+            // Before and now, in rupees; null when it is not on something priced.
+            'normalPrice' => $this->normal_price,
+            'payPrice' => $this->pay_price,
             'status' => $this->status->value,
             'customerName' => $this->customer?->name,
             'wonAt' => $this->won_at?->toIso8601String(),

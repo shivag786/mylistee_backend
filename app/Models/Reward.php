@@ -26,6 +26,8 @@ class Reward extends Model
         'title',
         'reward_value',
         'type',
+        'normal_price',
+        'pay_price',
         'status',
         'won_at',
         'expires_at',
@@ -37,6 +39,8 @@ class Reward extends Model
     {
         return [
             'status' => RewardStatus::class,
+            'normal_price' => 'float',
+            'pay_price' => 'float',
             'won_at' => 'datetime',
             'expires_at' => 'datetime',
             'redeemed_at' => 'datetime',

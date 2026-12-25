@@ -142,7 +142,8 @@ class SpinBoxTest extends TestCase
 
         $this->shop = $shop;
         $this->open($this->draw()->json('data.token'), $customer = User::factory()->create())->assertOk();
-        $this->assertSame('2026-12-25 18:29:59', $customer->rewards()->first()->expires_at->format('Y-m-d H:i:s'));
+        // Till the shop closes that day (9 pm).
+        $this->assertSame('2026-12-25 15:30:00', $customer->rewards()->first()->expires_at->format('Y-m-d H:i:s'));
         $this->travelTo(Carbon::parse('2026-12-25 18:29', 'UTC'));
         $this->assertSame(0, $shop->offers()->live()->count() - 2);
         $this->travelTo(Carbon::parse('2026-12-25 18:31', 'UTC'));

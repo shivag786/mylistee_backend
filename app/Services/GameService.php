@@ -33,6 +33,7 @@ class GameService
         private readonly LoyaltyService $loyalty,
         private readonly NotificationService $notifications,
         private readonly GameWonMessageService $message,
+        private readonly PrizeTerms $terms,
     ) {}
 
     /**
@@ -192,9 +193,11 @@ class GameService
                 'game_prize_id' => $prize->id,
                 'title' => "{$prize->name} for ".OwnerAlertService::money($prize->price),
                 'type' => $prize->kind === GamePrize::COMBO ? OfferType::Combo->value : OfferType::Flat->value,
+                'normal_price' => $prize->normal_price,
+                'pay_price' => $prize->price,
                 'status' => RewardStatus::Active,
                 'won_at' => now(),
-                'expires_at' => now()->addHours((int) config('games.prize_hours')),
+                'expires_at' => $this->terms->until($business, now((string) config('app.business_timezone'))->addHours((int) config('games.prize_hours'))),
             ]);
             $business->increment('total_rewards');
             $play->update(['claimed_at' => now(), 'customer_id' => $customer->id]);

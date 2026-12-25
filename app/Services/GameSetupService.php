@@ -32,6 +32,7 @@ class GameSetupService
     public function __construct(
         private readonly LoyaltyService $loyalty,
         private readonly GameWonMessageService $message,
+        private readonly PrizeTerms $terms,
     ) {}
 
     /** The shop has the games (config/games.php). */
@@ -75,6 +76,8 @@ class GameSetupService
                 'maxPrizes' => (int) config('games.max_prizes'),
                 'comboItems' => (array) config('games.combo_items'),
                 'prizeHours' => (int) config('games.prize_hours'),
+                // Till when a prize won right now works.
+                'prizeUntil' => $this->terms->until($business, now((string) config('app.business_timezone'))->addHours((int) config('games.prize_hours')))->toIso8601String(),
             ],
             'menu' => $game === self::SPIN ? [] : $this->menu($business),
             // The last run's prizes, to start again with.
@@ -88,6 +91,7 @@ class GameSetupService
                 'status' => $r->isExpired() && $r->status->value === 'active' ? 'expired' : $r->status->value,
                 'wonAt' => $r->won_at?->toIso8601String(),
                 'usedAt' => $r->redeemed_at?->toIso8601String(),
+                'expiresAt' => $r->expires_at?->toIso8601String(),
             ])->all(),
             'page' => ['current' => $winners->currentPage(), 'last' => $winners->lastPage(), 'total' => $winners->total()],
         ];
@@ -158,7 +162,8 @@ class GameSetupService
             $live = $business->offers()->live()->count();
 
             return ['game' => $game, 'name' => 'Spin & Win', 'level' => null, 'goal' => null, 'safe' => [],
-                'running' => $live >= SpinnerService::MIN_PRIZES, 'run' => null, 'prizeCount' => $live] + $counts;
+                'running' => $live >= SpinnerService::MIN_PRIZES, 'run' => null, 'prizeCount' => $live,
+                'endsAt' => $this->terms->wheelEnds($business)?->toIso8601String()] + $counts;
         }
 
         $level = (array) config("games.levels.{$game}");
@@ -175,6 +180,7 @@ class GameSetupService
             'running' => $run !== null,
             'run' => $run === null ? null : $this->runPayload($run),
             'prizeCount' => $run?->prizes->count() ?? 0,
+            'endsAt' => $run?->ends_at->toIso8601String(),
         ] + $counts;
     }
 
@@ -242,7 +248,7 @@ class GameSetupService
         return $business->products()->with(['promotions', 'category'])->where('is_visible', true)->where('in_stock', true)
             ->orderBy('position')->latest('id')->get()
             ->map(function (Product $p): array {
-                [$name, $price] = $this->menuPrice($p);
+                [$name, $price] = $p->menuPrice();
 
                 return [
                     'productId' => $p->uuid,
@@ -284,7 +290,7 @@ class GameSetupService
                 $fail('One of the dishes is not in your menu.');
             }
             $quantity = $input['kind'] === GamePrize::PRODUCT ? 1 : max(1, (int) ($item['quantity'] ?? 1));
-            [$label, $price] = $this->menuPrice($product);
+            [$label, $price] = $product->menuPrice();
             $normal += $price * $quantity;
             $items[] = ['product_id' => $product->id, 'name' => $label, 'quantity' => $quantity];
         }
@@ -302,22 +308,5 @@ class GameSetupService
             'normal_price' => $normal,
             'price' => $price,
         ];
-    }
-
-    /**
-     * What a customer pays for the dish today, offers included; the cheapest
-     * size (named) where it has sizes.
-     *
-     * @return array{0: string, 1: float}
-     */
-    private function menuPrice(Product $product): array
-    {
-        $variants = $product->variants();
-        if ($variants === []) {
-            return [$product->name, $product->priceFor(null)];
-        }
-        $cheapest = collect($variants)->sortBy(fn (array $v) => $product->priceFor($v['id']))->first();
-
-        return [trim($product->name.' '.Product::variantLabel($cheapest)), $product->priceFor($cheapest['id'])];
     }
 }

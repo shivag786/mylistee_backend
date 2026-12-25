@@ -47,7 +47,8 @@ class WalletService
     }
 
     /**
-     * The customer's rewards, optionally filtered by status, newest first.
+     * The customer's rewards, optionally filtered by status, newest
+     * first; usable ones by what ends soonest.
      *
      * @return Collection<int, Reward>
      */
@@ -58,6 +59,7 @@ class WalletService
         return Reward::forCustomer($customer->id)
             ->when($status, fn ($q) => $q->where('status', $status->value))
             ->with('business')
+            ->when($status === RewardStatus::Active, fn ($q) => $q->orderByRaw('expires_at IS NULL')->orderBy('expires_at'))
             ->latest('won_at')
             ->get();
     }

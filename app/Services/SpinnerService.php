@@ -40,6 +40,7 @@ class SpinnerService
     public function __construct(
         private readonly NotificationService $notifications,
         private readonly LoyaltyService $loyalty,
+        private readonly PrizeTerms $terms,
     ) {}
 
     /** Today where the shops are: prizes and free spins change at their midnight. */
@@ -282,9 +283,11 @@ class SpinnerService
             'title' => $offer->title,
             'reward_value' => $offer->reward_value,
             'type' => $offer->type->value,
+            // Kept as they are today: the menu may change before it is used.
+            ...($this->terms->value($business, $offer) ?? []),
             'status' => RewardStatus::Active,
             'won_at' => Carbon::now(),
-            'expires_at' => $this->rewardExpiry($offer),
+            'expires_at' => $this->terms->until($business, $offer->ends_at),
         ]);
         $business->increment('total_rewards');
 
@@ -347,13 +350,5 @@ class SpinnerService
         }
 
         return $offers->last();
-    }
-
-    /** Reward stays valid until the offer ends (at least 24h from now). */
-    private function rewardExpiry(Offer $offer): Carbon
-    {
-        $expiry = Carbon::parse($offer->ends_at->toDateString(), self::today()->getTimezone())->endOfDay()->setTimezone((string) config('app.timezone'));
-
-        return $expiry->isPast() ? Carbon::now()->addDay() : $expiry;
     }
 }

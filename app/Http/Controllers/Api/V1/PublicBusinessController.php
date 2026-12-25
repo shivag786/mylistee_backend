@@ -10,6 +10,7 @@ use App\Models\Business;
 use App\Services\BusinessDiscoveryService;
 use App\Services\GameService;
 use App\Services\GameSetupService;
+use App\Services\PrizeTerms;
 use App\Services\RewardService;
 use App\Services\SpinnerService;
 use App\Services\VisitService;
@@ -124,6 +125,7 @@ class PublicBusinessController extends Controller
             'perks' => app(RewardService::class)->perks($business, $user),
             'spin' => [
                 'available' => $hasOffers,
+                'endsAt' => $hasOffers ? app(PrizeTerms::class)->wheelEnds($business)?->toIso8601String() : null,
                 'requiresLogin' => $user === null,
                 // Coins that may be in the box; 0 while the shop's coins are off.
                 'coins' => $this->spinner->coinsInBox($business),

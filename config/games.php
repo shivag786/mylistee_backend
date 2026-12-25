@@ -28,7 +28,8 @@ return [
     // Dishes in one combo prize.
     'combo_items' => ['min' => 2, 'max' => 5],
 
-    // A prize works this many hours after it was won, so there is time to come back.
+    // A prize works till the shop closes on the day this many hours after it was
+    // won, so there is time to come back.
     'prize_hours' => (int) env('GAMES_PRIZE_HOURS', 48),
 
     // How long a finished game waits for its player to sign in.

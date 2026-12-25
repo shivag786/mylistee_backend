@@ -32,7 +32,8 @@ class GameController extends Controller
 
     public function show(Request $request, string $game): JsonResponse
     {
-        $business = $this->shop($request);
+        // Every shop has the wheel, so its report is there for all.
+        $business = $game === GameSetupService::SPIN ? $this->business($request) : $this->shop($request);
         abort_unless(in_array($game, GameSetupService::keys(), true), 404);
 
         return ApiResponse::success($this->games->page($business, $game, (int) $request->query('page', '1')), 'Game.');

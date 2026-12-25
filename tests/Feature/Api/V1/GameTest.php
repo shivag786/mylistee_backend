@@ -97,6 +97,9 @@ class GameTest extends TestCase
         $dash = $this->as($this->owner)->getJson('/api/v1/business/dashboard')->assertOk();
         $this->assertNull($dash->json('data.games'));
         $this->as($this->owner)->getJson('/api/v1/business/games')->assertNotFound();
+        $this->as($this->owner)->getJson('/api/v1/business/games/burger')->assertNotFound();
+        // The wheel is in every shop, and so is its report.
+        $this->as($this->owner)->getJson('/api/v1/business/games/spin')->assertOk()->assertJsonPath('data.game', 'spin');
         $this->begin()->assertNotFound();
         $this->guest()->getJson("/api/v1/businesses/{$this->shop->slug}")->assertOk()->assertJsonPath('data.games', []);
     }

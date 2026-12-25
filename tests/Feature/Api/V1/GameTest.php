@@ -127,6 +127,26 @@ class GameTest extends TestCase
         $page()->assertJsonPath('data.lockedGames', []);
     }
 
+    public function test_every_shop_has_the_games_but_its_page_opens_with_them_only_when_one_runs(): void
+    {
+        $zone = fn (bool $open) => $this->guest()->getJson("/api/v1/businesses/{$this->shop->slug}")->assertOk()->assertJsonPath('data.gameZone', $open);
+        // Named: always there, even with nothing to play.
+        $zone(true);
+
+        config()->set('games.shops', ['another-shop', '*']);
+        $zone(false);
+        $this->assertCount(4, $this->as($this->owner)->getJson('/api/v1/business/dashboard')->assertOk()->json('data.games'));
+
+        $this->begin();
+        $zone(true)->assertJsonCount(1, 'data.games');
+        $this->as($this->owner)->postJson('/api/v1/business/games/burger/stop')->assertOk();
+        $zone(false);
+
+        // The wheel alone opens it too.
+        Offer::factory()->count(2)->create(['business_id' => $this->shop->id]);
+        $zone(true);
+    }
+
     public function test_losing_after_five_layers_still_wins_the_shops_small_prize(): void
     {
         $small = ['kind' => 'product', 'price' => 72, 'items' => [['productId' => $this->coffee->uuid]]];

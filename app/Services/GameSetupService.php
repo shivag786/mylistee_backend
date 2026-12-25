@@ -43,6 +43,16 @@ class GameSetupService
         return in_array('*', $shops, true) || in_array($business->slug, $shops, true);
     }
 
+    /**
+     * The shop's page opens with the game zone. A shop named in the config always
+     * does; every other shop only while there is something to play.
+     */
+    public static function zoneOpenFor(Business $business, bool $playable): bool
+    {
+        return self::enabledFor($business)
+            && ($playable || in_array($business->slug, (array) config('games.shops', []), true));
+    }
+
     /** @return list<string> every game's key, the wheel first */
     public static function keys(): array
     {

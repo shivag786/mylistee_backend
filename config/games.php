@@ -7,6 +7,8 @@
  */
 return [
     // Shops that have the games: their slugs, comma separated. "*" = every shop.
+    // A shop named here has the game zone on its page at all times; one that is in by
+    // "*" only while a game or the wheel has a prize, so no page opens with a shut zone.
     'shops' => array_values(array_filter(array_map('trim', explode(',', (string) env('GAMES_SHOPS', ''))))),
 
     // In the order customers meet them. `safe`: layers => coins a player keeps

@@ -118,6 +118,8 @@ class PublicBusinessController extends Controller
             // swallow — visit tracking is non-critical
         }
 
+        $running = $this->games->forShop($business, $user);
+
         return ApiResponse::success([
             'business' => new PublicBusinessResource($business),
             // Bill discount, come-back, loyalty progress and coupons — the
@@ -137,9 +139,9 @@ class PublicBusinessController extends Controller
                 'opened' => SpinFeedController::showCounts() ? $this->spinner->openedLately($business) : null,
             ],
             // Food Tower games running now; empty where the shop has none.
-            'games' => $this->games->forShop($business, $user),
-            // The shop has the games, running or not: its page opens with them.
-            'gameZone' => GameSetupService::enabledFor($business),
+            'games' => $running,
+            // The page opens with the game zone.
+            'gameZone' => GameSetupService::zoneOpenFor($business, $hasOffers || $running !== []),
             // Games with no prize now: shown locked.
             'lockedGames' => $this->games->lockedFor($business),
             // What the shop front wears today; null = its everyday look.

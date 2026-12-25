@@ -46,7 +46,7 @@ class GameService
         if (! GameSetupService::enabledFor($business) || $business->status !== BusinessStatus::Active) {
             return [];
         }
-        $runs = GameRun::query()->where('business_id', $business->id)->live()->with('prizes')->latest('id')->get()
+        $runs = GameRun::query()->where('business_id', $business->id)->live()->with(['prizes', 'safePrize'])->latest('id')->get()
             ->filter(fn (GameRun $r) => $this->usablePrizes($r)->isNotEmpty())->keyBy('game');
         $done = $customer === null ? collect() : GamePlay::query()->where('business_id', $business->id)
             ->where('customer_id', $customer->id)->where('won', true)->distinct()->pluck('game');
@@ -58,16 +58,20 @@ class GameService
             }
             $level = (array) config("games.levels.{$game}");
             $coins = $this->loyalty->isEnabled($business) && ! ($customer !== null && $this->coinsTaken($customer, $business, $game));
+            $sure = $this->usableSafePrize($runs[$game]);
             $games[] = [
                 'game' => $game,
                 'name' => $level['name'],
                 'level' => $i + 1,
                 'goal' => (int) $level['goal'],
-                // Coins are 0 when there are none to win here now.
-                'safe' => array_map(fn (int $at) => ['at' => $at, 'coins' => $coins ? (int) $level['safe'][$at] : 0], array_keys($level['safe'])),
+                // Coins are 0 when there are none to win here now; the shop's own small prize comes instead of them.
+                'safe' => array_map(fn (int $at) => $sure?->at_layer === $at
+                    ? ['at' => $at, 'coins' => 0, 'prize' => ['name' => $sure->name, 'normalPrice' => $sure->normal_price, 'price' => $sure->price]]
+                    : ['at' => $at, 'coins' => $coins ? (int) $level['safe'][$at] : 0, 'prize' => null], array_keys($level['safe'])),
                 'prizes' => min($runs[$game]->show_prizes, $this->usablePrizes($runs[$game])->count()),
                 'endsAt' => $runs[$game]->ends_at->toIso8601String(),
-                'won' => $done->contains($game),
+                // Every level is open to someone showing the games.
+                'won' => $done->contains($game) || (bool) $customer?->is_demo,
             ];
         }
 
@@ -123,12 +127,12 @@ class GameService
                 $possible = (int) floor($play->created_at->diffInSeconds(now(), true) / $level['min_seconds'] * $level['goal']);
                 $layers = min($layers, $possible);
                 $won = $layers >= (int) $level['goal'];
-                $prizes = $won ? $this->usablePrizes($play->run)->shuffle()->take($play->run->show_prizes) : collect();
+                $prizes = $won ? $this->usablePrizes($play->run)->shuffle()->take($play->run->show_prizes) : $this->reachedSafePrize($play->run, $layers);
                 $play->update([
                     'layers' => $layers,
                     'won' => $won,
-                    'prize_ids' => $won ? $prizes->pluck('id')->values()->all() : null,
-                    'coins' => $won ? 0 : $this->safeCoins($play, $level, $layers, $customer),
+                    'prize_ids' => $prizes->isEmpty() && ! $won ? null : $prizes->pluck('id')->values()->all(),
+                    'coins' => $won || $prizes->isNotEmpty() ? 0 : $this->safeCoins($play, $level, $layers, $customer),
                     'finished_at' => now(),
                     'expires_at' => now()->addMinutes((int) config('games.play_minutes')),
                 ]);
@@ -153,7 +157,8 @@ class GameService
     }
 
     /**
-     * Take what a play earned: the chosen prize, or the sure coins.
+     * Take what a play earned: the chosen prize (or the small one for getting
+     * part of the way), or the sure coins.
      *
      * @return array{reward: Reward|null, coinsEarned: int, whatsapp: bool}
      *
@@ -166,11 +171,11 @@ class GameService
             User::query()->whereKey($customer->id)->lockForUpdate()->first();
             $play = $this->play($token);
             $business = Business::query()->findOrFail($play->business_id);
-            if ($play->finished_at === null || $play->claimed_at !== null || (! $play->won && $play->coins === 0)) {
+            if ($play->finished_at === null || $play->claimed_at !== null || (! $play->won && $play->coins === 0 && ! $play->prize_ids)) {
                 throw ValidationException::withMessages(['token' => ['There is nothing left to take from this game. Play again.']]);
             }
 
-            if (! $play->won) {
+            if (! $play->won && ! $play->prize_ids) {
                 $given = 0;
                 if (! $this->coinsTaken($customer, $business, $play->game)) {
                     $given = (int) ($this->loyalty->award($customer, CoinSource::Game, $business, ['amount' => $play->coins, 'reference' => $play])?->amount ?? 0);
@@ -228,7 +233,7 @@ class GameService
             $this->notifications->notify(
                 $business->owner,
                 NotificationType::SpinActivity,
-                "A customer won {$name}",
+                "A customer won a prize in {$name}",
                 "{$customer->name} won {$reward->title}.",
                 ['link' => "/business/games/{$run->game}"],
             );
@@ -261,15 +266,39 @@ class GameService
     /** Prizes whose every dish is on the menu and in stock. @return Collection<int, GamePrize> */
     private function usablePrizes(GameRun $run): Collection
     {
-        $needed = $run->prizes->flatMap(fn (GamePrize $p) => array_column($p->items, 'product_id'))->unique();
+        return $this->usable($run->prizes);
+    }
+
+    private function usableSafePrize(GameRun $run): ?GamePrize
+    {
+        return $run->safePrize === null ? null : $this->usable(collect([$run->safePrize]))->first();
+    }
+
+    /** What losing after this many layers still wins. @return Collection<int, GamePrize> */
+    private function reachedSafePrize(GameRun $run, int $layers): Collection
+    {
+        $prize = $this->usableSafePrize($run);
+
+        return $prize !== null && $layers >= $prize->at_layer ? collect([$prize]) : collect();
+    }
+
+    /** @param  Collection<int, GamePrize>  $prizes @return Collection<int, GamePrize> */
+    private function usable(Collection $prizes): Collection
+    {
+        $needed = $prizes->flatMap(fn (GamePrize $p) => array_column($p->items, 'product_id'))->unique();
         $there = Product::query()->whereIn('id', $needed)->where('is_visible', true)->where('in_stock', true)->pluck('id')->all();
 
-        return $run->prizes->filter(fn (GamePrize $p) => array_diff(array_column($p->items, 'product_id'), $there) === [])->values();
+        return $prizes->filter(fn (GamePrize $p) => array_diff(array_column($p->items, 'product_id'), $there) === [])->values();
     }
 
     /** Game prizes this customer holds here, not used yet. @return list<int> */
     private function held(User $customer, int $businessId): array
     {
+        // Shown to one shop after another: the same prize can be won again.
+        if ($customer->is_demo) {
+            return [];
+        }
+
         return Reward::query()->where('customer_id', $customer->id)->where('business_id', $businessId)
             ->where('status', RewardStatus::Active->value)->where('expires_at', '>', now())
             ->whereNotNull('game_prize_id')->pluck('game_prize_id')->all();

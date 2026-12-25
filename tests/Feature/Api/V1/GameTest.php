@@ -5,6 +5,7 @@ namespace Tests\Feature\Api\V1;
 use App\Models\Business;
 use App\Models\GamePlay;
 use App\Models\GameRun;
+use App\Models\Offer;
 use App\Models\Product;
 use App\Models\Reward;
 use App\Models\ShopCustomer;
@@ -124,6 +125,67 @@ class GameTest extends TestCase
 
         config()->set('games.shops', []);
         $page()->assertJsonPath('data.lockedGames', []);
+    }
+
+    public function test_losing_after_five_layers_still_wins_the_shops_small_prize(): void
+    {
+        $small = ['kind' => 'product', 'price' => 72, 'items' => [['productId' => $this->coffee->uuid]]];
+        $this->begin(extra: ['safePrize' => ['price' => 80] + $small])->assertJsonValidationErrors(['safePrize']);
+        $this->begin('icecream', ['safePrize' => $small])->assertJsonValidationErrors(['safePrize']);
+        $this->begin(extra: ['safePrize' => $small])->assertOk()
+            ->assertJsonPath('data.run.safePrize.at', 5)->assertJsonPath('data.run.safePrize.name', 'Cold coffee')
+            ->assertJsonCount(2, 'data.run.prizes');
+        $this->guest()->getJson("/api/v1/businesses/{$this->shop->slug}")->assertOk()
+            ->assertJsonPath('data.games.0.safe.0.prize.name', 'Cold coffee')->assertJsonPath('data.games.0.prizes', 2);
+
+        [, $end] = $this->play(4);
+        $this->assertSame([], $end['prizes']);
+
+        $customer = User::factory()->create();
+        [$token, $end] = $this->play(6);
+        $this->assertFalse($end['won']);
+        $this->assertCount(1, $end['prizes']);
+        $this->assertEquals(72, $end['prizes'][0]['price']);
+        $this->claim($customer, $token, $end['prizes'][0]['id'])->assertOk()->assertJsonPath('data.reward.title', 'Cold coffee for ₹72');
+        $this->claim($customer, $token, $end['prizes'][0]['id'])->assertJsonValidationErrors(['token']);
+        // The same one is not held twice; finishing wins the big ones only.
+        [, $end] = $this->play(5, $customer);
+        $this->assertTrue($end['prizes'][0]['held']);
+        [, $end] = $this->play(10, $customer);
+        $this->assertCount(2, $end['prizes']);
+        $this->assertFalse(in_array(72, array_column($end['prizes'], 'price')));
+
+        $this->as($this->owner)->getJson('/api/v1/business/games/burger')->assertOk()->assertJsonPath('data.run.safePrize.won', 1)->assertJsonPath('data.won', 1);
+    }
+
+    public function test_a_demo_customer_wins_again_and_again_without_coins(): void
+    {
+        $demo = User::factory()->create();
+        $admin = User::factory()->create(['role' => 'admin']);
+        $this->as($this->owner)->patchJson("/api/v1/admin/customers/{$demo->uuid}/demo", ['demo' => true])->assertForbidden();
+        $this->as($admin)->patchJson("/api/v1/admin/customers/{$demo->uuid}/demo", ['demo' => true])->assertOk()->assertJsonPath('data.isDemo', true);
+        $demo->refresh();
+
+        $this->begin();
+        $this->as($demo)->getJson("/api/v1/businesses/{$this->shop->slug}")->assertJsonPath('data.games.0.won', true);
+        for ($i = 0; $i < 2; $i++) {
+            [$token, $end] = $this->play(10, $demo);
+            $prize = collect($end['prizes'])->firstWhere('name', 'Cold coffee');
+            $this->assertFalse($prize['held']);
+            $this->claim($demo, $token, $prize['id'])->assertOk();
+        }
+
+        $offers = Offer::factory()->count(2)->create(['business_id' => $this->shop->id, 'remaining_quantity' => 1]);
+        for ($i = 0; $i < 2; $i++) {
+            $this->as($demo)->postJson('/api/v1/spinner/spin', ['businessSlug' => $this->shop->slug])->assertSuccessful();
+        }
+        $this->assertSame([1, 1], $offers->map(fn (Offer $o) => $o->fresh()->remaining_quantity)->all());
+        $this->assertSame(4, $demo->rewards()->count());
+        $this->assertSame(0, $demo->coinBalance());
+        $this->as($demo)->getJson("/api/v1/businesses/{$this->shop->slug}")->assertJsonPath('data.spin.alreadySpunToday', false);
+
+        $this->as($admin)->patchJson("/api/v1/admin/customers/{$demo->uuid}/demo", ['demo' => false])->assertOk();
+        $this->as($demo->fresh())->postJson('/api/v1/spinner/spin', ['businessSlug' => $this->shop->slug])->assertJsonValidationErrors(['spin']);
     }
 
     public function test_festivals_never_overlap(): void

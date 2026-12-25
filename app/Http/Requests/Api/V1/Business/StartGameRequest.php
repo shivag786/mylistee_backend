@@ -27,6 +27,13 @@ class StartGameRequest extends FormRequest
             'prizes.*.items' => ['required', 'array', 'list', 'min:1', 'max:'.(int) config('games.combo_items.max')],
             'prizes.*.items.*.productId' => ['required', 'uuid'],
             'prizes.*.items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:9'],
+            // The small prize that stays after losing; only games with a place for it have one.
+            'safePrize' => ['nullable', 'array', Rule::prohibitedIf(config("games.levels.{$this->route('game')}.safe_prize_at") === null)],
+            'safePrize.kind' => ['required_with:safePrize', Rule::in([GamePrize::PRODUCT, GamePrize::COMBO])],
+            'safePrize.price' => ['required_with:safePrize', 'numeric', 'min:1', 'max:1000000'],
+            'safePrize.items' => ['required_with:safePrize', 'array', 'list', 'min:1', 'max:'.(int) config('games.combo_items.max')],
+            'safePrize.items.*.productId' => ['required', 'uuid'],
+            'safePrize.items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:9'],
         ];
     }
 }

@@ -825,6 +825,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::get('customers', [AdminCustomerController::class, 'index'])->name('customers.index');
             Route::get('customers/{uuid}', [AdminCustomerController::class, 'show'])->name('customers.show');
             Route::patch('customers/{uuid}/status', [AdminCustomerController::class, 'updateStatus'])->name('customers.status');
+            Route::patch('customers/{uuid}/demo', [AdminCustomerController::class, 'setDemo'])->name('customers.demo');
             Route::post('customers/{uuid}/reset-pin', [AdminCustomerController::class, 'resetPin'])
                 ->middleware('throttle:10,1')
                 ->name('customers.reset-pin');

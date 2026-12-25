@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Str;
 
 /** One run of a Food Tower game at a shop: 24 or 48 hours, with the shop's prizes. */
@@ -37,10 +38,16 @@ class GameRun extends Model
         return $this->belongsTo(Business::class);
     }
 
-    /** @return HasMany<GamePrize, $this> */
+    /** What finishing the game wins. @return HasMany<GamePrize, $this> */
     public function prizes(): HasMany
     {
-        return $this->hasMany(GamePrize::class)->orderBy('id');
+        return $this->hasMany(GamePrize::class)->whereNull('at_layer')->orderBy('id');
+    }
+
+    /** The smaller prize for getting part of the way. @return HasOne<GamePrize, $this> */
+    public function safePrize(): HasOne
+    {
+        return $this->hasOne(GamePrize::class)->whereNotNull('at_layer');
     }
 
     /** Running now. */

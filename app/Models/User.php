@@ -97,6 +97,8 @@ class User extends Authenticatable
             'password' => 'hashed',
             'role' => UserRole::class,
             'status' => UserStatus::class,
+            // Shows the games to shops: spins and wins without the daily limits (set by the admin).
+            'is_demo' => 'boolean',
         ];
     }
 

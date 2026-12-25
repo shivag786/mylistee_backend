@@ -58,7 +58,7 @@ class SpinnerService
     /** Has this customer already used today's spin at this business? */
     public function hasSpunToday(User $customer, Business $business): bool
     {
-        return $business->spins()
+        return ! $customer->is_demo && $business->spins()
             ->where('customer_id', $customer->id)
             ->where('created_at', '>=', self::startOfToday())
             ->count() >= self::SPINS_PER_DAY;
@@ -205,7 +205,8 @@ class SpinnerService
         $from = max(1, (int) config('spin.show_opened_from'));
         foreach (['today' => self::startOfToday(), 'week' => self::startOfToday()->subDays(6)] as $period => $since) {
             $people = SpinBox::query()->where('business_id', $business->id)
-                ->where('opened_at', '>=', $since)->distinct()->count('customer_id');
+                ->where('opened_at', '>=', $since)
+                ->whereNotIn('customer_id', User::query()->select('id')->where('is_demo', true))->distinct()->count('customer_id');
             if ($people >= $from) {
                 return ['people' => $people, 'period' => $period];
             }
@@ -272,7 +273,7 @@ class SpinnerService
      */
     private function give(User $customer, Business $business, Offer $offer, array $meta): array
     {
-        if ($offer->remaining_quantity !== null) {
+        if ($offer->remaining_quantity !== null && ! $customer->is_demo) {
             $offer->decrement('remaining_quantity');
         }
 

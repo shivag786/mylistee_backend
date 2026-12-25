@@ -42,7 +42,7 @@ class GameWonMessageService
     {
         $phone = ShopCustomer::normalizePhone($customer->phone);
 
-        return $run->message_winners && $phone !== null && $this->events->templateFor(self::EVENT) !== null
+        return $run->message_winners && ! $customer->is_demo && $phone !== null && $this->events->templateFor(self::EVENT) !== null
             // Someone who told this shop "no WhatsApp" is left alone (STOP is checked when sending).
             && ! ShopCustomer::query()->where('business_id', $run->business_id)->where('phone', $phone)->where('whatsapp_ok', false)->exists();
     }

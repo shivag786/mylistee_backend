@@ -75,6 +75,8 @@ class GameSetupService
                 'show' => array_values((array) config('games.show')),
                 'maxPrizes' => (int) config('games.max_prizes'),
                 'comboItems' => (array) config('games.combo_items'),
+                // Layers after which the shop's small prize is sure; null where the game has none.
+                'safePrizeAt' => config("games.levels.{$game}.safe_prize_at"),
                 'prizeHours' => (int) config('games.prize_hours'),
                 // Till when a prize won right now works.
                 'prizeUntil' => $this->terms->until($business, now((string) config('app.business_timezone'))->addHours((int) config('games.prize_hours')))->toIso8601String(),
@@ -100,13 +102,13 @@ class GameSetupService
     /**
      * Start a game.
      *
-     * @param  array{hours: int, show: int, message?: bool, prizes: list<array{kind: string, price: float|int|string, items: list<array{productId: string, quantity?: int}>}>}  $data  validated input
+     * @param  array{hours: int, show: int, message?: bool, prizes: list<array{kind: string, price: float|int|string, items: list<array{productId: string, quantity?: int}>}>, safePrize?: array{kind: string, price: float|int|string, items: list<array{productId: string, quantity?: int}>}|null}  $data  validated input
      *
      * @throws ValidationException
      */
     public function start(Business $business, string $game, array $data, User $actor): GameRun
     {
-        $prizes = array_map(fn (int $i) => $this->prize($business, $data['prizes'][$i], $i), array_keys($data['prizes']));
+        $prizes = array_map(fn (int $i) => $this->prize($business, $data['prizes'][$i], "prizes.{$i}"), array_keys($data['prizes']));
         if (count($prizes) !== count(array_unique(array_column($prizes, 'name')))) {
             throw ValidationException::withMessages(['prizes' => ['The same prize is there twice.']]);
         }
@@ -114,7 +116,11 @@ class GameSetupService
             throw ValidationException::withMessages(['show' => ['Add at least '.$data['show'].' prizes to show a winner '.$data['show'].'.']]);
         }
 
-        return DB::transaction(function () use ($business, $game, $data, $prizes, $actor): GameRun {
+        $safe = isset($data['safePrize'])
+            ? $this->prize($business, $data['safePrize'], 'safePrize') + ['at_layer' => (int) config("games.levels.{$game}.safe_prize_at")]
+            : null;
+
+        return DB::transaction(function () use ($business, $game, $data, $prizes, $safe, $actor): GameRun {
             // One at a time for a shop: two taps must not start two runs.
             Business::query()->whereKey($business->id)->lockForUpdate()->first();
             if ($this->liveRun($business, $game) !== null) {
@@ -131,6 +137,9 @@ class GameSetupService
                 'created_by' => $actor->id,
             ]);
             $run->prizes()->createMany($prizes);
+            if ($safe !== null) {
+                $run->safePrize()->create($safe);
+            }
 
             return $run;
         });
@@ -144,7 +153,7 @@ class GameSetupService
 
     public function liveRun(Business $business, string $game): ?GameRun
     {
-        return GameRun::query()->where('business_id', $business->id)->where('game', $game)->live()->with('prizes')->latest('id')->first();
+        return GameRun::query()->where('business_id', $business->id)->where('game', $game)->live()->with(['prizes', 'safePrize'])->latest('id')->first();
     }
 
     /** @return array<string, mixed> */
@@ -187,9 +196,22 @@ class GameSetupService
     /** @return array<string, mixed> */
     private function runPayload(GameRun $run): array
     {
-        $won = Reward::query()->whereIn('game_prize_id', $run->prizes->pluck('id'))
+        $all = $run->prizes->concat($run->safePrize === null ? [] : [$run->safePrize]);
+        $won = Reward::query()->whereIn('game_prize_id', $all->pluck('id'))
             ->selectRaw('game_prize_id, COUNT(*) as n, COUNT(redeemed_at) as used')->groupBy('game_prize_id')->get()->keyBy('game_prize_id');
-        $products = Product::query()->whereIn('id', $run->prizes->flatMap(fn (GamePrize $p) => array_column($p->items, 'product_id')))->pluck('uuid', 'id');
+        $products = Product::query()->whereIn('id', $all->flatMap(fn (GamePrize $p) => array_column($p->items, 'product_id')))->pluck('uuid', 'id');
+
+        $prize = fn (GamePrize $p): array => [
+            'id' => $p->uuid,
+            'kind' => $p->kind,
+            'name' => $p->name,
+            'normalPrice' => $p->normal_price,
+            'price' => $p->price,
+            'items' => array_values(array_filter(array_map(fn (array $i) => isset($products[$i['product_id']])
+                ? ['productId' => $products[$i['product_id']], 'quantity' => (int) $i['quantity']] : null, $p->items))),
+            'won' => (int) ($won[$p->id]->n ?? 0),
+            'used' => (int) ($won[$p->id]->used ?? 0),
+        ];
 
         return [
             'id' => $run->uuid,
@@ -197,24 +219,16 @@ class GameSetupService
             'show' => $run->show_prizes,
             'message' => $run->message_winners,
             'endsAt' => $run->ends_at->toIso8601String(),
-            'prizes' => $run->prizes->map(fn (GamePrize $p) => [
-                'id' => $p->uuid,
-                'kind' => $p->kind,
-                'name' => $p->name,
-                'normalPrice' => $p->normal_price,
-                'price' => $p->price,
-                'items' => array_values(array_filter(array_map(fn (array $i) => isset($products[$i['product_id']])
-                    ? ['productId' => $products[$i['product_id']], 'quantity' => (int) $i['quantity']] : null, $p->items))),
-                'won' => (int) ($won[$p->id]->n ?? 0),
-                'used' => (int) ($won[$p->id]->used ?? 0),
-            ])->all(),
+            'prizes' => $run->prizes->map($prize)->all(),
+            // Won from `at` layers on, even after losing.
+            'safePrize' => $run->safePrize === null ? null : $prize($run->safePrize) + ['at' => $run->safePrize->at_layer],
         ];
     }
 
     /** @return array<string, mixed>|null */
     private function lastRun(Business $business, string $game): ?array
     {
-        $run = GameRun::query()->where('business_id', $business->id)->where('game', $game)->with('prizes')->latest('id')->first();
+        $run = GameRun::query()->where('business_id', $business->id)->where('game', $game)->with(['prizes', 'safePrize'])->latest('id')->first();
 
         return $run === null ? null : $this->runPayload($run);
     }
@@ -267,9 +281,9 @@ class GameSetupService
      * @param  array{kind: string, price: float|int|string, items: list<array{productId: string, quantity?: int}>}  $input
      * @return array{kind: string, items: list<array<string, mixed>>, name: string, normal_price: float, price: float}
      */
-    private function prize(Business $business, array $input, int $index): array
+    private function prize(Business $business, array $input, string $field): array
     {
-        $fail = fn (string $why) => throw ValidationException::withMessages(["prizes.{$index}" => [$why]]);
+        $fail = fn (string $why) => throw ValidationException::withMessages([$field => [$why]]);
         $limits = (array) config('games.combo_items');
         $count = count($input['items']);
         if ($input['kind'] === GamePrize::PRODUCT ? $count !== 1 : ($count < $limits['min'] || $count > $limits['max'])) {

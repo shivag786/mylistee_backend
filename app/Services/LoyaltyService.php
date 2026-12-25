@@ -6,6 +6,7 @@ use App\Enums\CoinSource;
 use App\Enums\CoinTransactionType;
 use App\Enums\RewardStatus;
 use App\Models\Business;
+use App\Models\FeatureFlag;
 use App\Models\LoyaltyProgram;
 use App\Models\LoyaltyReward;
 use App\Models\Reward;
@@ -39,7 +40,7 @@ class LoyaltyService
             return false;
         }
         // The admin's "Loyalty coins" switch, separate from rewards & coupons.
-        if (! \App\Models\FeatureFlag::isEnabled('owner_loyalty', true)) {
+        if (! FeatureFlag::isEnabled('owner_loyalty', true)) {
             return false;
         }
 
@@ -62,7 +63,8 @@ class LoyaltyService
      */
     public function award(User $user, CoinSource $source, ?Business $business = null, array $options = []): ?WalletTransaction
     {
-        if (! $this->isEnabled($business)) {
+        // Coins are money: showing the games again and again must not make any.
+        if ($user->is_demo || ! $this->isEnabled($business)) {
             return null;
         }
 

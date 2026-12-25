@@ -17,11 +17,11 @@ class GamePrize extends Model
 
     public const COMBO = 'combo';
 
-    protected $fillable = ['game_run_id', 'kind', 'items', 'name', 'normal_price', 'price'];
+    protected $fillable = ['game_run_id', 'kind', 'items', 'name', 'normal_price', 'price', 'at_layer'];
 
     protected function casts(): array
     {
-        return ['items' => 'array', 'normal_price' => 'float', 'price' => 'float'];
+        return ['items' => 'array', 'normal_price' => 'float', 'price' => 'float', 'at_layer' => 'integer'];
     }
 
     protected static function booted(): void

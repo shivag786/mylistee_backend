@@ -107,6 +107,25 @@ class CustomerController extends Controller
     }
 
     /**
+     * PATCH /admin/customers/{uuid}/demo { demo } — an account to show the games
+     * to shops with: it spins and wins any number of times, and earns no coins.
+     */
+    public function setDemo(Request $request, string $uuid): JsonResponse
+    {
+        $demo = (bool) $request->validate(['demo' => ['required', 'boolean']])['demo'];
+
+        $customer = User::where('uuid', $uuid)->where('role', UserRole::Customer->value)->first();
+        if ($customer === null) {
+            return ApiResponse::error('Customer not found.', status: 404);
+        }
+
+        $customer->forceFill(['is_demo' => $demo])->save();
+        $this->audit->log($request->user(), 'customer.demo', $customer, $demo ? 'Made a demo account' : 'Back to a normal account', ['demo' => $demo]);
+
+        return ApiResponse::success(new AdminCustomerResource($customer->loadCount(['spins', 'rewards'])), 'Customer updated.');
+    }
+
+    /**
      * POST /admin/customers/{uuid}/reset-pin -- for a customer who forgot their
      * PIN, or whose number someone else signed up with.
      *
@@ -150,7 +169,7 @@ class CustomerController extends Controller
     {
         do {
             $pin = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-        } while (Validator::make(['pin' => $pin], ['pin' => [new StrongPin()]])->fails());
+        } while (Validator::make(['pin' => $pin], ['pin' => [new StrongPin]])->fails());
 
         return $pin;
     }

@@ -9,6 +9,7 @@ namespace App\Enums;
 enum CoinSource: string
 {
     case Spin = 'spin';
+    case Game = 'game';
     case FirstScan = 'first_scan';
     case Checkin = 'checkin';
     case Review = 'review';
@@ -51,6 +52,7 @@ enum CoinSource: string
     {
         return match ($this) {
             self::Spin => 'Spin reward',
+            self::Game => 'Game coins',
             self::FirstScan => 'First visit bonus',
             self::Checkin => 'Daily check-in',
             self::Review => 'Review reward',

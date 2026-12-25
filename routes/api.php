@@ -51,6 +51,7 @@ use App\Http\Controllers\Api\V1\Business\ComboController;
 use App\Http\Controllers\Api\V1\Business\CustomerController as OwnerCustomerController;
 use App\Http\Controllers\Api\V1\Business\DayReportController;
 use App\Http\Controllers\Api\V1\Business\FollowerController;
+use App\Http\Controllers\Api\V1\Business\GameController as BusinessGameController;
 use App\Http\Controllers\Api\V1\Business\GrowController;
 use App\Http\Controllers\Api\V1\Business\KhataController;
 use App\Http\Controllers\Api\V1\Business\KitchenController;
@@ -96,6 +97,7 @@ use App\Http\Controllers\Api\V1\DealController;
 use App\Http\Controllers\Api\V1\DeviceTokenController;
 use App\Http\Controllers\Api\V1\EnquiryController;
 use App\Http\Controllers\Api\V1\FavoriteController;
+use App\Http\Controllers\Api\V1\GameController;
 use App\Http\Controllers\Api\V1\HealthController;
 use App\Http\Controllers\Api\V1\HomePopularController;
 use App\Http\Controllers\Api\V1\HomeSpotlightController;
@@ -188,6 +190,11 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     Route::get('spins', [SpinFeedController::class, 'index'])->name('spins.index');
     // Anyone may turn the wheel; opening the box it stops on needs a sign-in (spinner/open).
     Route::post('spinner/draw', [SpinnerController::class, 'draw'])->middleware('throttle:30,1')->name('spinner.draw');
+
+    // Food Tower: anyone plays; what was won is taken after a sign-in (games/claim).
+    // A full shop plays from one Wi-Fi address, so the limit is high.
+    Route::post('games/start', [GameController::class, 'start'])->middleware('throttle:240,1')->name('games.start');
+    Route::post('games/finish', [GameController::class, 'finish'])->middleware('throttle:240,1')->name('games.finish');
 
     // Shop Reels
     Route::get('reels', [ReelFeedController::class, 'index'])->name('reels.index');
@@ -319,6 +326,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             ->middleware('throttle:30,1')
             ->name('spinner.spin');
         Route::post('spinner/open', [SpinnerController::class, 'open'])->middleware('throttle:30,1')->name('spinner.open');
+
+        Route::post('games/claim', [GameController::class, 'claim'])->middleware('throttle:30,1')->name('games.claim');
 
         // Delete my account (Google Play asks for an in-app way).
         Route::delete('account', [AccountController::class, 'destroy'])
@@ -616,6 +625,12 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::put('promotions/{uuid}', [PromotionController::class, 'update'])->name('promotions.update');
             Route::patch('promotions/{uuid}/status', [PromotionController::class, 'status'])->name('promotions.status');
             Route::post('promotions/{uuid}/repeat', [PromotionController::class, 'repeat'])->name('promotions.repeat');
+            // The games: spin and Food Tower, their prizes and winners (spin_rewards module).
+            Route::get('games', [BusinessGameController::class, 'index'])->name('games.index');
+            Route::get('games/{game}', [BusinessGameController::class, 'show'])->name('games.show');
+            Route::post('games/{game}/start', [BusinessGameController::class, 'start'])->middleware('throttle:20,1')->name('games.start');
+            Route::post('games/{game}/stop', [BusinessGameController::class, 'stop'])->name('games.stop');
+
             // Rewards & coupons — one setup screen.
             Route::get('rewards', [RewardController::class, 'show'])->name('rewards.show');
             Route::put('rewards', [RewardController::class, 'update'])->name('rewards.update');

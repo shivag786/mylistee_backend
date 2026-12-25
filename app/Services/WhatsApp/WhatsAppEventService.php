@@ -44,7 +44,7 @@ class WhatsAppEventService
     {
         // The login code and the shop's own payment request only need WhatsApp
         // on; the automatic order updates also need automatic messages on.
-        $alwaysOn = in_array($event, ['otp', 'order_payment', 'order_receipt', 'next_visit_offer', 'shop_order_alert', 'order_update_customer'], true);
+        $alwaysOn = in_array($event, ['otp', 'order_payment', 'order_receipt', 'next_visit_offer', 'shop_order_alert', 'order_update_customer', 'game_won'], true);
         if (! $this->settings->active() || (! $alwaysOn && ! $this->settings->autoMessages())) {
             return null;
         }

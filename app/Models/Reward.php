@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\RewardStatus;
+use Database\Factories\RewardFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -13,13 +14,14 @@ use Illuminate\Support\Str;
 
 class Reward extends Model
 {
-    /** @use HasFactory<\Database\Factories\RewardFactory> */
+    /** @use HasFactory<RewardFactory> */
     use HasFactory, SoftDeletes;
 
     protected $fillable = [
         'customer_id',
         'business_id',
         'offer_id',
+        'game_prize_id',
         'code',
         'title',
         'reward_value',

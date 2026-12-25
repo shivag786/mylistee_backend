@@ -38,6 +38,7 @@ class WhatsAppSettings
         'next_visit_offer' => ['label' => 'Paid bill + next-visit offer — to the customer', 'to' => 'customer', 'hint' => 'After a POS bill: the paid bill with a one-time code for the next visit. Only shops that switch it on; shop pays from its WhatsApp credits'],
         'shop_order_alert' => ['label' => 'Order alert — to the shop (shop pays)', 'to' => 'shop', 'hint' => 'New online order and every cake step, with a View order button. Only for categories with "WhatsApp orders" on, and shops that keep it on'],
         'order_update_customer' => ['label' => 'Cake order update — to the customer (shop pays)', 'to' => 'customer', 'hint' => 'Every step of a cake order, with a View details button. Same category and shop switches'],
+        'game_won' => ['label' => 'Game won, play again — to the customer (shop pays)', 'to' => 'customer', 'hint' => 'What the customer won in a shop\'s game, with a Play again button to that shop. Only games started with the WhatsApp switch on'],
     ];
 
     /** What a shop pays per message by default (₹, GST included) until the admin sets prices. */

@@ -147,6 +147,7 @@ class WhatsAppSender
             'shop_order_alert' => 'Order alert to you',
             'order_update_customer' => 'Order update to customer',
             'campaign' => 'Offer',
+            'game_won' => 'Game prize, play again',
             'shop_test' => 'Test message',
             'otp' => 'Login code',
             default => str_starts_with($purpose, 'order_') ? 'Order update' : ucfirst(str_replace('_', ' ', $purpose)),

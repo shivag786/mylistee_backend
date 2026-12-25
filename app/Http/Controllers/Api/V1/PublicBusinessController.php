@@ -8,6 +8,7 @@ use App\Http\Resources\BusinessListItemResource;
 use App\Http\Resources\PublicBusinessResource;
 use App\Models\Business;
 use App\Services\BusinessDiscoveryService;
+use App\Services\GameService;
 use App\Services\RewardService;
 use App\Services\SpinnerService;
 use App\Services\VisitService;
@@ -26,6 +27,7 @@ class PublicBusinessController extends Controller
         private readonly SpinnerService $spinner,
         private readonly BusinessDiscoveryService $discovery,
         private readonly VisitService $visits,
+        private readonly GameService $games,
     ) {}
 
     /** GET /businesses — discovery list (search / category / sort / nearby). */
@@ -130,6 +132,8 @@ class PublicBusinessController extends Controller
                 ...SpinFeedController::counts($business),
                 'opened' => SpinFeedController::showCounts() ? $this->spinner->openedLately($business) : null,
             ],
+            // Food Tower games running now; empty where the shop has none.
+            'games' => $this->games->forShop($business, $user),
         ], 'Business profile.');
     }
 }

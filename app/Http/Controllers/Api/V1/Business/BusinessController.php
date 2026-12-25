@@ -8,6 +8,8 @@ use App\Http\Requests\Api\V1\Business\UpdateBusinessRequest;
 use App\Http\Resources\BusinessResource;
 use App\Services\BusinessService;
 use App\Services\DailyIdeaService;
+use App\Services\GameSetupService;
+use App\Services\OwnerTodayService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -103,7 +105,7 @@ class BusinessController extends Controller
     }
 
     /** GET /business/dashboard — headline metrics + onboarding + plan. */
-    public function dashboard(Request $request, DailyIdeaService $dailyIdea): JsonResponse
+    public function dashboard(Request $request, DailyIdeaService $dailyIdea, GameSetupService $games): JsonResponse
     {
         $business = $request->user()->business();
 
@@ -118,6 +120,11 @@ class BusinessController extends Controller
             unset($data['sales'], $data['metrics']);
         } else {
             $data['dailyIdea'] = $dailyIdea->forDashboard($business, $request->user());
+            // The four games stand first on the dashboard of a shop that has them.
+            if (GameSetupService::enabledFor($business) && $request->user()->canAtShop('marketing')) {
+                $data['games'] = $games->overview($business);
+                $data['dailyIdea']['showPopup'] = false;
+            }
         }
 
         return ApiResponse::success($data, 'Dashboard data.');
@@ -140,7 +147,7 @@ class BusinessController extends Controller
      * payment, every bill, live orders, tables, staff, low stock, khata.
      * Each part only for someone allowed to see it.
      */
-    public function today(Request $request, \App\Services\OwnerTodayService $today): JsonResponse
+    public function today(Request $request, OwnerTodayService $today): JsonResponse
     {
         $business = $request->user()->business();
         if ($business === null) {

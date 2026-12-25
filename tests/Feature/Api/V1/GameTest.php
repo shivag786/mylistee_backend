@@ -1,0 +1,268 @@
+<?php
+
+namespace Tests\Feature\Api\V1;
+
+use App\Models\Business;
+use App\Models\GamePlay;
+use App\Models\GameRun;
+use App\Models\Product;
+use App\Models\Reward;
+use App\Models\ShopCustomer;
+use App\Models\User;
+use App\Models\WhatsAppMessage;
+use App\Models\WhatsAppTemplate;
+use App\Services\WhatsApp\WhatsAppSettings;
+use App\Services\WhatsApp\WhatsAppWalletService;
+use Database\Seeders\PlanSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+/** Food Tower: the shop starts a game with prizes, anyone plays, a winner takes one prize into the wallet. */
+class GameTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $owner;
+
+    private Business $shop;
+
+    private Product $coffee;
+
+    private Product $burger;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(PlanSeeder::class);
+        $this->owner = User::factory()->businessOwner()->create();
+        $this->shop = Business::factory()->create(['owner_id' => $this->owner->id]);
+        $this->coffee = Product::factory()->create(['business_id' => $this->shop->id, 'name' => 'Cold coffee', 'mrp' => 100, 'selling_price' => 80]);
+        $this->burger = Product::factory()->create(['business_id' => $this->shop->id, 'name' => 'Veg burger', 'mrp' => null, 'selling_price' => 90]);
+        config()->set('games.shops', [$this->shop->slug]);
+    }
+
+    private function as(User $user): static
+    {
+        $this->app['auth']->forgetGuards();
+
+        return $this->withToken($user->createToken('api')->plainTextToken);
+    }
+
+    private function guest(): static
+    {
+        $this->app['auth']->forgetGuards();
+
+        return $this->flushHeaders();
+    }
+
+    /** @return array<string, mixed> */
+    private function setup1(array $extra = []): array
+    {
+        return $extra + ['hours' => 24, 'show' => 2, 'prizes' => [
+            ['kind' => 'product', 'price' => 59, 'items' => [['productId' => $this->coffee->uuid]]],
+            ['kind' => 'combo', 'price' => 200, 'items' => [
+                ['productId' => $this->coffee->uuid], ['productId' => $this->burger->uuid, 'quantity' => 2],
+            ]],
+        ]];
+    }
+
+    private function begin(string $game = 'burger', array $extra = [])
+    {
+        return $this->as($this->owner)->postJson("/api/v1/business/games/{$game}/start", $this->setup1($extra));
+    }
+
+    private function play(int $layers, ?User $as = null, string $game = 'burger', int $seconds = 30): array
+    {
+        $on = $as ? $this->as($as) : $this->guest();
+        $token = $on->postJson('/api/v1/games/start', ['businessSlug' => $this->shop->slug, 'game' => $game])->assertOk()->json('data.token');
+        $this->travel($seconds)->seconds();
+
+        return [$token, $on->postJson('/api/v1/games/finish', ['token' => $token, 'layers' => $layers])->assertOk()->json('data')];
+    }
+
+    private function claim(User $user, string $token, ?string $prize = null)
+    {
+        return $this->as($user)->postJson('/api/v1/games/claim', ['token' => $token, 'prizeId' => $prize]);
+    }
+
+    public function test_only_chosen_shops_have_games_and_the_dashboard_shows_four(): void
+    {
+        $dash = $this->as($this->owner)->getJson('/api/v1/business/dashboard')->assertOk();
+        $this->assertSame(['spin', 'burger', 'icecream', 'cake'], array_column($dash->json('data.games'), 'game'));
+        $dash->assertJsonPath('data.dailyIdea.showPopup', false)->assertJsonPath('data.games.1.running', false);
+
+        config()->set('games.shops', []);
+        $dash = $this->as($this->owner)->getJson('/api/v1/business/dashboard')->assertOk();
+        $this->assertNull($dash->json('data.games'));
+        $this->as($this->owner)->getJson('/api/v1/business/games')->assertNotFound();
+        $this->begin()->assertNotFound();
+        $this->guest()->getJson("/api/v1/businesses/{$this->shop->slug}")->assertOk()->assertJsonPath('data.games', []);
+    }
+
+    public function test_the_shop_starts_a_game_with_a_dish_and_a_combo(): void
+    {
+        $res = $this->begin(extra: ['hours' => 48])->assertOk()->assertJsonPath('data.running', true)
+            ->assertJsonPath('data.run.prizes.0.name', 'Cold coffee')
+            ->assertJsonPath('data.run.prizes.1.name', 'Cold coffee + 2× Veg burger')
+            ->assertJsonPath('data.run.prizes.1.items.1.productId', $this->burger->uuid);
+        $this->assertEquals(80, $res->json('data.run.prizes.0.normalPrice'));
+        $this->assertEquals(260, $res->json('data.run.prizes.1.normalPrice'));
+        $this->assertEqualsWithDelta(48 * 3600, now()->diffInSeconds(GameRun::sole()->ends_at), 5);
+        $this->begin()->assertJsonValidationErrors(['game']);
+
+        $this->guest()->getJson("/api/v1/businesses/{$this->shop->slug}")->assertOk()
+            ->assertJsonPath('data.games.0.game', 'burger')->assertJsonPath('data.games.0.goal', 10)->assertJsonPath('data.games.0.prizes', 2);
+
+        $this->as($this->owner)->postJson('/api/v1/business/games/burger/stop')->assertOk()
+            ->assertJsonPath('data.running', false)->assertJsonPath('data.last.prizes.0.name', 'Cold coffee');
+        $this->guest()->postJson('/api/v1/games/start', ['businessSlug' => $this->shop->slug, 'game' => 'burger'])->assertJsonValidationErrors(['game']);
+    }
+
+    public function test_a_prize_can_only_cost_less_and_comes_from_this_menu(): void
+    {
+        $one = fn (array $prize, array $more = []) => $this->begin(extra: ['prizes' => [$prize], 'show' => 1] + $more);
+        // Below the MRP of 100, but not below the 80 it sells for.
+        $one(['kind' => 'product', 'price' => 85, 'items' => [['productId' => $this->coffee->uuid]]])->assertJsonValidationErrors(['prizes.0']);
+        $one(['kind' => 'combo', 'price' => 50, 'items' => [['productId' => $this->coffee->uuid]]])->assertJsonValidationErrors(['prizes.0']);
+        $one(['kind' => 'combo', 'price' => 50, 'items' => [['productId' => $this->coffee->uuid], ['productId' => $this->coffee->uuid]]])->assertJsonValidationErrors(['prizes.0']);
+        $one(['kind' => 'product', 'price' => 5, 'items' => [['productId' => Product::factory()->create()->uuid]]])->assertJsonValidationErrors(['prizes.0']);
+        $good = ['kind' => 'product', 'price' => 60, 'items' => [['productId' => $this->coffee->uuid]]];
+        $one($good, ['hours' => 72])->assertJsonValidationErrors(['hours']);
+        $this->begin(extra: ['prizes' => [$good], 'show' => 2])->assertJsonValidationErrors(['show']);
+        $this->begin(extra: ['prizes' => [$good, $good], 'show' => 2])->assertJsonValidationErrors(['prizes']);
+        $this->begin('spin')->assertNotFound();
+        $this->assertSame(0, GameRun::count());
+        $one($good)->assertOk();
+    }
+
+    public function test_a_guest_wins_signs_in_and_the_prize_is_in_the_wallet_and_on_the_shops_list(): void
+    {
+        $this->begin()->assertOk();
+        [$token, $won] = $this->play(10);
+        $this->assertTrue($won['won']);
+        $this->assertCount(2, $won['prizes']);
+        $coffee = collect($won['prizes'])->firstWhere('name', 'Cold coffee');
+        $this->postJson('/api/v1/games/claim', ['token' => $token, 'prizeId' => $coffee['id']])->assertUnauthorized();
+
+        $customer = User::factory()->create(['name' => 'Priya']);
+        $this->claim($customer, $token, (string) Str::uuid())->assertJsonValidationErrors(['prizeId']);
+        $this->claim($customer, $token, $coffee['id'])->assertOk()->assertJsonPath('data.reward.title', 'Cold coffee for ₹59')
+            ->assertJsonPath('data.whatsapp', false);
+        $this->claim($customer, $token, $coffee['id'])->assertJsonValidationErrors(['token']);
+
+        $reward = $this->as($customer)->getJson('/api/v1/wallet/rewards')->assertOk()->json('data.0');
+        $this->assertSame('Cold coffee for ₹59', $reward['title']);
+        $this->guest();
+        $this->as($customer)->getJson("/api/v1/businesses/{$this->shop->slug}")->assertJsonPath('data.games.0.won', true);
+
+        $this->as($this->owner)->postJson('/api/v1/business/redeem', ['code' => $reward['code']])->assertOk();
+        $this->as($this->owner)->getJson('/api/v1/business/games/burger')->assertOk()
+            ->assertJsonPath('data.winners.0.name', 'Priya')->assertJsonPath('data.winners.0.status', 'redeemed')
+            ->assertJsonPath('data.players', 1)->assertJsonPath('data.won', 1)->assertJsonPath('data.used', 1)->assertJsonPath('data.people', 1)
+            ->assertJsonMissingPath('data.winners.0.phone');
+        // The wheel's page counts only the wheel.
+        $this->as($this->owner)->getJson('/api/v1/business/games/spin')->assertOk()->assertJsonPath('data.won', 0);
+    }
+
+    public function test_playing_has_no_limit_but_the_same_prize_is_not_held_twice(): void
+    {
+        $this->begin()->assertOk();
+        $customer = User::factory()->create();
+        [$first, $won] = $this->play(10, $customer);
+        [$a, $b] = array_column($won['prizes'], 'id');
+        $this->claim($customer, $first, $a)->assertOk();
+
+        [$second, $again] = $this->play(10, $customer);
+        $this->assertSame([true, false], collect([$a, $b])->map(fn ($id) => collect($again['prizes'])->firstWhere('id', $id)['held'])->all());
+        $this->claim($customer, $second, $a)->assertJsonValidationErrors(['prizeId']);
+        $this->claim($customer, $second, $b)->assertOk();
+
+        // Used: it can be won again.
+        Reward::query()->where('customer_id', $customer->id)->update(['status' => 'redeemed']);
+        [$third] = $this->play(10, $customer);
+        $this->claim($customer, $third, $a)->assertOk();
+    }
+
+    public function test_a_win_too_quick_to_be_played_does_not_count(): void
+    {
+        $this->begin()->assertOk();
+        [$token, $res] = $this->play(10, seconds: 2);
+        $this->assertFalse($res['won']);
+        $this->claim(User::factory()->create(), $token)->assertJsonValidationErrors(['token']);
+        // Asking again later does not turn it into a win.
+        $this->travel(60)->seconds();
+        $this->guest()->postJson('/api/v1/games/finish', ['token' => $token, 'layers' => 10])->assertJsonPath('data.won', false);
+    }
+
+    public function test_coins_that_stay_after_a_loss_come_once_a_day_per_game(): void
+    {
+        $this->begin()->assertOk();
+        $this->begin('cake')->assertOk();
+        $customer = User::factory()->create();
+        [, $low] = $this->play(4, $customer);
+        $this->assertSame(0, $low['coins']);
+
+        [$a, $res] = $this->play(7);
+        [$b] = $this->play(7);
+        $this->assertSame(10, $res['coins']);
+        $this->claim($customer, $a)->assertOk()->assertJsonPath('data.coinsEarned', 10);
+        $this->claim($customer, $b)->assertOk()->assertJsonPath('data.coinsEarned', 0);
+        [, $later] = $this->play(7, $customer);
+        $this->assertSame(0, $later['coins']);
+        $this->as($customer)->getJson("/api/v1/businesses/{$this->shop->slug}")->assertJsonPath('data.games.0.safe.0.coins', 0);
+
+        [$c, $cake] = $this->play(11, $customer, 'cake');
+        $this->assertSame(30, $cake['coins']);
+        $this->claim($customer, $c)->assertJsonPath('data.coinsEarned', 30);
+        $this->assertSame(40, (int) $customer->walletTransactions()->where('source', 'game')->sum('amount'));
+    }
+
+    public function test_a_dish_out_of_stock_is_not_given(): void
+    {
+        $this->begin()->assertOk();
+        $this->burger->update(['in_stock' => false]);
+        [, $won] = $this->play(10);
+        $this->assertSame(['Cold coffee'], array_column($won['prizes'], 'name'));
+        $this->coffee->update(['in_stock' => false]);
+        $this->guest()->getJson("/api/v1/businesses/{$this->shop->slug}")->assertJsonPath('data.games', []);
+    }
+
+    public function test_the_whatsapp_message_goes_once_per_run_when_switched_on(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake(['graph.facebook.com/*/messages' => fn () => Http::response(['messages' => [['id' => 'wamid.'.Str::random(8)]]])]);
+        app(WhatsAppSettings::class)->update(['enabled' => true, 'token' => 't', 'phoneNumberId' => '1', 'wabaId' => '2', 'shopBilling' => true]);
+        app(WhatsAppWalletService::class)->add(500, 'topup', null, null);
+        $this->shop->forceFill(['whatsapp_balance' => 50])->save();
+        $this->as($this->owner)->getJson('/api/v1/business/games/burger')->assertJsonPath('data.message.ready', false);
+        $template = WhatsAppTemplate::create([
+            'name' => 'listee_game_won', 'language' => 'en', 'category' => 'MARKETING', 'status' => 'APPROVED',
+            'body' => 'Hi {{1}}, you won *{{2}}* at {{3}}! Valid till {{4}}. Play again.',
+            'variables' => ['header' => null, 'body' => [['source' => 'customer_name'], ['source' => 'game_prize'], ['source' => 'shop_name'], ['source' => 'game_valid_till']],
+                'buttons' => [['source' => 'shop_play']]],
+        ]);
+        app(WhatsAppSettings::class)->update(['events' => ['game_won' => $template->uuid]]);
+
+        $this->begin(extra: ['message' => true])->assertOk()->assertJsonPath('data.message.ready', true);
+        $customer = User::factory()->create(['phone' => '9876543210', 'name' => 'Priya']);
+        foreach ([0, 1] as $i) {
+            [$token, $won] = $this->play(10, $customer);
+            $free = collect($won['prizes'])->firstWhere('held', false);
+            $this->claim($customer, $token, $free['id'])->assertOk()->assertJsonPath('data.whatsapp', true);
+        }
+        $sent = WhatsAppMessage::query()->where('purpose', 'game_won')->sole();
+        $this->assertSame('sent', $sent->status, (string) $sent->error);
+        $this->assertGreaterThan(0, (float) $sent->shop_charge);
+        Http::assertSent(fn ($r) => str_contains(json_encode($r->data(), JSON_UNESCAPED_SLASHES), $this->shop->slug.'?play=1'));
+
+        // Someone who told the shop "no WhatsApp" gets none.
+        $quiet = User::factory()->create(['phone' => '9876543211']);
+        ShopCustomer::factory()->create(['business_id' => $this->shop->id, 'phone' => '9876543211', 'whatsapp_ok' => false]);
+        [$token, $won] = $this->play(10, $quiet);
+        $this->claim($quiet, $token, $won['prizes'][0]['id'])->assertJsonPath('data.whatsapp', false);
+        $this->assertSame(1, WhatsAppMessage::query()->where('purpose', 'game_won')->count());
+        $this->assertSame(3, GamePlay::query()->where('won', true)->count());
+    }
+}

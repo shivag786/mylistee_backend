@@ -36,7 +36,7 @@ class WhatsAppShopWalletService
     public const PURPOSE = 'whatsapp_credit';
 
     /** Messages the shop pays for. Login codes, order updates and Listee's own messages stay on Listee. */
-    public const SHOP_PAID = ['order_payment', 'order_receipt', 'next_visit', 'shop_order_alert', 'order_update_customer', 'campaign', 'shop_test'];
+    public const SHOP_PAID = ['order_payment', 'order_receipt', 'next_visit', 'shop_order_alert', 'order_update_customer', 'campaign', 'shop_test', 'game_won'];
 
     public const KIND_LABELS = [
         'recharge' => 'Recharge',

@@ -22,6 +22,14 @@ class RewardCardController extends Controller
         return ApiResponse::success($this->rewards->scratchCards($request->user()), 'Your reward cards.');
     }
 
+    /** GET /rewards/loyalty?shop={slug} — the loyalty card of each shop they order from. */
+    public function loyalty(Request $request): JsonResponse
+    {
+        $data = $request->validate(['shop' => ['nullable', 'string', 'max:255']]);
+
+        return ApiResponse::success($this->rewards->loyaltyCards($request->user(), $data['shop'] ?? null), 'Your loyalty cards.');
+    }
+
     /** POST /rewards/cards/{uuid}/reveal */
     public function reveal(Request $request, string $uuid): JsonResponse
     {

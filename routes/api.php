@@ -358,6 +358,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
 
         // Loyalty step rewards as scratch cards (GPay-style).
         Route::get('rewards/cards', [RewardCardController::class, 'index'])->name('rewards.cards');
+        Route::get('rewards/loyalty', [RewardCardController::class, 'loyalty'])->name('rewards.loyalty');
         Route::post('rewards/cards/{uuid}/reveal', [RewardCardController::class, 'reveal'])
             ->middleware('throttle:60,1')
             ->name('rewards.cards.reveal');

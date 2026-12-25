@@ -168,7 +168,7 @@ class GameService
                 throw ValidationException::withMessages(['prizeId' => ['Choose one of the prizes.']]);
             }
             if (in_array($prize->id, $this->held($customer, $business->id), true)) {
-                throw ValidationException::withMessages(['prizeId' => ['This prize is already in your wallet. Use it first, or take another one.']]);
+                throw ValidationException::withMessages(['prizeId' => ['This prize is already in your Rewards. Use it first, or take another one.']]);
             }
             $reward = Reward::create([
                 'customer_id' => $customer->id,

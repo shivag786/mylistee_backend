@@ -63,7 +63,7 @@ class AppBrandingController extends Controller
                 ['src' => $icon('maskable-512'), 'sizes' => '512x512', 'type' => 'image/png', 'purpose' => 'maskable'],
             ],
             'shortcuts' => [
-                ['name' => 'Wallet', 'short_name' => 'Wallet', 'url' => $front.'/wallet'],
+                ['name' => 'Rewards', 'short_name' => 'Rewards', 'url' => $front.'/wallet'],
                 ['name' => 'Nearby', 'short_name' => 'Nearby', 'url' => $front.'/nearby'],
             ],
         ], 200, [

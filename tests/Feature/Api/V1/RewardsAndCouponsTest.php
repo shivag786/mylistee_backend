@@ -6,9 +6,12 @@ use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\Business;
 use App\Models\Coupon;
+use App\Models\FeatureFlag;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\User;
+use App\Services\LoyaltyService;
+use App\Services\PlatformFeeService;
 use App\Services\SettingService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -104,6 +107,32 @@ class RewardsAndCouponsTest extends TestCase
             ->assertJsonPath('data.billDiscount', 0)
             ->assertJsonPath('data.couponDiscount', 80)
             ->assertJsonPath('data.total', 420);
+    }
+
+    public function test_loyalty_cards_of_the_shop_they_are_in_and_those_they_order_from(): void
+    {
+        [$owner, $ordered, $product] = $this->shop();
+        $this->setUpRewards($owner);
+        [$otherOwner, $here] = $this->shop();
+        $this->setUpRewards($otherOwner);
+        [$thirdOwner] = $this->shop(); // never visited
+        $this->setUpRewards($thirdOwner);
+        $customer = $this->customer();
+        $this->order($customer, $ordered, $product, 1)->assertCreated();
+        $this->markPaid($owner, Order::latest('id')->first()->uuid);
+
+        $this->token($customer)->getJson('/api/v1/rewards/loyalty?shop='.$here->slug)->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.business.slug', $here->slug)
+            ->assertJsonPath('data.0.loyalty.done', 0)
+            ->assertJsonPath('data.1.business.slug', $ordered->slug)
+            ->assertJsonPath('data.1.loyalty.done', 1)
+            ->assertJsonPath('data.1.loyalty.next.ordersLeft', 2);
+
+        // Outside any shop: only where they have ordered. Signed out: nothing.
+        $this->token($customer)->getJson('/api/v1/rewards/loyalty')->assertOk()->assertJsonCount(1, 'data');
+        $this->app['auth']->forgetGuards();
+        $this->withoutToken()->getJson('/api/v1/rewards/loyalty')->assertUnauthorized();
     }
 
     public function test_paid_orders_earn_comeback_and_every_third_a_loyalty_coupon(): void
@@ -262,7 +291,7 @@ class RewardsAndCouponsTest extends TestCase
     {
         // A leftover platform setting is ignored — shops pay by subscription.
         app(SettingService::class)->set(['platformFeePercent' => 2, 'razorpayFeePercent' => 2]);
-        $fees = app(\App\Services\PlatformFeeService::class);
+        $fees = app(PlatformFeeService::class);
 
         $this->assertSame(['platform' => 0.0, 'gateway' => 10.0, 'vendor' => 490.0], $fees->split(500, 500));
         $this->assertSame(['platform' => 0.0, 'gateway' => 0.0, 'vendor' => 500.0], $fees->split(500, 0));
@@ -299,8 +328,8 @@ class RewardsAndCouponsTest extends TestCase
         $customer = $this->customer();
         $this->setUpRewards($owner);
 
-        \App\Models\FeatureFlag::updateOrCreate(['key' => 'owner_rewards'], ['name' => 'Rewards', 'enabled' => false]);
-        \App\Models\FeatureFlag::updateOrCreate(['key' => 'owner_loyalty'], ['name' => 'Coins', 'enabled' => true]);
+        FeatureFlag::updateOrCreate(['key' => 'owner_rewards'], ['name' => 'Rewards', 'enabled' => false]);
+        FeatureFlag::updateOrCreate(['key' => 'owner_loyalty'], ['name' => 'Coins', 'enabled' => true]);
 
         // Rewards off: no bill discount, no perks on the shop page.
         $this->order($customer, $business, $product, 2)->assertCreated()->assertJsonPath('data.billDiscount', 0);
@@ -310,8 +339,8 @@ class RewardsAndCouponsTest extends TestCase
         $this->getJson('/api/v1/config')->assertJsonPath('data.rewardsEnabled', false)->assertJsonPath('data.coins.enabled', true);
 
         // Coins off is its own switch.
-        \App\Models\FeatureFlag::where('key', 'owner_loyalty')->update(['enabled' => false]);
-        $this->assertFalse(app(\App\Services\LoyaltyService::class)->isEnabled());
+        FeatureFlag::where('key', 'owner_loyalty')->update(['enabled' => false]);
+        $this->assertFalse(app(LoyaltyService::class)->isEnabled());
         $this->getJson('/api/v1/config')->assertJsonPath('data.coins.enabled', false);
     }
 }

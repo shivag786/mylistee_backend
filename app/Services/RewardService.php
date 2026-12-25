@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\BusinessStatus;
 use App\Enums\OrderStatus;
 use App\Models\Business;
 use App\Models\Coupon;
@@ -713,6 +714,48 @@ class RewardService
 
     /* ------------------------------------------------------- scratch cards -- */
 
+    /** Loyalty cards shown on the customer's Rewards page at most. */
+    private const MAX_LOYALTY_CARDS = 12;
+
+    /**
+     * Where the customer stands on the loyalty card of every shop they have a
+     * paid order at, the latest first. The shop they are in now leads, even
+     * before their first order there.
+     *
+     * @return list<array{business: array{name: string, slug: string, logo: string|null}, loyalty: array<string, mixed>}>
+     */
+    public function loyaltyCards(User $customer, ?string $here = null): array
+    {
+        if (! $this->enabled()) {
+            return [];
+        }
+        $lastPaid = Order::where('customer_id', $customer->id)->whereNotNull('paid_at')
+            ->groupBy('business_id')->selectRaw('business_id, MAX(paid_at) as last_paid')->pluck('last_paid', 'business_id');
+
+        return Business::where('status', BusinessStatus::Active->value)
+            ->where(fn ($q) => $q->whereIn('id', $lastPaid->keys())->when($here, fn ($or) => $or->orWhere('slug', $here)))
+            ->get()
+            ->sortByDesc(fn (Business $b) => $b->slug === $here ? '9999' : (string) ($lastPaid[$b->id] ?? ''))
+            ->map(fn (Business $b) => ['business' => $b, 'steps' => $this->loyaltySteps($this->settingsFor($b)->loyalty)])
+            ->filter(fn (array $c) => $c['steps'] !== null)
+            ->take(self::MAX_LOYALTY_CARDS)
+            ->map(fn (array $c) => [
+                'business' => $this->shopPayload($c['business']),
+                'loyalty' => $this->loyaltyCard($c['business'], $customer, $c['steps']),
+            ])
+            ->values()->all();
+    }
+
+    /** @return array{name: string, slug: string, logo: string|null} */
+    private function shopPayload(Business $business): array
+    {
+        return [
+            'name' => $business->name,
+            'slug' => $business->slug,
+            'logo' => $business->logo_path ? Storage::disk('public')->url($business->logo_path) : null,
+        ];
+    }
+
     /**
      * The loyalty rewards a customer has earned at every shop, newest first —
      * shown as scratch cards, each opened once.
@@ -772,11 +815,7 @@ class RewardService
             'status' => $used ? 'used' : ($expired ? 'expired' : 'active'),
             'expiresAt' => $coupon->expires_at?->toIso8601String(),
             'earnedAt' => $coupon->created_at?->toIso8601String(),
-            'business' => $coupon->business ? [
-                'name' => $coupon->business->name,
-                'slug' => $coupon->business->slug,
-                'logo' => $coupon->business->logo_path ? Storage::disk('public')->url($coupon->business->logo_path) : null,
-            ] : null,
+            'business' => $coupon->business ? $this->shopPayload($coupon->business) : null,
         ];
     }
 

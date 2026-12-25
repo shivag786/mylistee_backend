@@ -9,6 +9,7 @@ use App\Http\Resources\PublicBusinessResource;
 use App\Models\Business;
 use App\Services\BusinessDiscoveryService;
 use App\Services\GameService;
+use App\Services\GameSetupService;
 use App\Services\RewardService;
 use App\Services\SpinnerService;
 use App\Services\VisitService;
@@ -134,6 +135,8 @@ class PublicBusinessController extends Controller
             ],
             // Food Tower games running now; empty where the shop has none.
             'games' => $this->games->forShop($business, $user),
+            // The shop has the games, running or not: its page opens with them.
+            'gameZone' => GameSetupService::enabledFor($business),
         ], 'Business profile.');
     }
 }

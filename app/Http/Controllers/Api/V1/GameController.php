@@ -53,6 +53,6 @@ class GameController extends Controller
             'coinsEarned' => $result['coinsEarned'],
             // The shop's WhatsApp message about it is on its way.
             'whatsapp' => $result['whatsapp'],
-        ], 'It is in your wallet.');
+        ], 'It is in your Rewards.');
     }
 }

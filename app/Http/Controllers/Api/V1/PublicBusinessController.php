@@ -14,6 +14,7 @@ use App\Services\RewardService;
 use App\Services\SpinnerService;
 use App\Services\VisitService;
 use App\Support\ApiResponse;
+use App\Support\Festival;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -137,6 +138,10 @@ class PublicBusinessController extends Controller
             'games' => $this->games->forShop($business, $user),
             // The shop has the games, running or not: its page opens with them.
             'gameZone' => GameSetupService::enabledFor($business),
+            // Games with no prize now: shown locked.
+            'lockedGames' => $this->games->lockedFor($business),
+            // What the shop front wears today; null = its everyday look.
+            'festival' => Festival::today(),
         ], 'Business profile.');
     }
 }

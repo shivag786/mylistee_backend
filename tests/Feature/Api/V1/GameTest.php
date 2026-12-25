@@ -101,6 +101,37 @@ class GameTest extends TestCase
         $this->guest()->getJson("/api/v1/businesses/{$this->shop->slug}")->assertOk()->assertJsonPath('data.games', []);
     }
 
+    public function test_the_shop_page_locks_games_without_a_prize_and_wears_the_festival(): void
+    {
+        $page = fn () => $this->guest()->getJson("/api/v1/businesses/{$this->shop->slug}")->assertOk();
+
+        $this->travelTo('2026-12-25 12:00:00');
+        $page()->assertJsonPath('data.festival', 'xmas')
+            ->assertJsonPath('data.lockedGames', [
+                ['game' => 'burger', 'name' => 'Burger Tower'],
+                ['game' => 'icecream', 'name' => 'Ice Cream Tower'],
+                ['game' => 'cake', 'name' => 'Birthday Cake'],
+            ]);
+
+        // The shops' midnight, not the server's: 26 Dec 18:29 UTC is still the 26th in India.
+        $this->travelTo('2026-12-26 18:29:00');
+        $page()->assertJsonPath('data.festival', 'xmas');
+        $this->travelTo('2026-12-26 18:31:00');
+        $page()->assertJsonPath('data.festival', null);
+
+        config()->set('games.shops', []);
+        $page()->assertJsonPath('data.lockedGames', []);
+    }
+
+    public function test_festivals_never_overlap(): void
+    {
+        $before = '';
+        foreach ((array) config('festivals') as $festival) {
+            $this->assertTrue($festival['from'] <= $festival['to'] && $festival['from'] > $before, $festival['key']);
+            $before = $festival['to'];
+        }
+    }
+
     public function test_the_shop_starts_a_game_with_a_dish_and_a_combo(): void
     {
         $res = $this->begin(extra: ['hours' => 48])->assertOk()->assertJsonPath('data.running', true)

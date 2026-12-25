@@ -73,6 +73,22 @@ class GameService
         return $games;
     }
 
+    /**
+     * The shop's games that cannot be played now, for want of a prize.
+     *
+     * @return list<array{game: string, name: string}>
+     */
+    public function lockedFor(Business $business): array
+    {
+        if (! GameSetupService::enabledFor($business)) {
+            return [];
+        }
+        $running = array_column($this->forShop($business, null), 'game');
+
+        return collect((array) config('games.levels'))->except($running)
+            ->map(fn (array $level, string $game) => ['game' => $game, 'name' => $level['name']])->values()->all();
+    }
+
     /** @return array{token: string} */
     public function start(Business $business, string $game): array
     {

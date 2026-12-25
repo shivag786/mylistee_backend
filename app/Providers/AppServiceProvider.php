@@ -37,9 +37,11 @@ class AppServiceProvider extends ServiceProvider
 
         // The plan-access picture belongs to one request; a long-lived worker
         // (or the test client) must not carry it into the next.
+        // Only that one: work put off until after the answer (defer) waits in
+        // another such instance, and would be lost with it.
         \Illuminate\Support\Facades\Event::listen(
             \Illuminate\Foundation\Http\Events\RequestHandled::class,
-            fn () => $this->app->forgetScopedInstances(),
+            fn () => $this->app->forgetInstance(\App\Services\PlanAccessService::class),
         );
     }
 }

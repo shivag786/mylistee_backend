@@ -36,7 +36,9 @@ class NotificationService
     }
 
     /**
-     * Best-effort FCM push to all of the user's devices.
+     * Best-effort FCM push to all of the user's devices. It goes out after the
+     * answer: Google can take many seconds, and nobody should wait for that
+     * with a box half open or an order half placed.
      *
      * @param  array<string, mixed>  $data
      */
@@ -51,11 +53,13 @@ class NotificationService
         // FCM data values must be strings.
         $stringData = array_map(fn ($v) => (string) $v, $data);
 
-        $invalid = $this->firebase->sendToTokens($tokens, $title, $body, $stringData);
+        defer(function () use ($user, $tokens, $title, $body, $stringData): void {
+            $invalid = $this->firebase->sendToTokens($tokens, $title, $body, $stringData);
 
-        if ($invalid !== []) {
-            $user->deviceTokens()->whereIn('token', $invalid)->delete();
-        }
+            if ($invalid !== []) {
+                $user->deviceTokens()->whereIn('token', $invalid)->delete();
+            }
+        })->always();
     }
 
     public function markRead(Notification $notification): void

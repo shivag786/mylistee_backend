@@ -2,13 +2,16 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Enums\NotificationType;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\Business;
 use App\Models\Product;
 use App\Models\User;
 use App\Services\FirebaseService;
+use App\Services\NotificationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Mockery\MockInterface;
 use Tests\TestCase;
 
@@ -78,5 +81,26 @@ class OrderAlertTest extends TestCase
         // No phone registered → told to switch alerts on first.
         $owner->deviceTokens()->delete();
         $this->token($owner)->postJson('/api/v1/business/order-alerts/test')->assertStatus(422);
+    }
+
+    /** Google can take many seconds: the customer's answer must not wait for it. */
+    public function test_a_push_goes_out_after_the_answer(): void
+    {
+        [$owner] = $this->shop();
+        $sent = 0;
+        $this->mock(FirebaseService::class, function (MockInterface $mock) use (&$sent): void {
+            $mock->shouldReceive('sendToTokens')->andReturnUsing(function () use (&$sent) {
+                $sent++;
+
+                return ['owner-phone'];
+            });
+        });
+
+        app(NotificationService::class)->notify($owner, NotificationType::SpinActivity, 'A customer just spun the wheel');
+        $this->assertSame(0, $sent);
+
+        app(DeferredCallbackCollection::class)->invoke();
+        $this->assertSame(1, $sent);
+        $this->assertSame(0, $owner->deviceTokens()->count(), 'A dead token is still forgotten.');
     }
 }

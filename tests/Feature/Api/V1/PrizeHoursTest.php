@@ -221,6 +221,17 @@ class PrizeHoursTest extends TestCase
         $this->assertNull($this->page('spin')['endsAt']);
     }
 
+    /** As the panel sends it: a form, not JSON. */
+    public function test_a_prize_is_made_and_changed_from_a_form(): void
+    {
+        foreach (['true', '1'] as $i => $yes) {
+            $id = $this->as($this->owner)->post('/api/v1/business/offers', ['title' => "Free tea {$i}", 'type' => 'free_item', 'always' => $yes, 'dailyFrom' => '', 'dailyTo' => ''], ['Accept' => 'application/json'])
+                ->assertCreated()->assertJsonPath('data.endsAt', null)->json('data.id');
+            $this->as($this->owner)->post("/api/v1/business/offers/{$id}", ['_method' => 'PUT', 'title' => "Free chai {$i}", 'always' => $yes], ['Accept' => 'application/json'])
+                ->assertOk()->assertJsonPath('data.title', "Free chai {$i}");
+        }
+    }
+
     public function test_the_wheel_runs_between_exact_times(): void
     {
         $iso = fn (string $at) => Carbon::parse($at, 'Asia/Kolkata')->utc()->toIso8601String();

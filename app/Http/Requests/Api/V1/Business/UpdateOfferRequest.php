@@ -16,6 +16,14 @@ class UpdateOfferRequest extends FormRequest
         return true;
     }
 
+    /** The panel sends forms with a picture, where a yes is the word "true". */
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('always')) {
+            $this->merge(['always' => $this->boolean('always')]);
+        }
+    }
+
     /**
      * @return array<string, mixed>
      */

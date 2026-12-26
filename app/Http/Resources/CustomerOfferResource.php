@@ -8,8 +8,8 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
- * One customer's offer in the shop's list. The number is masked here, on the
- * server: the shop gets its last three digits to tell two customers apart.
+ * One customer's offer in the shop's list. The number comes masked, its last
+ * three digits to tell two customers apart, and whole for when the shop asks to see it.
  *
  * @mixin Reward
  */
@@ -33,6 +33,7 @@ class CustomerOfferResource extends JsonResource
             'from' => $this->wonIn(),
             'customerName' => $this->customer?->name,
             'customerPhone' => self::masked($this->customer?->phone),
+            'customerPhoneFull' => self::whole($this->customer?->phone),
             'status' => $this->status === RewardStatus::Active && $this->isExpired() ? RewardStatus::Expired->value : $this->status->value,
             // It ended, but the shop may still give it.
             'canGiveLate' => $this->canGiveLate(),
@@ -54,6 +55,12 @@ class CustomerOfferResource extends JsonResource
             $this->type === 'coupon' => 'Combo coupon',
             default => null,
         };
+    }
+
+    /** "9876543210"; with its country code when it is not an Indian one. */
+    private static function whole(?string $phone): ?string
+    {
+        return $phone ? preg_replace('/^\+91(?=\d{10}$)/', '', $phone) : null;
     }
 
     /** "XXXXXXX210" */

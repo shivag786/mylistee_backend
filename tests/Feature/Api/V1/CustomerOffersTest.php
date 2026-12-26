@@ -60,8 +60,7 @@ class CustomerOffersTest extends TestCase
             ->assertJsonPath('data.offers.1.customerPhone', 'XXXXXXX210')
             ->assertJsonPath('data.offers.1.from', 'Spin & win')
             ->assertJsonPath('data.counts', ['waiting' => 2, 'taken' => 0]);
-        $this->assertStringNotContainsString('9876543', $res->getContent());
-        $res->assertJsonPath('data.offers.1.code', $first->code);
+        $res->assertJsonPath('data.offers.1.customerPhoneFull', '9876543210')->assertJsonPath('data.offers.1.code', $first->code);
     }
 
     public function test_the_day_changes_at_the_shops_day_start(): void

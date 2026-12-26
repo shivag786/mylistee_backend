@@ -632,6 +632,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::get('games/{game}', [BusinessGameController::class, 'show'])->name('games.show');
             Route::post('games/{game}/start', [BusinessGameController::class, 'start'])->middleware('throttle:20,1')->name('games.start');
             Route::post('games/{game}/stop', [BusinessGameController::class, 'stop'])->name('games.stop');
+            Route::post('games/{game}/keep', [BusinessGameController::class, 'keep'])->name('games.keep');
+            Route::post('games/off-day', [BusinessGameController::class, 'offDay'])->name('games.off-day');
 
             // Rewards & coupons — one setup screen.
             Route::get('rewards', [RewardController::class, 'show'])->name('rewards.show');

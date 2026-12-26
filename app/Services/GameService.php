@@ -15,6 +15,7 @@ use App\Models\Product;
 use App\Models\Reward;
 use App\Models\User;
 use App\Services\WhatsApp\GameWonMessageService;
+use App\Support\Always;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -57,12 +58,13 @@ class GameService
             }
             $run = $runs[$game];
             $stocked = $this->stocked($run->prizes);
-            $usable = $stocked->filter(fn (GamePrize $p) => $p->canBeWonNow())->values();
-            // None can be won now: the game waits for the next one, if the run lasts till then.
-            $nextAt = $usable->isNotEmpty() ? null : $stocked->map(fn (GamePrize $p) => $p->nextFrom(now()))->sort()->first();
-            if ($usable->isEmpty() && ($nextAt === null || $nextAt->gte($run->ends_at))) {
+            // The shop is shut, or none can be won now: the game waits, if the run lasts till then.
+            $nextAt = GamePrize::nextMoment($stocked, $business);
+            if ($nextAt === null || $nextAt->gte($run->ends_at)) {
                 continue;
             }
+            $nextAt = $nextAt->isFuture() ? $nextAt : null;
+            $usable = $nextAt !== null ? $stocked->take(0) : $stocked->filter(fn (GamePrize $p) => $p->canBeWonNow())->values();
             $level = (array) config("games.levels.{$game}");
             $coins = $this->loyalty->isEnabled($business) && ! ($customer !== null && $this->coinsTaken($customer, $business, $game));
             // This customer took today's prize: playing on is for fun (and coins).
@@ -82,9 +84,9 @@ class GameService
                 }, array_keys($level['safe'])),
                 // Shown to one who finishes; 0 while only the layers on the way have a prize.
                 'prizes' => min($run->show_prizes, $usable->whereNull('at_layer')->count()),
-                // The game, or the hours of the prizes in it now: what ends first.
-                'endsAt' => collect([$run->ends_at, GamePrize::lastHoursEnd($usable)])->filter()->sort()->first()->toIso8601String(),
-                // No prize at this hour: when the next one comes.
+                // The game, the shop's day, or the hours of the prizes in it now: what ends first.
+                'endsAt' => $nextAt !== null ? null : collect([Always::end($run->ends_at), $business->playsUntil(), GamePrize::lastHoursEnd($usable)])->filter()->sort()->first()?->toIso8601String(),
+                // Shut, or no prize at this hour: when it opens again.
                 'nextAt' => $nextAt?->toIso8601String(),
                 'left' => GamePrize::leftOf($usable),
                 'doneToday' => $done,
@@ -261,7 +263,7 @@ class GameService
         $run = GameSetupService::enabledFor($business) && $business->status === BusinessStatus::Active
             ? GameRun::query()->where('business_id', $business->id)->where('game', $game)->live()->with('prizes')->latest('id')->first()
             : null;
-        if ($run === null || $this->usable($run)->isEmpty()) {
+        if ($run === null || $business->playsFrom(now())->isFuture() || $this->usable($run)->isEmpty()) {
             throw ValidationException::withMessages(['game' => ['This game is closed right now.']]);
         }
 

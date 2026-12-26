@@ -107,7 +107,7 @@ class GrowTest extends TestCase
 
         $this->actingAs($this->owner)->postJson('/api/v1/business/grow/spin-again')->assertOk()
             ->assertJsonPath('data.spin.running', true)
-            ->assertJsonPath('data.spin.prizes.0.endsAt', '2026-12-25')
+            ->assertJsonPath('data.spin.prizes.0.endsAt', null)
             ->assertJsonPath('data.spin.again', []);
         $this->actingAs($this->owner)->postJson('/api/v1/business/grow/spin-again')->assertUnprocessable();
     }

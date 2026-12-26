@@ -66,7 +66,7 @@ class SpinnerService
 
     /**
      * The wheel at this moment. It has its prizes from the day the shop puts them
-     * on, and turns while the shop is open and one of them can be won.
+     * on, and turns while the shop is open, not on its day off, and one of them can be won.
      *
      * @return array{set: bool, open: bool, endsAt: Carbon|null, opensAt: Carbon|null, left: array{count: int, all: bool}|null}
      */
@@ -77,28 +77,16 @@ class SpinnerService
         if ($business->status !== BusinessStatus::Active || $offers->count() < self::MIN_PRIZES) {
             return $off;
         }
-        $now = now();
-        $winnable = $offers->filter(fn (Offer $o) => $o->canBeWonNow())->values();
         $stops = $this->terms->wheelEnds($business);
-        if ($winnable->isNotEmpty() && $business->openFrom($now)->lte($now)) {
-            // What ends first: the wheel, the shop's day, or the hours of the prizes on it now.
-            $ends = collect([$stops, $business->closesAt(), Offer::lastHoursEnd($winnable)])->filter()->sort()->first();
-
-            return ['set' => true, 'open' => true, 'endsAt' => $ends, 'opensAt' => null, 'left' => Offer::leftOf($winnable)];
+        $next = Offer::nextMoment($offers, $business);
+        if ($next === null || $next->isFuture()) {
+            return ['set' => true, 'opensAt' => $next !== null && ($stops === null || $next->lt($stops)) ? $next : null] + $off;
         }
+        $winnable = $offers->filter(fn (Offer $o) => $o->canBeWonNow())->values();
+        // What ends first: the wheel, the shop's day, or the hours of the prizes on it now.
+        $ends = collect([$stops, $business->playsUntil(), Offer::lastHoursEnd($winnable)])->filter()->sort()->first();
 
-        // The next moment when the shop is open and a prize can be won.
-        $at = $business->openFrom($now);
-        for ($i = 0; $i < 5; $i++) {
-            $prize = $offers->map(fn (Offer $o) => $o->nextFrom($at))->sort()->first();
-            $shop = $business->openFrom($prize);
-            if ($shop->equalTo($at)) {
-                return ['set' => true, 'opensAt' => $at->lt($stops) ? $at : null] + $off;
-            }
-            $at = $shop;
-        }
-
-        return ['set' => true] + $off;
+        return ['set' => true, 'open' => true, 'endsAt' => $ends, 'opensAt' => null, 'left' => Offer::leftOf($winnable)];
     }
 
     /**
@@ -327,10 +315,10 @@ class SpinnerService
         }
     }
 
-    /** The wheel keeps the shop's hours. */
+    /** The wheel keeps the shop's hours and its day off. */
     private function mustTurnNow(Business $business): void
     {
-        $opens = $business->openFrom(now());
+        $opens = $business->playsFrom(now());
         if ($opens->isFuture()) {
             throw ValidationException::withMessages(['business' => ['The spin opens with the shop, '.($opens->isSameDay(self::today()) ? 'at' : $opens->format('j M').', at').' '.$opens->format('g:i A').'.']]);
         }

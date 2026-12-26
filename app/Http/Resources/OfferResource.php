@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\Offer;
+use App\Support\Always;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Storage;
@@ -26,12 +27,13 @@ class OfferResource extends JsonResource
             'rewardValue' => $this->reward_value,
             'imageUrl' => $this->image_path ? Storage::disk('public')->url($this->image_path) : null,
             'startsAt' => $this->starts_at?->toDateString(),
-            'endsAt' => $this->ends_at?->toDateString(),
+            // Null: every day until the shop stops it.
+            'endsAt' => Always::end($this->ends_at)?->toDateString(),
             'liveFrom' => $this->live_from?->toIso8601String(),
             'liveUntil' => $this->live_until?->toIso8601String(),
             'dailyFrom' => Offer::hourLabel($this->daily_from),
             'dailyTo' => Offer::hourLabel($this->daily_to),
-            'perDay' => $this->daily_limit,
+            'perDay' => $this->perDay(),
             'totalQuantity' => $this->total_quantity,
             'remainingQuantity' => $this->remaining_quantity,
             'weight' => $this->weight,

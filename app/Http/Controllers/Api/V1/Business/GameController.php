@@ -16,8 +16,10 @@ use Illuminate\Http\Request;
  *
  *   GET  /business/games               the four boxes
  *   GET  /business/games/{game}        one game: state, menu to choose prizes from, winners
- *   POST /business/games/{game}/start  {hours, show, message, prizes}
+ *   POST /business/games/{game}/start  {always | hours | endsAt, show, message, prizes}
  *   POST /business/games/{game}/stop
+ *   POST /business/games/{game}/keep   what runs now stays until it is stopped
+ *   POST /business/games/off-day       {day: 1 (Monday) … 7 | null}, for the wheel and all games
  */
 class GameController extends Controller
 {
@@ -55,6 +57,24 @@ class GameController extends Controller
         $this->games->stop($business, $game);
 
         return ApiResponse::success($this->games->page($business, $game), 'The game is off.');
+    }
+
+    public function keep(Request $request, string $game): JsonResponse
+    {
+        abort_unless(in_array($game, GameSetupService::keys(), true), 404);
+        $business = $game === GameSetupService::SPIN ? $this->business($request) : $this->shop($request);
+        $this->games->keepOn($business, $game);
+
+        return ApiResponse::success($this->games->page($business, $game), 'It runs every day now.');
+    }
+
+    public function offDay(Request $request): JsonResponse
+    {
+        $data = $request->validate(['day' => ['present', 'nullable', 'integer', 'between:1,7']]);
+        $business = $this->business($request);
+        $this->games->setOffDay($business, isset($data['day']) ? (int) $data['day'] : null);
+
+        return ApiResponse::success(GameSetupService::times($business), 'Saved.');
     }
 
     private function shop(Request $request): Business

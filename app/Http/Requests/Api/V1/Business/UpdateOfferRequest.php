@@ -26,6 +26,8 @@ class UpdateOfferRequest extends FormRequest
             'description' => ['nullable', 'string', 'max:2000'],
             'type' => ['sometimes', 'required', Rule::enum(OfferType::class)],
             'rewardValue' => ['nullable', 'string', 'max:255'],
+            // Every day until the shop stops it.
+            'always' => ['sometimes', 'boolean'],
             'startsAt' => ['sometimes', 'required', 'date'],
             'endsAt' => ['sometimes', 'required', 'date', 'after_or_equal:startsAt'],
             // Exact start and end; the days above follow them.
@@ -66,7 +68,7 @@ class UpdateOfferRequest extends FormRequest
             'visibility' => 'visibility',
         ];
 
-        $data = [];
+        $data = $this->boolean('always') ? ['always' => true] : [];
         foreach ($map as $input => $column) {
             if ($this->has($input)) {
                 $data[$column] = $this->input($input);

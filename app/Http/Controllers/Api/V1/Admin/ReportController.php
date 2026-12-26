@@ -2,13 +2,20 @@
 
 namespace App\Http\Controllers\Api\V1\Admin;
 
+use App\Enums\BusinessStatus;
+use App\Enums\InvoiceStatus;
+use App\Enums\OfferType;
+use App\Enums\SubscriptionStatus;
 use App\Enums\UserRole;
+use App\Enums\UserStatus;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
 use App\Models\Invoice;
 use App\Models\Offer;
+use App\Models\Subscription;
 use App\Models\User;
 use App\Services\AuditService;
+use App\Support\Always;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -54,7 +61,7 @@ class ReportController extends Controller
                 $b->owner?->name,
                 $b->owner?->email,
                 $b->category?->name,
-                $b->status instanceof \App\Enums\BusinessStatus ? $b->status->value : $b->status,
+                $b->status instanceof BusinessStatus ? $b->status->value : $b->status,
                 $b->verified ? 'yes' : 'no',
                 $b->total_visits,
                 $b->total_spins,
@@ -73,7 +80,7 @@ class ReportController extends Controller
                 fputcsv($out, [
                     $u->name,
                     $u->email,
-                    $u->status instanceof \App\Enums\UserStatus ? $u->status->value : $u->status,
+                    $u->status instanceof UserStatus ? $u->status->value : $u->status,
                     $u->spins_count,
                     $u->rewards_count,
                     $u->created_at?->toDateString(),
@@ -90,10 +97,10 @@ class ReportController extends Controller
             fputcsv($out, [
                 $o->title,
                 $o->business?->name,
-                $o->type instanceof \App\Enums\OfferType ? $o->type->value : $o->type,
+                $o->type instanceof OfferType ? $o->type->value : $o->type,
                 $o->effectiveStatus(),
                 $o->starts_at?->toDateString(),
-                $o->ends_at?->toDateString(),
+                Always::end($o->ends_at)?->toDateString(),
                 $o->created_at?->toDateString(),
             ]);
         });
@@ -103,20 +110,20 @@ class ReportController extends Controller
     private function revenue($out): void
     {
         fputcsv($out, ['Business', 'Plan', 'Price', 'Currency', 'Cycle', 'Status', 'Auto-renew', 'Total paid', 'Started', 'Renews/Ends']);
-        \App\Models\Subscription::with(['business:id,name', 'plan:id,name'])
+        Subscription::with(['business:id,name', 'plan:id,name'])
             ->withSum(
-                ['invoices as total_paid' => fn ($q) => $q->where('status', \App\Enums\InvoiceStatus::Paid->value)],
+                ['invoices as total_paid' => fn ($q) => $q->where('status', InvoiceStatus::Paid->value)],
                 'amount',
             )
             ->cursor()
-            ->each(function (\App\Models\Subscription $s) use ($out): void {
+            ->each(function (Subscription $s) use ($out): void {
                 fputcsv($out, [
                     $s->business?->name,
                     $s->plan?->name ?? $s->plan_name,
                     $s->price,
                     $s->currency,
                     $s->interval,
-                    $s->status instanceof \App\Enums\SubscriptionStatus ? $s->status->value : $s->status,
+                    $s->status instanceof SubscriptionStatus ? $s->status->value : $s->status,
                     $s->auto_renew ? 'yes' : 'no',
                     $s->total_paid ?? 0,
                     $s->starts_at?->toDateString(),
@@ -136,7 +143,7 @@ class ReportController extends Controller
                 $i->plan_name,
                 $i->amount,
                 $i->currency,
-                $i->status instanceof \App\Enums\InvoiceStatus ? $i->status->value : $i->status,
+                $i->status instanceof InvoiceStatus ? $i->status->value : $i->status,
                 $i->issued_at?->toDateString(),
             ]);
         });

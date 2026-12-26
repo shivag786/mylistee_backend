@@ -14,7 +14,7 @@ use Illuminate\Validation\Rule;
  * The owner's Grow page (web panel and vendor app).
  *
  *   GET  /business/grow             running combos, offers, coupons and spin prizes, with use counts
- *   POST /business/grow/spin-again  the last day's spin prizes again, for today
+ *   POST /business/grow/spin-again  the last day's spin prizes again, every day until stopped
  *   POST /business/grow/better-luck {level: off|rarely|sometimes}  "better luck next time" on the wheel
  *   POST /business/grow/stop        {type: combo|promotion|coupon|prize, id}
  */
@@ -29,13 +29,13 @@ class GrowController extends Controller
         return ApiResponse::success($this->grow->summary($this->business($request)), 'Grow.');
     }
 
-    /** POST /business/grow/spin-again — the last day's prizes back on the wheel, for today. */
+    /** POST /business/grow/spin-again — the last day's prizes back on the wheel. */
     public function spinAgain(Request $request): JsonResponse
     {
         $business = $this->business($request);
         $count = $this->grow->spinAgain($business, $request->user());
 
-        return ApiResponse::success($this->grow->summary($business), $count.($count === 1 ? ' prize is' : ' prizes are').' on the wheel today.');
+        return ApiResponse::success($this->grow->summary($business), $count.($count === 1 ? ' prize is' : ' prizes are').' on the wheel.');
     }
 
     public function betterLuck(Request $request): JsonResponse

@@ -22,6 +22,7 @@ class SpinBoxTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->atNoon();
         $this->shop = Business::factory()->create();
         Offer::factory()->count(2)->create(['business_id' => $this->shop->id]);
         $this->odds(100, 0, 0);
@@ -134,7 +135,7 @@ class SpinBoxTest extends TestCase
     public function test_prizes_and_spins_change_at_midnight_in_india(): void
     {
         $this->travelTo(Carbon::parse('2026-12-24 18:00', 'UTC')); // 11:30 pm
-        $shop = Business::factory()->create();
+        $shop = Business::factory()->create(['opening_time' => null, 'closing_time' => null]); // open all day
         Offer::factory()->count(2)->create(['business_id' => $shop->id, 'starts_at' => '2026-12-25', 'ends_at' => '2026-12-25']);
         $this->assertSame(0, $shop->offers()->live()->count());
         $this->travelTo(Carbon::parse('2026-12-24 19:00', 'UTC')); // 12:30 am

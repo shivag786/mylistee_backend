@@ -10,7 +10,6 @@ use App\Models\Business;
 use App\Services\BusinessDiscoveryService;
 use App\Services\GameService;
 use App\Services\GameSetupService;
-use App\Services\PrizeTerms;
 use App\Services\RewardService;
 use App\Services\SpinnerService;
 use App\Services\VisitService;
@@ -105,7 +104,7 @@ class PublicBusinessController extends Controller
             'is_following',
             $user !== null && $business->followers()->where('customer_id', $user->id)->exists(),
         );
-        $hasOffers = $business->liveOffers->count() >= SpinnerService::MIN_PRIZES;
+        $wheel = $this->spinner->wheel($business);
 
         // Count the profile open as a visit (document/phase/02 §Customer Visit).
         // Best-effort: analytics logging must never break the page load. The
@@ -126,9 +125,16 @@ class PublicBusinessController extends Controller
             // "why order here" strip. Guests see the rules, not their progress.
             'perks' => app(RewardService::class)->perks($business, $user),
             'spin' => [
-                'available' => $hasOffers,
-                'endsAt' => $hasOffers ? app(PrizeTerms::class)->wheelEnds($business)?->toIso8601String() : null,
+                // It can be turned right now: the shop is open and a prize can be won.
+                'available' => $wheel['open'],
+                'endsAt' => $wheel['endsAt']?->toIso8601String(),
+                // It has prizes but waits: when it opens.
+                'opensAt' => $wheel['opensAt']?->toIso8601String(),
+                // "Only 3 prizes left today"; what they are is never told.
+                'left' => $wheel['left'],
                 'requiresLogin' => $user === null,
+                // One slice says "better luck next time", as the shop chose.
+                'luck' => $business->spin_better_luck !== null,
                 // Coins that may be in the box; 0 while the shop's coins are off.
                 'coins' => $this->spinner->coinsInBox($business),
                 'alreadySpunToday' => $user !== null
@@ -141,7 +147,7 @@ class PublicBusinessController extends Controller
             // Food Tower games running now; empty where the shop has none.
             'games' => $running,
             // The page opens with the game zone.
-            'gameZone' => GameSetupService::zoneOpenFor($business, $hasOffers || $running !== []),
+            'gameZone' => GameSetupService::zoneOpenFor($business, $wheel['open'] || $wheel['opensAt'] !== null || $running !== []),
             // What the shop front wears today; null = its everyday look.
             'festival' => Festival::today(),
         ], 'Business profile.');

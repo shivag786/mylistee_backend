@@ -33,6 +33,7 @@ class GrowService
         private readonly PromotionService $promotions,
         private readonly OfferService $offers,
         private readonly PrizeTerms $terms,
+        private readonly SpinnerService $spinner,
     ) {}
 
     /** @return array<string, mixed> */
@@ -65,7 +66,16 @@ class GrowService
             ->selectRaw('offer_id, COUNT(*) as n')->groupBy('offer_id')->pluck('n', 'offer_id');
         $spins = DB::table('spins')->where('business_id', $business->id);
         $upcoming = $business->offers()->where('status', OfferStatus::Active->value)
-            ->whereDate('starts_at', '>', SpinnerService::today()->toDateString())->orderBy('starts_at')->get();
+            ->where(fn ($q) => $q->whereDate('starts_at', '>', SpinnerService::today()->toDateString())->orWhere('live_from', '>', $now))
+            ->orderBy('starts_at')->orderBy('live_from')->get();
+        $wheel = $this->spinner->wheel($business);
+        $terms = fn (Offer $o): array => [
+            // Its exact last moment, its hours of the day and how many a day.
+            'until' => $o->endMoment()->toIso8601String(),
+            'from' => Offer::hourLabel($o->daily_from),
+            'to' => Offer::hourLabel($o->daily_to),
+            'perDay' => $o->daily_limit,
+        ];
 
         return [
             'combos' => $combos->map(fn (Combo $c) => [
@@ -102,6 +112,13 @@ class GrowService
             'spin' => [
                 'minPrizes' => SpinnerService::MIN_PRIZES,
                 'running' => $prizes->count() >= SpinnerService::MIN_PRIZES,
+                // It turns only while the shop is open: whether it can be turned now, and when next.
+                'openNow' => $wheel['open'],
+                'opensAt' => $wheel['opensAt']?->toIso8601String(),
+                'hours' => $business->hasHours() ? ['from' => Offer::hourLabel((string) $business->opening_time), 'to' => Offer::hourLabel((string) $business->closing_time)] : null,
+                // "Better luck next time" on the wheel: off, or how often.
+                'betterLuck' => $business->spin_better_luck ?? 'off',
+                'betterLuckChoices' => ['off', ...array_keys((array) config('spin.better_luck'))],
                 // When the wheel stops, and till when a prize won right now works.
                 'endsAt' => $this->terms->wheelEnds($business)?->toIso8601String(),
                 'prizeUntil' => $this->terms->spinUntil($business)->toIso8601String(),
@@ -110,14 +127,16 @@ class GrowService
                     'title' => $o->title,
                     'endsAt' => $o->ends_at?->toDateString(),
                     'wins' => (int) ($wins[$o->id] ?? 0),
-                ])->all(),
+                    'leftToday' => $o->leftToday(),
+                ] + $terms($o))->all(),
                 // Prizes set for a coming day.
                 'upcoming' => $upcoming->map(fn (Offer $o) => [
                     'id' => $o->uuid,
                     'title' => $o->title,
                     'startsAt' => $o->starts_at->toDateString(),
                     'endsAt' => $o->ends_at->toDateString(),
-                ])->all(),
+                    'begins' => ($o->live_from ?? Carbon::parse($o->starts_at->toDateString(), (string) config('app.business_timezone', 'Asia/Kolkata')))->toIso8601String(),
+                ] + $terms($o))->all(),
                 // The last day's prizes not on the wheel now: one tap puts them back.
                 'again' => $this->lastPrizes($business)->pluck('title')->all(),
                 'spins' => (clone $spins)->count(),
@@ -136,7 +155,7 @@ class GrowService
     {
         $today = SpinnerService::today();
         $ended = $business->offers()->where('status', OfferStatus::Active->value)
-            ->whereDate('ends_at', '<', $today->toDateString())
+            ->where(fn ($q) => $q->whereDate('ends_at', '<', $today->toDateString())->orWhere('live_until', '<=', now()))
             ->whereDate('ends_at', '>=', $today->copy()->subDays(self::AGAIN_DAYS)->toDateString())
             ->latest('ends_at')->latest('id')->get();
         $day = $ended->first()?->ends_at->toDateString();
@@ -158,13 +177,19 @@ class GrowService
         $today = SpinnerService::today()->toDateString();
 
         DB::transaction(fn () => $last->each(fn (Offer $o) => $this->offers->create($business, [
-            ...$o->only(['title', 'description', 'reward_value', 'total_quantity', 'weight', 'priority', 'premium_only', 'visibility']),
+            ...$o->only(['title', 'description', 'reward_value', 'daily_from', 'daily_to', 'daily_limit', 'total_quantity', 'weight', 'priority', 'premium_only', 'visibility']),
             'type' => $o->type->value,
             'starts_at' => $today,
             'ends_at' => $today,
         ], author: $actor)));
 
         return $last->count();
+    }
+
+    /** How often the wheel may stop on "better luck next time"; 'off' = never. */
+    public function setBetterLuck(Business $business, string $level): void
+    {
+        $business->forceFill(['spin_better_luck' => $level === 'off' ? null : $level])->save();
     }
 
     /** Stop one running thing. `$type`: combo | promotion | coupon | prize. */

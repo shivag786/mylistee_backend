@@ -12,6 +12,9 @@ class SpinBox extends Model
 
     public const COINS = 'coins';
 
+    /** "Better luck next time": nothing inside, and today's spin is used. Only where the shop switched it on. */
+    public const LUCK = 'luck';
+
     protected $fillable = ['token_hash', 'business_id', 'kind', 'offer_id', 'agains', 'customer_id', 'opened_at', 'expires_at'];
 
     protected function casts(): array

@@ -64,11 +64,41 @@ class SpinnerService
             ->count() >= self::SPINS_PER_DAY;
     }
 
-    /** Whether the business can currently be spun (active + has live offers). */
-    public function isSpinnable(Business $business): bool
+    /**
+     * The wheel at this moment. It has its prizes from the day the shop puts them
+     * on, and turns while the shop is open and one of them can be won.
+     *
+     * @return array{set: bool, open: bool, endsAt: Carbon|null, opensAt: Carbon|null, left: array{count: int, all: bool}|null}
+     */
+    public function wheel(Business $business): array
     {
-        return $business->status === BusinessStatus::Active
-            && $business->offers()->live()->count() >= self::MIN_PRIZES;
+        $offers = $business->offers()->live()->get();
+        $off = ['set' => false, 'open' => false, 'endsAt' => null, 'opensAt' => null, 'left' => null];
+        if ($business->status !== BusinessStatus::Active || $offers->count() < self::MIN_PRIZES) {
+            return $off;
+        }
+        $now = now();
+        $winnable = $offers->filter(fn (Offer $o) => $o->canBeWonNow())->values();
+        $stops = $this->terms->wheelEnds($business);
+        if ($winnable->isNotEmpty() && $business->openFrom($now)->lte($now)) {
+            // What ends first: the wheel, the shop's day, or the hours of the prizes on it now.
+            $ends = collect([$stops, $business->closesAt(), Offer::lastHoursEnd($winnable)])->filter()->sort()->first();
+
+            return ['set' => true, 'open' => true, 'endsAt' => $ends, 'opensAt' => null, 'left' => Offer::leftOf($winnable)];
+        }
+
+        // The next moment when the shop is open and a prize can be won.
+        $at = $business->openFrom($now);
+        for ($i = 0; $i < 5; $i++) {
+            $prize = $offers->map(fn (Offer $o) => $o->nextFrom($at))->sort()->first();
+            $shop = $business->openFrom($prize);
+            if ($shop->equalTo($at)) {
+                return ['set' => true, 'opensAt' => $at->lt($stops) ? $at : null] + $off;
+            }
+            $at = $shop;
+        }
+
+        return ['set' => true] + $off;
     }
 
     /**
@@ -83,10 +113,11 @@ class SpinnerService
     {
         $this->mustBeOpen($business);
         $this->mustHaveSpin($customer, $business);
+        $this->mustTurnNow($business);
 
         $result = DB::transaction(function () use ($customer, $business, $meta): array {
-            /** @var Collection<int, Offer> $offers */
-            $offers = $business->offers()->live()->lockForUpdate()->get();
+            $this->lockShop($business);
+            $offers = $this->winnable($business);
             $this->mustHavePrizes($offers->count());
 
             return $this->give($customer, $business, $this->pickWeighted($offers), $meta);
@@ -106,9 +137,11 @@ class SpinnerService
     /**
      * Turn the wheel, signed in or not: "1 more spin" (turn again with the same
      * token) or a locked box. Never says what is in the box. Turning again
-     * without a token gains nothing: a customer opens one box a day.
+     * without a token gains nothing: a customer opens one box a day. Where the
+     * shop switched it on, it may also stop on "better luck next time", which
+     * uses the day's spin.
      *
-     * @return array{result: 'again'|'box', token: string}
+     * @return array{result: 'again'|'box'|'luck', token: string}
      *
      * @throws ValidationException
      */
@@ -118,21 +151,22 @@ class SpinnerService
         if ($customer !== null) {
             $this->mustHaveSpin($customer, $business);
         }
-        $offers = $business->offers()->live()->get();
-        $this->mustHavePrizes($offers->count());
-
         $box = $token === null ? null : SpinBox::query()
             ->where('token_hash', SpinBox::hashOf($token))->where('business_id', $business->id)
             ->whereNull('opened_at')->where('expires_at', '>', now())->first();
         if ($box?->kind !== null) {
-            return ['result' => 'box', 'token' => $token]; // already won: it waits to be opened
+            // Turned already: a box waits to be opened, and no luck stays no luck.
+            return ['result' => $box->kind === SpinBox::LUCK ? 'luck' : 'box', 'token' => $token];
         }
+        $this->mustTurnNow($business);
+        $offers = $this->winnable($business);
+        $this->mustHavePrizes($offers->count());
         if ($box === null) {
             $token = Str::random(48);
             $box = new SpinBox(['token_hash' => SpinBox::hashOf($token), 'business_id' => $business->id, 'agains' => 0]);
         }
 
-        $kind = $this->pickKind($business, mayRepeat: $box->agains < (int) config('spin.max_again'));
+        $kind = $this->pickKind($business, mayRepeat: $box->agains < (int) config('spin.max_again'), mayMiss: $box->agains === 0);
         if ($kind === 'again') {
             $box->agains++;
         } else {
@@ -140,9 +174,19 @@ class SpinnerService
             $box->offer_id = $kind === SpinBox::PRIZE ? $this->pickWeighted($offers)->id : null;
         }
         $box->expires_at = now()->addMinutes((int) config('spin.box_minutes'));
-        $box->save();
+        if ($kind === SpinBox::LUCK && $customer !== null) {
+            DB::transaction(function () use ($customer, $business, $box): void {
+                User::query()->whereKey($customer->id)->lockForUpdate()->first();
+                $this->mustHaveSpin($customer, $business);
+                $box->customer_id = $customer->id;
+                $box->save();
+                $this->record($customer, $business, null, null, []);
+            });
+        } else {
+            $box->save();
+        }
 
-        return ['result' => $kind === 'again' ? 'again' : 'box', 'token' => $token];
+        return ['result' => in_array($kind, ['again', SpinBox::LUCK], true) ? $kind : 'box', 'token' => $token];
     }
 
     /**
@@ -160,30 +204,28 @@ class SpinnerService
         $result = DB::transaction(function () use ($customer, $business, $token, $meta): array {
             // One at a time for a customer: two boxes opened together would give two prizes.
             User::query()->whereKey($customer->id)->lockForUpdate()->first();
+            $this->lockShop($business);
             $box = SpinBox::query()->where('token_hash', SpinBox::hashOf($token))
                 ->where('business_id', $business->id)->lockForUpdate()->first();
-            if ($box === null || $box->kind === null || $box->opened_at !== null || $box->expires_at->isPast()) {
+            if ($box === null || in_array($box->kind, [null, SpinBox::LUCK], true) || $box->opened_at !== null || $box->expires_at->isPast()) {
                 throw ValidationException::withMessages(['token' => ['This box has expired. Spin again.']]);
             }
             $this->mustHaveSpin($customer, $business);
             $box->update(['opened_at' => now(), 'customer_id' => $customer->id]);
 
-            if ($box->kind === SpinBox::COINS) {
-                $coins = $this->loyalty->award($customer, CoinSource::Spin, $business, ['amount' => (int) config('spin.coins')]);
-                if ($coins !== null) {
-                    $spin = $this->record($customer, $business, null, null, $meta);
-
-                    return ['reward' => null, 'offer' => null, 'spin' => $spin, 'coinsEarned' => (int) $coins->amount];
-                }
-                // Coins were turned off, or the month's limit is reached: a shop prize instead.
+            if ($box->kind === SpinBox::COINS && ($coins = $this->boxOfCoins($customer, $business, $meta)) !== null) {
+                return $coins;
             }
 
-            /** @var Collection<int, Offer> $offers */
-            $offers = $business->offers()->live()->lockForUpdate()->get();
-            $this->mustHavePrizes($offers->count(), 1);
-
-            // The prize drawn may have run out while the customer signed in.
-            $offer = $offers->firstWhere('id', $box->offer_id) ?? $this->pickWeighted($offers);
+            // Coins were turned off, or the month's limit is reached: a shop prize instead. The
+            // prize drawn stays good when its hours ended meanwhile, but not when it ran out.
+            $left = $this->onTheWheel($business)->filter(fn (Offer $o) => $o->leftToday() !== 0);
+            $now = $left->filter(fn (Offer $o) => $o->isInHours());
+            $offer = $left->firstWhere('id', $box->offer_id) ?? ($now->isEmpty() ? null : $this->pickWeighted($now));
+            if ($offer === null) {
+                return $this->boxOfCoins($customer, $business, $meta)
+                    ?? throw ValidationException::withMessages(['business' => ['Today’s prizes have just run out. Come back tomorrow!']]);
+            }
 
             return $this->give($customer, $business, $offer, $meta) + ['coinsEarned' => 0];
         });
@@ -221,12 +263,50 @@ class SpinnerService
         return $this->loyalty->isEnabled($business) && (int) config('spin.odds.coins') > 0 ? max(0, (int) config('spin.coins')) : 0;
     }
 
-    private function pickKind(Business $business, bool $mayRepeat): string
+    /**
+     * @param  array{ip?: string|null, device?: string|null}  $meta
+     * @return array{reward: null, offer: null, spin: Spin, coinsEarned: int}|null null when no coins can be given
+     */
+    private function boxOfCoins(User $customer, Business $business, array $meta): ?array
+    {
+        $coins = $this->loyalty->award($customer, CoinSource::Spin, $business, ['amount' => (int) config('spin.coins')]);
+
+        return $coins === null ? null
+            : ['reward' => null, 'offer' => null, 'spin' => $this->record($customer, $business, null, null, $meta), 'coinsEarned' => (int) $coins->amount];
+    }
+
+    /** Taken before anything is read: two winners at once must not take the last prize of the day twice. */
+    private function lockShop(Business $business): void
+    {
+        Business::query()->whereKey($business->id)->lockForUpdate()->first();
+    }
+
+    /** @return Collection<int, Offer> */
+    private function onTheWheel(Business $business): Collection
+    {
+        return $business->offers()->live()->lockForUpdate()->get();
+    }
+
+    /**
+     * The prizes that can be won right now, or none while the wheel has too few.
+     *
+     * @return Collection<int, Offer>
+     */
+    private function winnable(Business $business): Collection
+    {
+        $offers = $this->onTheWheel($business);
+
+        return $offers->count() < self::MIN_PRIZES ? $offers->take(0) : $offers->filter(fn (Offer $o) => $o->canBeWonNow())->values();
+    }
+
+    private function pickKind(Business $business, bool $mayRepeat, bool $mayMiss): string
     {
         $odds = [
             SpinBox::PRIZE => max(1, (int) config('spin.odds.prize')),
             'again' => $mayRepeat ? max(0, (int) config('spin.odds.again')) : 0,
             SpinBox::COINS => $this->coinsInBox($business) > 0 ? (int) config('spin.odds.coins') : 0,
+            // Never after "1 more spin": who was promised another go gets a gift.
+            SpinBox::LUCK => $mayMiss ? (int) config('spin.better_luck.'.($business->spin_better_luck ?: 'off'), 0) : 0,
         ];
         $roll = random_int(1, array_sum($odds));
         foreach ($odds as $kind => $part) {
@@ -247,6 +327,15 @@ class SpinnerService
         }
     }
 
+    /** The wheel keeps the shop's hours. */
+    private function mustTurnNow(Business $business): void
+    {
+        $opens = $business->openFrom(now());
+        if ($opens->isFuture()) {
+            throw ValidationException::withMessages(['business' => ['The spin opens with the shop, '.($opens->isSameDay(self::today()) ? 'at' : $opens->format('j M').', at').' '.$opens->format('g:i A').'.']]);
+        }
+    }
+
     private function mustHaveSpin(User $customer, Business $business): void
     {
         if ($this->hasSpunToday($customer, $business)) {
@@ -256,9 +345,9 @@ class SpinnerService
         }
     }
 
-    private function mustHavePrizes(int $live, int $needed = self::MIN_PRIZES): void
+    private function mustHavePrizes(int $winnable): void
     {
-        if ($live < $needed) {
+        if ($winnable === 0) {
             throw ValidationException::withMessages([
                 'business' => ['This business has no rewards available right now.'],
             ]);

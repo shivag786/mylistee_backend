@@ -2,20 +2,24 @@
 
 /**
  * The spin wheel with the treasure box. The shop's own prizes come out most;
- * Listee adds "1 more spin", and coins now and then. Numbers are parts of 100.
+ * Listee adds "1 more spin" and coins now and then. Numbers are parts of the whole.
  */
 return [
     'odds' => [
-        'prize' => (int) env('SPIN_ODDS_PRIZE', 60),
-        'again' => (int) env('SPIN_ODDS_AGAIN', 35),
+        'prize' => (int) env('SPIN_ODDS_PRIZE', 85),
+        'again' => (int) env('SPIN_ODDS_AGAIN', 10),
         'coins' => (int) env('SPIN_ODDS_COINS', 5),
     ],
+
+    // "Better luck next time", for a shop that switches it on: how many parts more it
+    // takes. The first one is what switching on starts with.
+    'better_luck' => ['rarely' => 5, 'sometimes' => 15],
 
     // Coins in the box when it is a coin box (given only while coins are on).
     'coins' => (int) env('SPIN_COINS', 15),
 
     // "1 more spin" at most this many times in a row; then a box comes.
-    'max_again' => (int) env('SPIN_MAX_AGAIN', 3),
+    'max_again' => (int) env('SPIN_MAX_AGAIN', 1),
 
     // How long a locked box waits for its sign-in.
     'box_minutes' => (int) env('SPIN_BOX_MINUTES', 60),
@@ -26,6 +30,9 @@ return [
     // A game's prize won with less than this left before the shop closes works
     // till the next closing instead: there must be time to use it.
     'min_use_minutes' => (int) env('SPIN_MIN_USE_MINUTES', 60),
+
+    // "Only 3 left today" is told from this many prizes down.
+    'show_left_upto' => (int) env('SPIN_SHOW_LEFT_UPTO', 25),
 
     // "12 people opened a box today" is told from this many people on; with
     // fewer today, the last 7 days are counted, and below it nothing is said.

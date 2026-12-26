@@ -37,6 +37,7 @@ class OfferService
      */
     public function create(Business $business, array $data, ?UploadedFile $image = null, ?User $author = null): Offer
     {
+        $data = $this->withDays($data);
         $this->assertWithinValidity($business, $data['starts_at'], $data['ends_at']);
         $this->assertActiveQuotaAvailable($business);
 
@@ -57,6 +58,7 @@ class OfferService
      */
     public function update(Offer $offer, array $data, ?UploadedFile $image = null, ?User $editor = null): Offer
     {
+        $data = $this->withDays($data, $offer);
         $starts = $data['starts_at'] ?? $offer->starts_at;
         $ends = $data['ends_at'] ?? $offer->ends_at;
         $this->assertWithinValidity($offer->business, $starts, $ends);
@@ -101,6 +103,28 @@ class OfferService
     {
         $this->images->delete($offer->image_path);
         $offer->delete();
+    }
+
+    /**
+     * The days follow the exact times, so everything that counts in days (plan limits,
+     * reports, the apps) stays right. Other days given alone take the exact times away.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function withDays(array $data, ?Offer $offer = null): array
+    {
+        foreach (['live_from' => 'starts_at', 'live_until' => 'ends_at'] as $exact => $day) {
+            if (isset($data[$exact])) {
+                $moment = Carbon::parse($data[$exact]);
+                $data[$exact] = $moment->copy()->setTimezone((string) config('app.timezone'));
+                $data[$day] = $moment->setTimezone((string) config('app.business_timezone', 'Asia/Kolkata'))->toDateString();
+            } elseif (isset($data[$day]) && Carbon::parse($data[$day])->toDateString() !== $offer?->{$day}?->toDateString()) {
+                $data[$exact] = null;
+            }
+        }
+
+        return $data;
     }
 
     /** @throws ValidationException */

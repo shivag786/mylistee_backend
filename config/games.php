@@ -12,20 +12,22 @@ return [
     'shops' => array_values(array_filter(array_map('trim', explode(',', (string) env('GAMES_SHOPS', ''))))),
 
     // In the order customers meet them. `safe`: layers => coins a player keeps
-    // even after losing. `safe_prize_at`: from this many layers on
-    // the shop's own small prize is won even after losing (instead of coins).
+    // even after losing. The shop can put a prize of its own on each of them too;
+    // it comes instead of the coins.
     // `min_seconds`: a win quicker than this was not played.
     'levels' => [
-        'burger' => ['name' => 'Burger Tower', 'goal' => 10, 'safe' => [5 => 10], 'safe_prize_at' => 5, 'min_seconds' => 7],
+        'burger' => ['name' => 'Burger Tower', 'goal' => 10, 'safe' => [5 => 10], 'min_seconds' => 7],
         'icecream' => ['name' => 'Ice Cream Tower', 'goal' => 12, 'safe' => [5 => 15], 'min_seconds' => 8],
         'cake' => ['name' => 'Birthday Cake', 'goal' => 15, 'safe' => [5 => 15, 10 => 30], 'min_seconds' => 9],
     ],
 
-    // How long the shop can run a game, in hours.
-    'hours' => [24, 48],
+    // How long the shop can run a game, in hours: a day, two, a week, a month. Or its
+    // own start and end, up to `max_days` long.
+    'hours' => [24, 48, 168, 720],
+    'max_days' => 100,
 
-    // Prizes the shop can put in one game, and how many of them a winner is
-    // shown (the winner takes one).
+    // Prizes the shop can put on one layer (or on finishing), and how many of the
+    // finishing ones a winner is shown (the winner takes one).
     'max_prizes' => 5,
     'show' => [1, 2, 3],
 

@@ -6,10 +6,9 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Str;
 
-/** One run of a Food Tower game at a shop: 24 or 48 hours, with the shop's prizes. */
+/** One run of a Food Tower game at a shop: from when to when, with the shop's prizes. */
 class GameRun extends Model
 {
     protected $fillable = ['business_id', 'game', 'hours', 'show_prizes', 'message_winners', 'starts_at', 'ends_at', 'created_by'];
@@ -38,16 +37,16 @@ class GameRun extends Model
         return $this->belongsTo(Business::class);
     }
 
-    /** What finishing the game wins. @return HasMany<GamePrize, $this> */
+    /** Every prize: for finishing the game (no at_layer), and for getting part of the way. @return HasMany<GamePrize, $this> */
     public function prizes(): HasMany
     {
-        return $this->hasMany(GamePrize::class)->whereNull('at_layer')->orderBy('id');
+        return $this->hasMany(GamePrize::class)->orderBy('id');
     }
 
-    /** The smaller prize for getting part of the way. @return HasOne<GamePrize, $this> */
-    public function safePrize(): HasOne
+    /** Not over: running now, or set for later. */
+    public function scopeCurrent(Builder $query): Builder
     {
-        return $this->hasOne(GamePrize::class)->whereNotNull('at_layer');
+        return $query->where('ends_at', '>', now());
     }
 
     /** Running now. */

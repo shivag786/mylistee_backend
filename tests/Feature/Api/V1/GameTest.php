@@ -36,6 +36,7 @@ class GameTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->atNoon();
         $this->seed(PlanSeeder::class);
         $this->owner = User::factory()->businessOwner()->create();
         $this->shop = Business::factory()->create(['owner_id' => $this->owner->id]);
@@ -140,14 +141,16 @@ class GameTest extends TestCase
         $zone(true);
     }
 
-    public function test_losing_after_five_layers_still_wins_the_shops_small_prize(): void
+    public function test_layers_on_the_way_have_prizes_of_their_own(): void
     {
         $small = ['kind' => 'product', 'price' => 72, 'items' => [['productId' => $this->coffee->uuid]]];
-        $this->begin(extra: ['safePrize' => ['price' => 80] + $small])->assertJsonValidationErrors(['safePrize']);
-        $this->begin('icecream', ['safePrize' => $small])->assertJsonValidationErrors(['safePrize']);
-        $this->begin(extra: ['safePrize' => $small])->assertOk()
-            ->assertJsonPath('data.run.safePrize.at', 5)->assertJsonPath('data.run.safePrize.name', 'Cold coffee')
-            ->assertJsonCount(2, 'data.run.prizes');
+        $with = fn (array $prize) => ['prizes' => [...$this->setup1()['prizes'], $prize]];
+        $this->begin(extra: ['safePrize' => $small])->assertJsonValidationErrors(['safePrize']); // an old page
+        $this->begin(extra: $with(['at' => 5, 'price' => 80] + $small))->assertJsonValidationErrors(['prizes.2']);
+        $this->begin(extra: $with(['at' => 6] + $small))->assertJsonValidationErrors(['prizes.2.at']);
+        $this->begin(extra: $with(['at' => 5] + $small))->assertOk()
+            ->assertJsonPath('data.choices.layers', [5])->assertJsonPath('data.run.prizes.2.at', 5)->assertJsonPath('data.run.prizes.2.name', 'Cold coffee')
+            ->assertJsonPath('data.run.prizes.0.at', null)->assertJsonCount(3, 'data.run.prizes');
         $this->guest()->getJson("/api/v1/businesses/{$this->shop->slug}")->assertOk()
             ->assertJsonPath('data.games.0.safe.0.prize.name', 'Cold coffee')->assertJsonPath('data.games.0.prizes', 2);
 
@@ -161,14 +164,26 @@ class GameTest extends TestCase
         $this->assertEquals(72, $end['prizes'][0]['price']);
         $this->claim($customer, $token, $end['prizes'][0]['id'])->assertOk()->assertJsonPath('data.reward.title', 'Cold coffee for ₹72');
         $this->claim($customer, $token, $end['prizes'][0]['id'])->assertJsonValidationErrors(['token']);
-        // The same one is not held twice; finishing wins the big ones only.
+        // One prize a day from a game.
+        [$token, $end] = $this->play(10, $customer);
+        $this->assertTrue($end['won'] && $end['doneToday']);
+        $this->assertSame([], $end['prizes']);
+        // The next day: the same one is not held twice; finishing wins the big ones only.
+        $this->as($this->owner)->postJson('/api/v1/business/games/burger/stop')->assertOk()->assertJsonPath('data.last.prizes.2.won', 1);
+        $this->begin(extra: ['hours' => 168] + $with(['at' => 5] + $small))->assertOk();
+        [$token, $end] = $this->play(5);
+        $this->claim($customer, $token, $end['prizes'][0]['id'])->assertJsonValidationErrors(['prizeId']);
+        $this->travel(1)->days();
+        [$token, $end] = $this->play(5, $customer);
+        $this->claim($customer, $token, $end['prizes'][0]['id'])->assertOk();
+        $this->travel(1)->days();
         [, $end] = $this->play(5, $customer);
         $this->assertTrue($end['prizes'][0]['held']);
         [, $end] = $this->play(10, $customer);
         $this->assertCount(2, $end['prizes']);
         $this->assertFalse(in_array(72, array_column($end['prizes'], 'price')));
 
-        $this->as($this->owner)->getJson('/api/v1/business/games/burger')->assertOk()->assertJsonPath('data.run.safePrize.won', 1)->assertJsonPath('data.won', 1);
+        $this->as($this->owner)->getJson('/api/v1/business/games/burger')->assertOk()->assertJsonPath('data.run.prizes.2.won', 1)->assertJsonPath('data.won', 2);
     }
 
     public function test_a_demo_customer_wins_again_and_again_without_coins(): void
@@ -238,7 +253,7 @@ class GameTest extends TestCase
         $one(['kind' => 'combo', 'price' => 50, 'items' => [['productId' => $this->coffee->uuid], ['productId' => $this->coffee->uuid]]])->assertJsonValidationErrors(['prizes.0']);
         $one(['kind' => 'product', 'price' => 5, 'items' => [['productId' => Product::factory()->create()->uuid]]])->assertJsonValidationErrors(['prizes.0']);
         $good = ['kind' => 'product', 'price' => 60, 'items' => [['productId' => $this->coffee->uuid]]];
-        $one($good, ['hours' => 72])->assertJsonValidationErrors(['hours']);
+        $one($good, ['hours' => 73])->assertJsonValidationErrors(['hours']);
         $this->begin(extra: ['prizes' => [$good], 'show' => 2])->assertJsonValidationErrors(['show']);
         $this->begin(extra: ['prizes' => [$good, $good], 'show' => 2])->assertJsonValidationErrors(['prizes']);
         $this->begin('spin')->assertNotFound();
@@ -275,20 +290,25 @@ class GameTest extends TestCase
         $this->as($this->owner)->getJson('/api/v1/business/games/spin')->assertOk()->assertJsonPath('data.won', 0);
     }
 
-    public function test_playing_has_no_limit_but_the_same_prize_is_not_held_twice(): void
+    public function test_one_prize_a_day_and_the_same_one_is_not_held_twice(): void
     {
-        $this->begin()->assertOk();
+        $this->begin(extra: ['hours' => 168])->assertOk();
         $customer = User::factory()->create();
         [$first, $won] = $this->play(10, $customer);
         [$a, $b] = array_column($won['prizes'], 'id');
         $this->claim($customer, $first, $a)->assertOk();
+        $page = fn () => $this->as($customer)->getJson("/api/v1/businesses/{$this->shop->slug}")->json('data.games.0.doneToday');
+        $this->assertTrue($page());
+        $this->travel(1)->days();
+        $this->assertFalse($page());
 
         [$second, $again] = $this->play(10, $customer);
         $this->assertSame([true, false], collect([$a, $b])->map(fn ($id) => collect($again['prizes'])->firstWhere('id', $id)['held'])->all());
         $this->claim($customer, $second, $a)->assertJsonValidationErrors(['prizeId']);
         $this->claim($customer, $second, $b)->assertOk();
 
-        // Used: it can be won again.
+        // Used, and another day: it can be won again.
+        $this->travel(1)->days();
         Reward::query()->where('customer_id', $customer->id)->update(['status' => 'redeemed']);
         [$third] = $this->play(10, $customer);
         $this->claim($customer, $third, $a)->assertOk();
@@ -354,12 +374,13 @@ class GameTest extends TestCase
         ]);
         app(WhatsAppSettings::class)->update(['events' => ['game_won' => $template->uuid]]);
 
-        $this->begin(extra: ['message' => true])->assertOk()->assertJsonPath('data.message.ready', true);
+        $this->begin(extra: ['message' => true, 'hours' => 48])->assertOk()->assertJsonPath('data.message.ready', true);
         $customer = User::factory()->create(['phone' => '9876543210', 'name' => 'Priya']);
         foreach ([0, 1] as $i) {
             [$token, $won] = $this->play(10, $customer);
             $free = collect($won['prizes'])->firstWhere('held', false);
             $this->claim($customer, $token, $free['id'])->assertOk()->assertJsonPath('data.whatsapp', true);
+            $this->travel(1 - $i)->days(); // one prize a day
         }
         $sent = WhatsAppMessage::query()->where('purpose', 'game_won')->sole();
         $this->assertSame('sent', $sent->status, (string) $sent->error);

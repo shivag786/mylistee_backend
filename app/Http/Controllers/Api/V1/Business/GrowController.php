@@ -15,6 +15,7 @@ use Illuminate\Validation\Rule;
  *
  *   GET  /business/grow             running combos, offers, coupons and spin prizes, with use counts
  *   POST /business/grow/spin-again  the last day's spin prizes again, for today
+ *   POST /business/grow/better-luck {level: off|rarely|sometimes}  "better luck next time" on the wheel
  *   POST /business/grow/stop        {type: combo|promotion|coupon|prize, id}
  */
 class GrowController extends Controller
@@ -35,6 +36,15 @@ class GrowController extends Controller
         $count = $this->grow->spinAgain($business, $request->user());
 
         return ApiResponse::success($this->grow->summary($business), $count.($count === 1 ? ' prize is' : ' prizes are').' on the wheel today.');
+    }
+
+    public function betterLuck(Request $request): JsonResponse
+    {
+        $data = $request->validate(['level' => ['required', Rule::in(['off', ...array_keys((array) config('spin.better_luck'))])]]);
+        $business = $this->business($request);
+        $this->grow->setBetterLuck($business, $data['level']);
+
+        return ApiResponse::success($this->grow->summary($business), 'Saved.');
     }
 
     public function stop(Request $request): JsonResponse

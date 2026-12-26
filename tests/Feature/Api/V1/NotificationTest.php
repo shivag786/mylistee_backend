@@ -104,6 +104,7 @@ class NotificationTest extends TestCase
 
     public function test_spinning_creates_notifications_for_customer_and_owner(): void
     {
+        $this->atNoon();
         $customer = User::factory()->create();
         $owner = User::factory()->businessOwner()->create();
         $business = Business::factory()->create(['owner_id' => $owner->id]);

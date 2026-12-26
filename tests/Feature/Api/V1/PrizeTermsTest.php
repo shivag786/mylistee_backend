@@ -93,7 +93,7 @@ class PrizeTermsTest extends TestCase
         $shop = $this->shop();
         Offer::factory()->count(2)->create(['business_id' => $shop->id, 'title' => '₹20 off Momo', 'starts_at' => '2026-12-28', 'ends_at' => '2026-12-28']);
         $this->getJson("/api/v1/businesses/{$shop->slug}")->assertOk()
-            ->assertJsonPath('data.spin.endsAt', fn (string $at) => Carbon::parse($at)->equalTo(Carbon::parse('2026-12-28 23:59:59', 'Asia/Kolkata')));
+            ->assertJsonPath('data.spin.endsAt', fn (string $at) => Carbon::parse($at)->equalTo(Carbon::parse('2026-12-28 19:00', 'Asia/Kolkata'))); // the shop's closing
 
         config()->set('spin.odds', ['prize' => 100, 'again' => 0, 'coins' => 0]);
         $token = $this->postJson('/api/v1/spinner/draw', ['businessSlug' => $shop->slug])->json('data.token');

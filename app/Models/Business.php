@@ -609,6 +609,44 @@ class Business extends Model
             : ($now >= $open || $now < $close);
     }
 
+    /** The shop told when it opens and closes, and it is not round the clock. */
+    public function hasHours(): bool
+    {
+        return $this->opening_time && $this->closing_time
+            && $this->normaliseTime((string) $this->opening_time) !== $this->normaliseTime((string) $this->closing_time);
+    }
+
+    /** The first moment from `$at` on when the shop is open. A shop without hours is taken as open all day. */
+    public function openFrom(Carbon $at): Carbon
+    {
+        $at = ($this->closed_until !== null && $this->closed_until->gt($at) ? $this->closed_until : $at)->copy()
+            ->setTimezone((string) config('app.business_timezone', 'Asia/Kolkata'));
+        if (! $this->hasHours()) {
+            return $at;
+        }
+        $now = $at->format('H:i:s');
+        $open = $this->normaliseTime((string) $this->opening_time);
+        $close = $this->normaliseTime((string) $this->closing_time);
+        if ($close > $open ? $now >= $open && $now < $close : $now >= $open || $now < $close) {
+            return $at;
+        }
+        $start = $at->copy()->setTimeFromTimeString($open);
+
+        return $start->lt($at) ? $start->addDay() : $start;
+    }
+
+    /** When the shop closes next; null = no hours. Asked only while it is open. */
+    public function closesAt(): ?Carbon
+    {
+        if (! $this->hasHours()) {
+            return null;
+        }
+        $now = now((string) config('app.business_timezone', 'Asia/Kolkata'));
+        $end = Carbon::instance($now)->setTimeFromTimeString($this->normaliseTime((string) $this->closing_time));
+
+        return $end->lte($now) ? $end->addDay() : $end;
+    }
+
     /**
      * When the shopping day that starts on `$day` is over: closing time (after
      * midnight where the shop works through it), or the end of the day for a

@@ -619,6 +619,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             // Grow page: what is running, use counts, stop (grow_sales module).
             Route::get('grow', [GrowController::class, 'index'])->name('grow.index');
             Route::post('grow/stop', [GrowController::class, 'stop'])->name('grow.stop');
+            Route::post('grow/better-luck', [GrowController::class, 'betterLuck'])->name('grow.better-luck');
             Route::post('grow/spin-again', [GrowController::class, 'spinAgain'])->name('grow.spin-again');
 
             Route::get('promotions', [PromotionController::class, 'index'])->name('promotions.index');

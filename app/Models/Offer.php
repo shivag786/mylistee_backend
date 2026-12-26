@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\OfferStatus;
 use App\Enums\OfferType;
+use App\Models\Concerns\WonByTheDay;
 use App\Services\SpinnerService;
 use Database\Factories\OfferFactory;
 use Illuminate\Database\Eloquent\Builder;
@@ -12,12 +13,13 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
 class Offer extends Model
 {
     /** @use HasFactory<OfferFactory> */
-    use HasFactory, SoftDeletes;
+    use HasFactory, SoftDeletes, WonByTheDay;
 
     protected $fillable = [
         'business_id',
@@ -28,6 +30,11 @@ class Offer extends Model
         'image_path',
         'starts_at',
         'ends_at',
+        'live_from',
+        'live_until',
+        'daily_from',
+        'daily_to',
+        'daily_limit',
         'total_quantity',
         'remaining_quantity',
         'weight',
@@ -46,6 +53,9 @@ class Offer extends Model
             'status' => OfferStatus::class,
             'starts_at' => 'date',
             'ends_at' => 'date',
+            'live_from' => 'datetime',
+            'live_until' => 'datetime',
+            'daily_limit' => 'integer',
             'premium_only' => 'boolean',
         ];
     }
@@ -71,14 +81,36 @@ class Offer extends Model
         return $this->hasMany(Reward::class);
     }
 
+    protected function stockLeft(): ?int
+    {
+        return $this->remaining_quantity === null ? null : max(0, (int) $this->remaining_quantity);
+    }
+
+    /** Its last moment: the exact one the shop set, or the end of its last day. */
+    public function endMoment(): Carbon
+    {
+        return $this->live_until?->copy()
+            ?? Carbon::parse($this->ends_at->toDateString(), (string) config('app.business_timezone', 'Asia/Kolkata'))->endOfDay();
+    }
+
+    /** Not begun yet: its day or its exact time is still to come. */
+    private function isAhead(): bool
+    {
+        return $this->starts_at->toDateString() > SpinnerService::today()->toDateString() || ($this->live_from !== null && $this->live_from->isFuture());
+    }
+
+    private function isOver(): bool
+    {
+        return $this->ends_at->toDateString() < SpinnerService::today()->toDateString() || ($this->live_until !== null && ! $this->live_until->isFuture());
+    }
+
     /** Is the offer currently live (active, in date window, in stock)? */
     public function isLive(): bool
     {
         if ($this->status !== OfferStatus::Active) {
             return false;
         }
-        $today = SpinnerService::today()->toDateString();
-        if ($this->starts_at->toDateString() > $today || $this->ends_at->toDateString() < $today) {
+        if ($this->isAhead() || $this->isOver()) {
             return false;
         }
 
@@ -94,11 +126,10 @@ class Offer extends Model
         if ($this->status === OfferStatus::Archived) {
             return 'archived';
         }
-        $today = SpinnerService::today()->toDateString();
-        if ($this->starts_at->toDateString() > $today) {
+        if ($this->isAhead()) {
             return 'scheduled';
         }
-        if ($this->ends_at->toDateString() < $today) {
+        if ($this->isOver()) {
             return 'expired';
         }
         if ($this->remaining_quantity !== null && $this->remaining_quantity <= 0) {
@@ -112,10 +143,11 @@ class Offer extends Model
     public function scopeCountsAsActive(Builder $query): Builder
     {
         return $query->where('status', OfferStatus::Active->value)
-            ->whereDate('ends_at', '>=', SpinnerService::today()->toDateString());
+            ->whereDate('ends_at', '>=', SpinnerService::today()->toDateString())
+            ->where(fn (Builder $q) => $q->whereNull('live_until')->orWhere('live_until', '>', now()));
     }
 
-    /** Offers eligible to appear on the spinner. */
+    /** Offers on the wheel's list now, whatever their hours of the day (WonByTheDay). */
     public function scopeLive(Builder $query): Builder
     {
         $today = SpinnerService::today()->toDateString();
@@ -124,6 +156,8 @@ class Offer extends Model
             ->where('visibility', 'public')
             ->whereDate('starts_at', '<=', $today)
             ->whereDate('ends_at', '>=', $today)
+            ->where(fn (Builder $q) => $q->whereNull('live_from')->orWhere('live_from', '<=', now()))
+            ->where(fn (Builder $q) => $q->whereNull('live_until')->orWhere('live_until', '>', now()))
             ->where(function (Builder $q): void {
                 $q->whereNull('remaining_quantity')->orWhere('remaining_quantity', '>', 0);
             });

@@ -105,14 +105,12 @@ class PrizeTerms
     }
 
     /**
-     * When the wheel stops: the end of the last day with enough prizes on it.
+     * When the wheel stops: the last moment with enough prizes on it.
      * Null while it is off.
      */
     public function wheelEnds(Business $business): ?Carbon
     {
-        $day = $business->offers()->live()->pluck('ends_at')->sortDesc()->values()->get(SpinnerService::MIN_PRIZES - 1);
-
-        return $day === null ? null : Carbon::parse(Carbon::parse($day)->toDateString(), (string) config('app.business_timezone', 'Asia/Kolkata'))->endOfDay();
+        return $business->offers()->live()->get()->map(fn (Offer $o) => $o->endMoment())->sortDesc()->values()->get(SpinnerService::MIN_PRIZES - 1);
     }
 
     /** @return array{normal_price: float, pay_price: float}|null */

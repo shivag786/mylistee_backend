@@ -4,7 +4,6 @@ namespace Tests\Feature\Api\V1;
 
 use App\Models\Business;
 use App\Models\Offer;
-use App\Models\Reward;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -12,6 +11,12 @@ use Tests\TestCase;
 class SpinnerTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->atNoon();
+    }
 
     private function customer(): User
     {
@@ -138,7 +143,7 @@ class SpinnerTest extends TestCase
         $this->assertSame(14, (int) Offer::whereIn('id', $offers->pluck('id'))->sum('remaining_quantity'));
     }
 
-    public function test_alreadySpunToday_flag_reflects_history(): void
+    public function test_already_spun_today_flag_reflects_history(): void
     {
         $customer = $this->customer();
         $business = $this->businessWithOffers();

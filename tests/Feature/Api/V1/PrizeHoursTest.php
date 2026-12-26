@@ -232,6 +232,13 @@ class PrizeHoursTest extends TestCase
         }
     }
 
+    public function test_a_refusal_says_what_is_wrong_in_plain_words(): void
+    {
+        $this->prize('')->assertUnprocessable()->assertJsonPath('message', 'Please fill in the name.');
+        $this->prize('Free tea', ['dailyFrom' => '16:00'])->assertUnprocessable()->assertJsonPath('message', 'Please fill in the "to" time too.');
+        $this->as($this->owner)->postJson('/api/v1/business/games/off-day', ['day' => 9])->assertUnprocessable()->assertJsonPath('message', 'The day off must be from 1 to 7.');
+    }
+
     public function test_the_wheel_runs_between_exact_times(): void
     {
         $iso = fn (string $at) => Carbon::parse($at, 'Asia/Kolkata')->utc()->toIso8601String();

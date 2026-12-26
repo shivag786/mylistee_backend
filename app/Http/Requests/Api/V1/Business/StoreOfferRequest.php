@@ -28,8 +28,10 @@ class StoreOfferRequest extends FormRequest
             'description' => ['nullable', 'string', 'max:2000'],
             'type' => ['required', Rule::enum(OfferType::class)],
             'rewardValue' => ['nullable', 'string', 'max:255'],
-            'startsAt' => ['required_without:liveFrom', 'nullable', 'date'],
-            'endsAt' => ['required_without:liveUntil', 'nullable', 'date', ...($this->filled('startsAt') ? ['after_or_equal:startsAt'] : [])],
+            // Every day until the shop stops it: no dates needed.
+            'always' => ['sometimes', 'boolean'],
+            'startsAt' => [Rule::requiredIf(! $this->boolean('always') && ! $this->filled('liveFrom')), 'nullable', 'date'],
+            'endsAt' => [Rule::requiredIf(! $this->boolean('always') && ! $this->filled('liveUntil')), 'nullable', 'date', ...($this->filled('startsAt') ? ['after_or_equal:startsAt'] : [])],
             // Exact start and end; the days above follow them.
             'liveFrom' => ['nullable', 'date'],
             'liveUntil' => ['nullable', 'date', 'after:now', ...($this->filled('liveFrom') ? ['after:liveFrom'] : [])],
@@ -57,6 +59,7 @@ class StoreOfferRequest extends FormRequest
             'description' => $this->validated('description'),
             'type' => $this->validated('type'),
             'reward_value' => $this->validated('rewardValue'),
+            'always' => $this->boolean('always') ?: null,
             'starts_at' => $this->validated('startsAt'),
             'ends_at' => $this->validated('endsAt'),
             'live_from' => $this->validated('liveFrom'),

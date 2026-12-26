@@ -33,7 +33,8 @@ class PrizeTermsTest extends TestCase
         return [
             'rupees off a dish' => ['₹20 off momo', [160.0, 140.0]],
             'percent off a dish' => ['10% off momo', [160.0, 144.0]],
-            'percent with paise' => ['7% off Tea', [20.0, 18.6]],
+            'percent in whole rupees' => ['7% off Tea', [20.0, 19.0]],
+            'a small percent still takes a rupee off' => ['1% off Tea', [20.0, 19.0]],
             'a combo for the winner' => ['Momo + 2× Tea for ₹150', [200.0, 150.0]],
             'something free with a dish' => ['Free Tea with Momo', [20.0, 0.0]],
             'something free' => ['Free tea', [20.0, 0.0]],

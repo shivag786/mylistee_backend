@@ -20,8 +20,9 @@ class StartGameRequest extends FormRequest
         $layers = array_keys((array) config("games.levels.{$this->route('game')}.safe", []));
 
         return [
-            // One of the ready lengths, or the shop's own start and end.
-            'hours' => ['required_without:endsAt', 'nullable', 'integer', Rule::in((array) config('games.hours'))],
+            // Every day until it is stopped, one of the ready lengths, or the shop's own start and end.
+            'always' => ['sometimes', 'boolean'],
+            'hours' => [Rule::requiredIf(! $this->boolean('always') && ! $this->filled('endsAt')), 'nullable', 'integer', Rule::in((array) config('games.hours'))],
             'startsAt' => ['nullable', 'date'],
             'endsAt' => ['nullable', 'date', 'after:now', ...($this->filled('startsAt') ? ['after:startsAt'] : [])],
             'show' => ['required', 'integer', Rule::in((array) config('games.show'))],

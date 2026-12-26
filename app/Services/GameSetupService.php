@@ -6,11 +6,13 @@ use App\Models\Business;
 use App\Models\GamePlay;
 use App\Models\GamePrize;
 use App\Models\GameRun;
+use App\Models\Offer;
 use App\Models\Product;
 use App\Models\Reward;
 use App\Models\Spin;
 use App\Models\User;
 use App\Services\WhatsApp\GameWonMessageService;
+use App\Support\Always;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -112,9 +114,9 @@ class GameSetupService
     }
 
     /**
-     * Start a game.
+     * Start a game: every day until the shop stops it, or for a set time.
      *
-     * @param  array{hours?: int|null, startsAt?: string|null, endsAt?: string|null, show: int, message?: bool, prizes: list<array<string, mixed>>}  $data  validated input
+     * @param  array{always?: bool, hours?: int|null, startsAt?: string|null, endsAt?: string|null, show: int, message?: bool, prizes: list<array<string, mixed>>}  $data  validated input
      *
      * @throws ValidationException
      */
@@ -138,12 +140,13 @@ class GameSetupService
 
         $zone = (string) config('app.timezone');
         $starts = isset($data['startsAt']) ? Carbon::parse($data['startsAt'])->setTimezone($zone)->max(now()) : now();
-        $ends = isset($data['endsAt']) ? Carbon::parse($data['endsAt'])->setTimezone($zone) : $starts->copy()->addHours((int) $data['hours']);
-        if ($ends->gt($starts->copy()->addDays((int) config('games.max_days')))) {
+        $always = (bool) ($data['always'] ?? false);
+        $ends = $always ? Carbon::parse(Always::DAY)->endOfDay() : (isset($data['endsAt']) ? Carbon::parse($data['endsAt'])->setTimezone($zone) : $starts->copy()->addHours((int) $data['hours']));
+        if (! $always && $ends->gt($starts->copy()->addDays((int) config('games.max_days')))) {
             throw ValidationException::withMessages(['endsAt' => ['A game can run for up to '.config('games.max_days').' days.']]);
         }
 
-        return DB::transaction(function () use ($business, $game, $data, $prizes, $big, $starts, $ends, $actor): GameRun {
+        return DB::transaction(function () use ($business, $game, $data, $prizes, $big, $always, $starts, $ends, $actor): GameRun {
             // One at a time for a shop: two taps must not start two runs.
             Business::query()->whereKey($business->id)->lockForUpdate()->first();
             if ($this->liveRun($business, $game) !== null) {
@@ -152,7 +155,7 @@ class GameSetupService
             $run = GameRun::create([
                 'business_id' => $business->id,
                 'game' => $game,
-                'hours' => (int) ceil($starts->diffInHours($ends)),
+                'hours' => $always ? 0 : (int) ceil($starts->diffInHours($ends)),
                 'show_prizes' => $big > 0 ? (int) $data['show'] : 1,
                 'message_winners' => (bool) ($data['message'] ?? false),
                 'starts_at' => $starts,
@@ -163,6 +166,42 @@ class GameSetupService
 
             return $run;
         });
+    }
+
+    /** What runs now loses its end: it stays, day after day, until the shop stops it. */
+    public function keepOn(Business $business, string $game): void
+    {
+        if ($game !== self::SPIN) {
+            $this->liveRun($business, $game)?->update(['ends_at' => Carbon::parse(Always::DAY)->endOfDay(), 'hours' => 0]);
+
+            return;
+        }
+        $business->offers()->live()->get()->each(fn (Offer $o) => $o->update(['ends_at' => Always::DAY, 'live_until' => null]));
+    }
+
+    /** The day of the week on which the wheel and the games rest; null = none. */
+    public function setOffDay(Business $business, ?int $day): void
+    {
+        $business->forceFill(['play_off_day' => $day])->save();
+    }
+
+    /**
+     * When customers can play here, the same for the wheel and every game: the shop's hours, without its day off.
+     *
+     * @return array{hours: array{from: string|null, to: string|null}|null, offDay: int|null, openNow: bool, opensAt: string|null, closesAt: string|null}
+     */
+    public static function times(Business $business): array
+    {
+        $opens = $business->playsFrom(now());
+        $open = ! $opens->isFuture();
+
+        return [
+            'hours' => $business->hasHours() ? ['from' => Offer::hourLabel((string) $business->opening_time), 'to' => Offer::hourLabel((string) $business->closing_time)] : null,
+            'offDay' => $business->play_off_day,
+            'openNow' => $open,
+            'opensAt' => $open ? null : $opens->toIso8601String(),
+            'closesAt' => $open ? $business->playsUntil()?->toIso8601String() : null,
+        ];
     }
 
     /** Stop a game now, also one that waits for its start. Prizes already won stay in the customers' wallets. */
@@ -186,6 +225,7 @@ class GameSetupService
             'people' => (clone $won)->distinct()->count('customer_id'),
             'won' => (clone $won)->count(),
             'used' => (clone $won)->whereNotNull('redeemed_at')->count(),
+            'times' => self::times($business),
         ];
 
         if ($game === self::SPIN) {
@@ -211,7 +251,8 @@ class GameSetupService
             'running' => $run !== null && ! $run->starts_at->isFuture(),
             'run' => $run === null ? null : $this->runPayload($run),
             'prizeCount' => $run?->prizes->count() ?? 0,
-            'endsAt' => $run?->ends_at->toIso8601String(),
+            // Null for one that runs until it is stopped.
+            'endsAt' => Always::end($run?->ends_at)?->toIso8601String(),
         ] + $counts;
     }
 
@@ -233,7 +274,7 @@ class GameSetupService
             'at' => $p->at_layer,
             'from' => GamePrize::hourLabel($p->daily_from),
             'to' => GamePrize::hourLabel($p->daily_to),
-            'perDay' => $p->daily_limit,
+            'perDay' => $p->perDay(),
             'leftToday' => $p->leftToday(),
             'items' => array_values(array_filter(array_map(fn (array $i) => isset($products[$i['product_id']])
                 ? ['productId' => $products[$i['product_id']], 'quantity' => (int) $i['quantity']] : null, $p->items))),
@@ -247,7 +288,7 @@ class GameSetupService
             'show' => $run->show_prizes,
             'message' => $run->message_winners,
             'startsAt' => $run->starts_at->toIso8601String(),
-            'endsAt' => $run->ends_at->toIso8601String(),
+            'endsAt' => Always::end($run->ends_at)?->toIso8601String(),
             'prizes' => $all->map($prize)->all(),
         ];
     }

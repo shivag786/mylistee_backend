@@ -2,6 +2,7 @@
 
 namespace App\Models\Concerns;
 
+use App\Models\Business;
 use App\Models\User;
 use App\Services\SpinnerService;
 use Illuminate\Support\Carbon;
@@ -23,16 +24,23 @@ trait WonByTheDay
         return null;
     }
 
+    /** How many can be won in a day; null = no limit, and always while daily counts are off. */
+    public function perDay(): ?int
+    {
+        return config('spin.daily_counts') ? $this->daily_limit : null;
+    }
+
     /** How many can still be won today; null = no limit. People showing the games do not count. */
     public function leftToday(): ?int
     {
-        if ($this->daily_limit === null) {
+        $perDay = $this->perDay();
+        if ($perDay === null) {
             return $this->stockLeft();
         }
         $won = $this->rewards()->where('won_at', '>=', SpinnerService::startOfToday())
             ->whereNotIn('customer_id', User::query()->select('id')->where('is_demo', true))->count();
 
-        return min(max(0, (int) $this->daily_limit - $won), $this->stockLeft() ?? PHP_INT_MAX);
+        return min(max(0, $perDay - $won), $this->stockLeft() ?? PHP_INT_MAX);
     }
 
     public function isInHours(?Carbon $at = null): bool
@@ -65,6 +73,26 @@ trait WonByTheDay
         $start = $at->copy()->setTimeFromTimeString(self::clock((string) $this->daily_from));
 
         return $start->lt($at) ? $start->addDay() : $start;
+    }
+
+    /**
+     * The first moment from now on when the shop's games can be played and one of these
+     * can be won: now itself when that is so already. Null when there is none in sight.
+     *
+     * @param  Collection<int, covariant self>  $prizes
+     */
+    public static function nextMoment(Collection $prizes, Business $business): ?Carbon
+    {
+        $at = $business->playsFrom(now());
+        for ($i = 0; $i < 10 && $prizes->isNotEmpty(); $i++) {
+            $open = $business->playsFrom($prizes->map(fn (self $p) => $p->nextFrom($at))->sort()->first());
+            if ($open->equalTo($at)) {
+                return $at;
+            }
+            $at = $open;
+        }
+
+        return null;
     }
 
     /** When today's hours are over; null = no hours. Asked only while it is in them. */

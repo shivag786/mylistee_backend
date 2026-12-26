@@ -82,6 +82,7 @@ class Business extends Model
             'personal_link_trial_used_at' => 'datetime',
             'personal_link_reminded_on' => 'date',
             'closed_until' => 'datetime',
+            'play_off_day' => 'integer',
             'orders_paused' => 'boolean',
             'table_orders_paused' => 'boolean',
             'setup_completed_at' => 'datetime',
@@ -633,6 +634,38 @@ class Business extends Model
         $start = $at->copy()->setTimeFromTimeString($open);
 
         return $start->lt($at) ? $start->addDay() : $start;
+    }
+
+    /**
+     * The first moment from `$at` on when the wheel and the games can be played: the
+     * shop is open, and it is not their day off. The hours after midnight belong to
+     * the day the shop opened on.
+     */
+    public function playsFrom(Carbon $at): Carbon
+    {
+        $at = $this->openFrom($at);
+        if (! $this->play_off_day) {
+            return $at;
+        }
+        $open = $this->normaliseTime((string) $this->opening_time);
+        $day = $at->copy()->startOfDay();
+        if ($this->hasHours() && $this->normaliseTime((string) $this->closing_time) < $open && $at->format('H:i:s') < $open) {
+            $day->subDay();
+        }
+        if ($day->dayOfWeekIso !== $this->play_off_day) {
+            return $at;
+        }
+        $next = $day->addDay();
+
+        return $this->openFrom($this->hasHours() ? $next->setTimeFromTimeString($open) : $next);
+    }
+
+    /** When playing stops next: closing time, or the midnight before the day off for a shop without hours; null = neither. Asked only while it can be played. */
+    public function playsUntil(): ?Carbon
+    {
+        $tomorrow = Carbon::tomorrow((string) config('app.business_timezone', 'Asia/Kolkata'));
+
+        return $this->closesAt() ?? ($tomorrow->dayOfWeekIso === $this->play_off_day ? $tomorrow : null);
     }
 
     /** When the shop closes next; null = no hours. Asked only while it is open. */

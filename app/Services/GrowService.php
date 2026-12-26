@@ -11,6 +11,7 @@ use App\Models\Offer;
 use App\Models\OrderItem;
 use App\Models\Promotion;
 use App\Models\User;
+use App\Support\Always;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -71,10 +72,11 @@ class GrowService
         $wheel = $this->spinner->wheel($business);
         $terms = fn (Offer $o): array => [
             // Its exact last moment, its hours of the day and how many a day.
-            'until' => $o->endMoment()->toIso8601String(),
+            // Null: every day until the shop stops it.
+            'until' => Always::end($o->endMoment())?->toIso8601String(),
             'from' => Offer::hourLabel($o->daily_from),
             'to' => Offer::hourLabel($o->daily_to),
-            'perDay' => $o->daily_limit,
+            'perDay' => $o->perDay(),
         ];
 
         return [
@@ -116,6 +118,8 @@ class GrowService
                 'openNow' => $wheel['open'],
                 'opensAt' => $wheel['opensAt']?->toIso8601String(),
                 'hours' => $business->hasHours() ? ['from' => Offer::hourLabel((string) $business->opening_time), 'to' => Offer::hourLabel((string) $business->closing_time)] : null,
+                // The hours and the day off, as for the games.
+                'times' => GameSetupService::times($business),
                 // "Better luck next time" on the wheel: off, or how often.
                 'betterLuck' => $business->spin_better_luck ?? 'off',
                 'betterLuckChoices' => ['off', ...array_keys((array) config('spin.better_luck'))],
@@ -125,7 +129,7 @@ class GrowService
                 'prizes' => $prizes->map(fn (Offer $o) => [
                     'id' => $o->uuid,
                     'title' => $o->title,
-                    'endsAt' => $o->ends_at?->toDateString(),
+                    'endsAt' => Always::end($o->ends_at)?->toDateString(),
                     'wins' => (int) ($wins[$o->id] ?? 0),
                     'leftToday' => $o->leftToday(),
                 ] + $terms($o))->all(),
@@ -134,7 +138,7 @@ class GrowService
                     'id' => $o->uuid,
                     'title' => $o->title,
                     'startsAt' => $o->starts_at->toDateString(),
-                    'endsAt' => $o->ends_at->toDateString(),
+                    'endsAt' => Always::end($o->ends_at)?->toDateString(),
                     'begins' => ($o->live_from ?? Carbon::parse($o->starts_at->toDateString(), (string) config('app.business_timezone', 'Asia/Kolkata')))->toIso8601String(),
                 ] + $terms($o))->all(),
                 // The last day's prizes not on the wheel now: one tap puts them back.
@@ -167,7 +171,7 @@ class GrowService
             ->values();
     }
 
-    /** Put the last day's prizes on the wheel for today. Returns how many. */
+    /** Put the last day's prizes on the wheel again, every day until the shop stops them. Returns how many. */
     public function spinAgain(Business $business, User $actor): int
     {
         $last = $this->lastPrizes($business);
@@ -180,7 +184,7 @@ class GrowService
             ...$o->only(['title', 'description', 'reward_value', 'daily_from', 'daily_to', 'daily_limit', 'total_quantity', 'weight', 'priority', 'premium_only', 'visibility']),
             'type' => $o->type->value,
             'starts_at' => $today,
-            'ends_at' => $today,
+            'ends_at' => Always::DAY,
         ], author: $actor)));
 
         return $last->count();

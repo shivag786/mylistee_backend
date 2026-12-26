@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Business;
 use App\Models\Offer;
 use App\Models\Product;
+use App\Support\Always;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
@@ -39,9 +40,12 @@ class PrizeTerms
             if ($normal === null) {
                 return null;
             }
-            $off = $m[2] !== '' ? $normal * (int) $m[2] / 100 : $this->number($m[1]);
+            // After a % the winner pays whole rupees, and at least a little less.
+            $pay = $m[2] !== ''
+                ? max(1.0, min(round($normal * (100 - (int) $m[2]) / 100), ceil($normal) - 1))
+                : $normal - $this->number($m[1]);
 
-            return $this->pair($normal, $normal - $off);
+            return $this->pair($normal, $pay);
         }
 
         if (preg_match('/^(.+) for ₹\s?([\d,]+)$/iu', $title, $m)) {
@@ -106,11 +110,11 @@ class PrizeTerms
 
     /**
      * When the wheel stops: the last moment with enough prizes on it.
-     * Null while it is off.
+     * Null while it is off, and when they stay till the shop stops them.
      */
     public function wheelEnds(Business $business): ?Carbon
     {
-        return $business->offers()->live()->get()->map(fn (Offer $o) => $o->endMoment())->sortDesc()->values()->get(SpinnerService::MIN_PRIZES - 1);
+        return Always::end($business->offers()->live()->get()->map(fn (Offer $o) => $o->endMoment())->sortDesc()->values()->get(SpinnerService::MIN_PRIZES - 1));
     }
 
     /** @return array{normal_price: float, pay_price: float}|null */

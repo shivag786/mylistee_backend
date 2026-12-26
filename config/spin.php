@@ -31,6 +31,9 @@ return [
     // till the next closing instead: there must be time to use it.
     'min_use_minutes' => (int) env('SPIN_MIN_USE_MINUTES', 60),
 
+    // "How many a day" for a prize. Off: a saved count is not used and not shown.
+    'daily_counts' => (bool) env('SPIN_DAILY_COUNTS', false),
+
     // "Only 3 left today" is told from this many prizes down.
     'show_left_upto' => (int) env('SPIN_SHOW_LEFT_UPTO', 25),
 

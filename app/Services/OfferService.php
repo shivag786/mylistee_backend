@@ -6,6 +6,7 @@ use App\Enums\OfferStatus;
 use App\Models\Business;
 use App\Models\Offer;
 use App\Models\User;
+use App\Support\Always;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
@@ -114,6 +115,17 @@ class OfferService
      */
     private function withDays(array $data, ?Offer $offer = null): array
     {
+        if ($data['always'] ?? false) {
+            $data['ends_at'] = Always::DAY;
+            $data['live_until'] = null;
+            if ($offer === null) {
+                $data['starts_at'] ??= SpinnerService::today()->toDateString();
+            } elseif ($offer->effectiveStatus() === 'expired') {
+                $data['starts_at'] = SpinnerService::today()->toDateString();
+                $data['live_from'] = null;
+            }
+        }
+        unset($data['always']);
         foreach (['live_from' => 'starts_at', 'live_until' => 'ends_at'] as $exact => $day) {
             if (isset($data[$exact])) {
                 $moment = Carbon::parse($data[$exact]);
@@ -133,6 +145,10 @@ class OfferService
         $start = Carbon::parse($startsAt);
         $end = Carbon::parse($endsAt);
 
+        // Every day until the shop stops it: not a longer campaign, but the shop's own wheel.
+        if (Always::is($end)) {
+            return;
+        }
         if ($end->lt($start)) {
             throw ValidationException::withMessages([
                 'endsAt' => ['The end date must be after the start date.'],

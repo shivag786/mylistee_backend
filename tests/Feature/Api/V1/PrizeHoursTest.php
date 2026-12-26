@@ -138,6 +138,7 @@ class PrizeHoursTest extends TestCase
 
     public function test_only_so_many_a_day_and_customers_see_how_many_are_left(): void
     {
+        config()->set('spin.daily_counts', true);
         $this->prize('Free tea', ['perDay' => 2])->assertCreated()->assertJsonPath('data.perDay', 2);
         $this->prize('Free momo', ['perDay' => 1])->assertCreated();
         $this->assertSame(['count' => 3, 'all' => true], $this->page('spin')['left']);
@@ -165,6 +166,59 @@ class PrizeHoursTest extends TestCase
         // One without a count: the number is no longer all there is.
         $this->prize('Free coffee')->assertCreated();
         $this->assertFalse($this->page('spin')['left']['all']);
+
+        // Switched off: saved counts are neither shown nor used.
+        config()->set('spin.daily_counts', false);
+        $this->assertNull($this->page('spin')['left']);
+        for ($i = 0; $i < 5; $i++) {
+            $this->win()->assertOk();
+        }
+        $this->assertTrue($this->page('spin')['available']);
+    }
+
+    public function test_once_on_it_runs_every_day_but_the_day_off(): void
+    {
+        $always = ['startsAt' => null, 'endsAt' => null, 'always' => true];
+        $id = $this->prize('Free tea', $always)->assertCreated()->assertJsonPath('data.endsAt', null)->assertJsonPath('data.isLive', true)->json('data.id');
+        // One with an end: one tap keeps it too. The day's end still shows on the clock.
+        $this->prize('Free momo')->assertCreated();
+        $this->assertSame('05 21:00', $this->moment($this->page('spin')['endsAt']));
+        $this->as($this->owner)->postJson('/api/v1/business/games/spin/keep')->assertOk()->assertJsonPath('data.endsAt', null);
+        $this->as($this->owner)->putJson("/api/v1/business/offers/{$id}", ['title' => 'Free chai'])->assertOk()->assertJsonPath('data.endsAt', null);
+
+        $dish = Product::factory()->create(['business_id' => $this->shop->id, 'mrp' => null, 'selling_price' => 80]);
+        $this->as($this->owner)->postJson('/api/v1/business/games/burger/start', ['always' => true, 'show' => 1, 'prizes' => [['kind' => 'product', 'price' => 50, 'items' => [['productId' => $dish->uuid]]]]])
+            ->assertOk()->assertJsonPath('data.run.endsAt', null)->assertJsonPath('data.times.closesAt', fn (string $at) => $this->moment($at) === '05 21:00');
+
+        // A year later, a Wednesday: open, then shut with the clock to the morning.
+        $this->at('12:00', '2028-01-05');
+        $this->assertTrue($this->page('spin')['available']);
+        $this->assertSame([null, '05 21:00'], [$this->page('games')[0]['nextAt'], $this->moment($this->page('games')[0]['endsAt'])]);
+        $this->at('22:00', '2028-01-05');
+        $this->assertSame(['06 09:00', '06 09:00'], [$this->moment($this->page('spin')['opensAt']), $this->moment($this->page('games')[0]['nextAt'])]);
+        $this->guest()->postJson('/api/v1/games/start', ['businessSlug' => $this->shop->slug, 'game' => 'burger'])->assertJsonValidationErrors(['game']);
+
+        // Thursday off: Friday morning, for the wheel and the games.
+        $off = fn (?int $day) => $this->as($this->owner)->postJson('/api/v1/business/games/off-day', ['day' => $day]);
+        $off(8)->assertJsonValidationErrors(['day']);
+        $off(4)->assertOk()->assertJsonPath('data.offDay', 4);
+        $this->assertSame(['07 09:00', '07 09:00'], [$this->moment($this->page('spin')['opensAt']), $this->moment($this->page('games')[0]['nextAt'])]);
+        $this->at('12:00', '2028-01-06');
+        $this->draw()->assertJsonValidationErrors(['business']);
+        // Open past midnight: Wednesday's night goes on, Thursday's does not.
+        $this->shop->refresh()->forceFill(['opening_time' => '18:00', 'closing_time' => '02:00'])->save();
+        $this->at('01:00', '2028-01-06');
+        $this->assertTrue($this->page('spin')['available']);
+        $this->at('01:00', '2028-01-07');
+        $this->assertSame('07 18:00', $this->moment($this->page('spin')['opensAt']));
+        // Without hours: from midnight to midnight.
+        $this->shop->forceFill(['opening_time' => null, 'closing_time' => null])->save();
+        $this->at('23:00', '2028-01-05');
+        $this->assertSame('06 00:00', $this->moment($this->page('spin')['endsAt']));
+        $this->at('10:00', '2028-01-06');
+        $this->assertSame('07 00:00', $this->moment($this->page('spin')['opensAt']));
+        $off(null)->assertOk()->assertJsonPath('data.openNow', true)->assertJsonPath('data.closesAt', null);
+        $this->assertNull($this->page('spin')['endsAt']);
     }
 
     public function test_the_wheel_runs_between_exact_times(): void
@@ -224,6 +278,7 @@ class PrizeHoursTest extends TestCase
 
     public function test_game_prizes_by_the_hour_with_a_count_and_exact_times(): void
     {
+        config()->set('spin.daily_counts', true);
         $dish = Product::factory()->create(['business_id' => $this->shop->id, 'name' => 'Momo', 'mrp' => null, 'selling_price' => 80]);
         $prize = fn (int $price, array $more) => $more + ['kind' => 'product', 'price' => $price, 'items' => [['productId' => $dish->uuid]]];
         $iso = fn (string $at) => Carbon::parse($at, 'Asia/Kolkata')->utc()->toIso8601String();

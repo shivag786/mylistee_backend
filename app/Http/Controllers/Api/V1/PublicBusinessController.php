@@ -142,8 +142,6 @@ class PublicBusinessController extends Controller
             'games' => $running,
             // The page opens with the game zone.
             'gameZone' => GameSetupService::zoneOpenFor($business, $hasOffers || $running !== []),
-            // Games with no prize now: shown locked.
-            'lockedGames' => $this->games->lockedFor($business),
             // What the shop front wears today; null = its everyday look.
             'festival' => Festival::today(),
         ], 'Business profile.');

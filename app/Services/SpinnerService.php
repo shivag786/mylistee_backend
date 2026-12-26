@@ -98,7 +98,7 @@ class SpinnerService
         ]);
         $result['coinsEarned'] = $coins?->amount ?? 0;
 
-        $this->notifyAfterSpin($customer, $business, $result['reward']->reward_value ?: $result['reward']->title, $result['reward']);
+        $this->notifyAfterSpin($customer, $business, $result['reward']->title, $result['reward']);
 
         return $result;
     }
@@ -189,7 +189,7 @@ class SpinnerService
         });
 
         $reward = $result['reward'];
-        $this->notifyAfterSpin($customer, $business, $reward ? ($reward->reward_value ?: $reward->title) : "{$result['coinsEarned']} coins", $reward);
+        $this->notifyAfterSpin($customer, $business, $reward ? $reward->title : "{$result['coinsEarned']} coins", $reward);
 
         return $result;
     }
@@ -288,7 +288,7 @@ class SpinnerService
             ...($this->terms->value($business, $offer) ?? []),
             'status' => RewardStatus::Active,
             'won_at' => Carbon::now(),
-            'expires_at' => $this->terms->until($business, $offer->ends_at),
+            'expires_at' => $this->terms->spinUntil($business),
         ]);
         $business->increment('total_rewards');
 

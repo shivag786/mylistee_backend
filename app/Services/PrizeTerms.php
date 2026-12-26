@@ -16,8 +16,8 @@ class PrizeTerms
 {
     /**
      * The menu price of what an offer is on and what the winner pays for it,
-     * read from the offer's words ("₹20 off momo", "Free tea with momo",
-     * "momo + tea for ₹99", "Free tea"). Null when it is not on something in
+     * read from the offer's words ("₹20 off momo", "10% off momo", "Free tea
+     * with momo", "momo + tea for ₹99", "Free tea"). Null when it is not on something in
      * the menu ("10% off next bill"): a price is never made up.
      *
      * @return array{normal_price: float, pay_price: float}|null
@@ -33,11 +33,15 @@ class PrizeTerms
             return $product?->menuPrice()[1];
         };
 
-        if (preg_match('/^₹\s?([\d,]+) off (.+)$/iu', $title, $m)) {
-            $combo = $business->combos()->get()->first(fn ($c) => $this->same($c->name, $m[2]));
-            $normal = $combo !== null ? (float) $combo->combo_price : $dish($m[2]);
+        if (preg_match('/^(?:₹\s?([\d,]+)|(\d{1,2})%) off (.+)$/iu', $title, $m)) {
+            $combo = $business->combos()->get()->first(fn ($c) => $this->same($c->name, $m[3]));
+            $normal = $combo !== null ? (float) $combo->combo_price : $dish($m[3]);
+            if ($normal === null) {
+                return null;
+            }
+            $off = $m[2] !== '' ? $normal * (int) $m[2] / 100 : $this->number($m[1]);
 
-            return $this->pair($normal, $normal === null ? null : $normal - $this->number($m[1]));
+            return $this->pair($normal, $normal - $off);
         }
 
         if (preg_match('/^(.+) for ₹\s?([\d,]+)$/iu', $title, $m)) {
@@ -68,7 +72,18 @@ class PrizeTerms
     }
 
     /**
-     * The last moment of a prize good through `$day`: when the shop closes
+     * The last moment of a prize won on the wheel now: some hours on, counted
+     * from the reopening where the shop is shut for a while.
+     */
+    public function spinUntil(Business $business): Carbon
+    {
+        $from = $business->isTemporarilyClosed() ? $business->closed_until->copy() : now();
+
+        return $from->addHours(max(1, (int) config('spin.prize_hours')));
+    }
+
+    /**
+     * The last moment of a game's prize good through `$day`: when the shop closes
      * that day, or its midnight where the shop gave no hours. Won too late to
      * use (closed, or about to), it works till the next closing.
      */

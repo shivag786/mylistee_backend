@@ -104,7 +104,7 @@ class GrowService
                 'running' => $prizes->count() >= SpinnerService::MIN_PRIZES,
                 // When the wheel stops, and till when a prize won right now works.
                 'endsAt' => $this->terms->wheelEnds($business)?->toIso8601String(),
-                'prizeUntil' => $this->terms->until($business, SpinnerService::today())->toIso8601String(),
+                'prizeUntil' => $this->terms->spinUntil($business)->toIso8601String(),
                 'prizes' => $prizes->map(fn (Offer $o) => [
                     'id' => $o->uuid,
                     'title' => $o->title,

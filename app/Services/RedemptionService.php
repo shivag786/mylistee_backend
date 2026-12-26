@@ -94,7 +94,7 @@ class RedemptionService
         });
 
         if ($reward->customer) {
-            $prize = $reward->reward_value ?: $reward->title;
+            $prize = $reward->title;
             $this->notifications->notify(
                 $reward->customer,
                 NotificationType::RewardRedeemed,

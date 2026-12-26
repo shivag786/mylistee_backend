@@ -20,8 +20,11 @@ return [
     // How long a locked box waits for its sign-in.
     'box_minutes' => (int) env('SPIN_BOX_MINUTES', 60),
 
-    // A prize won with less than this left before the shop closes works till the
-    // next closing instead: there must be time to use it.
+    // A prize won on the wheel works this many hours, from the moment it is won.
+    'prize_hours' => (int) env('SPIN_PRIZE_HOURS', 24),
+
+    // A game's prize won with less than this left before the shop closes works
+    // till the next closing instead: there must be time to use it.
     'min_use_minutes' => (int) env('SPIN_MIN_USE_MINUTES', 60),
 
     // "12 people opened a box today" is told from this many people on; with

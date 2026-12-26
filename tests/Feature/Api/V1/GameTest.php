@@ -105,26 +105,19 @@ class GameTest extends TestCase
         $this->guest()->getJson("/api/v1/businesses/{$this->shop->slug}")->assertOk()->assertJsonPath('data.games', []);
     }
 
-    public function test_the_shop_page_locks_games_without_a_prize_and_wears_the_festival(): void
+    public function test_the_shop_page_leaves_out_games_that_are_off_and_wears_the_festival(): void
     {
         $page = fn () => $this->guest()->getJson("/api/v1/businesses/{$this->shop->slug}")->assertOk();
 
         $this->travelTo('2026-12-25 12:00:00');
         $page()->assertJsonPath('data.festival', 'xmas')
-            ->assertJsonPath('data.lockedGames', [
-                ['game' => 'burger', 'name' => 'Burger Tower'],
-                ['game' => 'icecream', 'name' => 'Ice Cream Tower'],
-                ['game' => 'cake', 'name' => 'Birthday Cake'],
-            ]);
+            ->assertJsonPath('data.games', [])->assertJsonMissingPath('data.lockedGames');
 
         // The shops' midnight, not the server's: 26 Dec 18:29 UTC is still the 26th in India.
         $this->travelTo('2026-12-26 18:29:00');
         $page()->assertJsonPath('data.festival', 'xmas');
         $this->travelTo('2026-12-26 18:31:00');
         $page()->assertJsonPath('data.festival', null);
-
-        config()->set('games.shops', []);
-        $page()->assertJsonPath('data.lockedGames', []);
     }
 
     public function test_every_shop_has_the_games_but_its_page_opens_with_them_only_when_one_runs(): void

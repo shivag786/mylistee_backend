@@ -286,6 +286,18 @@ class Business extends Model
         return $this->hasMany(Spin::class);
     }
 
+    /** @return HasMany<GameRun, $this> */
+    public function gameRuns(): HasMany
+    {
+        return $this->hasMany(GameRun::class);
+    }
+
+    /** @return HasMany<GamePlay, $this> */
+    public function gamePlays(): HasMany
+    {
+        return $this->hasMany(GamePlay::class);
+    }
+
     /** @return HasMany<BusinessVisit, $this> */
     public function visits(): HasMany
     {

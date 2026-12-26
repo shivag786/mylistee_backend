@@ -22,6 +22,7 @@ use App\Http\Controllers\Api\V1\Admin\OwnerMenuLayoutController;
 use App\Http\Controllers\Api\V1\Admin\PaymentController as AdminPaymentController;
 use App\Http\Controllers\Api\V1\Admin\PayoutController;
 use App\Http\Controllers\Api\V1\Admin\PlanController as AdminPlanController;
+use App\Http\Controllers\Api\V1\Admin\PlayController as AdminPlayController;
 use App\Http\Controllers\Api\V1\Admin\ReportController;
 use App\Http\Controllers\Api\V1\Admin\RevenueController;
 use App\Http\Controllers\Api\V1\Admin\ReviewController as AdminReviewController;
@@ -788,6 +789,9 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
         ->group(function (): void {
             Route::get('dashboard', [AdminDashboardController::class, 'index'])->name('dashboard');
             Route::get('fraud', [AdminDashboardController::class, 'fraud'])->name('fraud');
+            // The wheel and the games of all shops, and who won what.
+            Route::get('plays', [AdminPlayController::class, 'index'])->name('plays.index');
+            Route::get('plays/{uuid}', [AdminPlayController::class, 'show'])->name('plays.show');
 
             // The admin's own sign-in mobile and PIN.
             Route::post('account/sign-in', [AdminAccountController::class, 'update'])

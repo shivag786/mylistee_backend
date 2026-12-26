@@ -10,8 +10,8 @@ use App\Enums\UserStatus;
 use App\Models\Business;
 use App\Models\BusinessVisit;
 use App\Models\Invoice;
-use App\Models\Order;
 use App\Models\Offer;
+use App\Models\Order;
 use App\Models\Reward;
 use App\Models\Spin;
 use App\Models\Subscription;
@@ -26,6 +26,8 @@ use Illuminate\Support\Facades\DB;
  */
 class AdminService
 {
+    public function __construct(private readonly AdminPlayService $plays) {}
+
     /**
      * Headline dashboard payload (document/phase/14 §Dashboard Widgets).
      *
@@ -68,6 +70,8 @@ class AdminService
             'recentCustomers' => $this->recentCustomers(),
             'recentBusinesses' => $this->recentBusinesses(),
             'growth' => $this->growth(30),
+            // The wheel and the games in all shops.
+            'plays' => $this->plays->totals(),
             'health' => $this->health(),
         ];
     }

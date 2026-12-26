@@ -124,6 +124,12 @@ class Reward extends Model
         return $query->where('customer_id', $customerId);
     }
 
+    /** Won on the wheel or in a game, not bought with coins. */
+    public function scopeFromPlay(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $q) => $q->whereNotNull('offer_id')->orWhereNotNull('game_prize_id'));
+    }
+
     /** Won on the wheel (`spin`) or in one of the tower games. */
     public function scopeWonIn(Builder $query, string $game): Builder
     {

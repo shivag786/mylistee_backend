@@ -24,6 +24,8 @@ class CustomerOfferResource extends JsonResource
     {
         return [
             'id' => $this->uuid,
+            // Matched with the one on the customer's phone.
+            'code' => $this->code,
             'title' => $this->title,
             // Before and now, in rupees; null when it is not on something priced.
             'normalPrice' => $this->normal_price,
@@ -32,6 +34,8 @@ class CustomerOfferResource extends JsonResource
             'customerName' => $this->customer?->name,
             'customerPhone' => self::masked($this->customer?->phone),
             'status' => $this->status === RewardStatus::Active && $this->isExpired() ? RewardStatus::Expired->value : $this->status->value,
+            // It ended, but the shop may still give it.
+            'canGiveLate' => $this->canGiveLate(),
             'wonAt' => $this->won_at?->toIso8601String(),
             'expiresAt' => $this->expires_at?->toIso8601String(),
             'takenAt' => $this->redeemed_at?->toIso8601String(),

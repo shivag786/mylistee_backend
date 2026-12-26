@@ -304,12 +304,7 @@ class GameSetupService
     /** What was won in a game at this shop. @return Builder<Reward> */
     private function won(Business $business, string $game): Builder
     {
-        return Reward::query()->where('business_id', $business->id)->when(
-            $game === self::SPIN,
-            fn (Builder $q) => $q->whereNotNull('offer_id'),
-            fn (Builder $q) => $q->whereIn('game_prize_id', GamePrize::query()->select('id')
-                ->whereIn('game_run_id', GameRun::query()->select('id')->where('business_id', $business->id)->where('game', $game))),
-        );
+        return Reward::query()->where('business_id', $business->id)->wonIn($game);
     }
 
     /** Different signed-in customers for the wheel; every finished play for a game (most play as guests). */

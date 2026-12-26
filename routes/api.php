@@ -689,6 +689,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::post('redeem', [RedemptionController::class, 'redeem'])->name('redeem');
             // Every offer customers got, ticked off when they take it.
             Route::get('customer-offers', [RedemptionController::class, 'offers'])->name('redeem.offers');
+            Route::post('customer-offers/find', [RedemptionController::class, 'find'])->middleware('throttle:30,1')->name('redeem.offers.find');
             Route::post('customer-offers/{uuid}/taken', [RedemptionController::class, 'taken'])->name('redeem.offers.taken');
             Route::get('redemptions', [RedemptionController::class, 'history'])->name('redemptions');
 

@@ -51,7 +51,7 @@ class RedemptionController extends Controller
         return ApiResponse::success(new RedemptionResource($reward), 'Reward redeemed successfully.');
     }
 
-    /** GET /business/customer-offers?tab&period&from&to&page — customers' offers, taken or not. */
+    /** GET /business/customer-offers?tab&period&game&from&to&page — customers' offers, taken or not. */
     public function offers(RewardOffersRequest $request): JsonResponse
     {
         $list = $this->redemptions->offers($this->business($request), $request->filters());
@@ -61,6 +61,14 @@ class RedemptionController extends Controller
             'offers' => CustomerOfferResource::collection($offers->items()),
             'page' => ['current' => $offers->currentPage(), 'last' => $offers->lastPage(), 'total' => $offers->total()],
         ] + $list, 'Customer offers.');
+    }
+
+    /** POST /business/customer-offers/find { code } — whose offer it is, before it is given. */
+    public function find(Request $request): JsonResponse
+    {
+        $data = $request->validate(['code' => ['required', 'string', 'max:16']]);
+
+        return ApiResponse::success(new CustomerOfferResource($this->redemptions->find($this->business($request), $data['code'])), 'Offer found.');
     }
 
     /** POST /business/customer-offers/{uuid}/taken — the customer has taken it. */

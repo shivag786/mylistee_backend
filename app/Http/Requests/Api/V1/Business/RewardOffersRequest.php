@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Api\V1\Business;
 
+use App\Services\GameSetupService;
 use App\Services\ReportHistoryService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Carbon;
@@ -24,6 +25,7 @@ class RewardOffersRequest extends FormRequest
             'period' => ['nullable', Rule::in(['today', 'yesterday', 'week', 'custom', 'open'])],
             'from' => ['required_if:period,custom', 'date_format:Y-m-d'],
             'to' => ['required_if:period,custom', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'game' => ['nullable', Rule::in(GameSetupService::keys())],
             'page' => ['nullable', 'integer', 'min:1'],
         ];
     }
@@ -51,7 +53,7 @@ class RewardOffersRequest extends FormRequest
         }];
     }
 
-    /** @return array{period: string, tab: string, page?: int, from?: string, to?: string} */
+    /** @return array{period: string, tab: string, game?: string, page?: int, from?: string, to?: string} */
     public function filters(): array
     {
         return array_filter($this->validated(), fn ($v) => $v !== null) + ['tab' => 'waiting', 'period' => 'today'];

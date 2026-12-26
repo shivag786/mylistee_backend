@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\RewardStatus;
+use App\Services\GameSetupService;
 use Database\Factories\RewardFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -31,6 +32,7 @@ class Reward extends Model
         'status',
         'won_at',
         'expires_at',
+        'reminded_at',
         'redeemed_at',
         'redeemed_by',
     ];
@@ -43,6 +45,7 @@ class Reward extends Model
             'pay_price' => 'float',
             'won_at' => 'datetime',
             'expires_at' => 'datetime',
+            'reminded_at' => 'datetime',
             'redeemed_at' => 'datetime',
         ];
     }
@@ -85,6 +88,13 @@ class Reward extends Model
         return $this->status === RewardStatus::Active && ! $this->isExpired();
     }
 
+    /** Over, but not for long: the shop may still give it. */
+    public function canGiveLate(): bool
+    {
+        return $this->status !== RewardStatus::Redeemed && $this->isExpired()
+            && $this->expires_at->copy()->addHours((int) config('customer_offers.give_after_hours'))->isFuture();
+    }
+
     /** @return BelongsTo<User, $this> */
     public function customer(): BelongsTo
     {
@@ -112,6 +122,14 @@ class Reward extends Model
     public function scopeForCustomer(Builder $query, int $customerId): Builder
     {
         return $query->where('customer_id', $customerId);
+    }
+
+    /** Won on the wheel (`spin`) or in one of the tower games. */
+    public function scopeWonIn(Builder $query, string $game): Builder
+    {
+        return $game === GameSetupService::SPIN
+            ? $query->whereNotNull('offer_id')
+            : $query->whereHas('gamePrize.run', fn (Builder $q) => $q->where('game', $game));
     }
 
     /** Can still be used right now. */

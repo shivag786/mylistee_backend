@@ -75,6 +75,7 @@ class RedemptionService
 
     /**
      * The shop ticks an offer off in its list: the customer has taken it, no PIN needed.
+     * One that has just ended can still be given; with a PIN it cannot.
      *
      * @throws ValidationException
      */
@@ -87,7 +88,7 @@ class RedemptionService
      * Customers' offers at this shop, newest first: those not taken yet (by the day they
      * were won; the ones that ran out stay in the list) or those taken (by the day they were).
      *
-     * @param  array{period: string, tab: string, page?: int, from?: string, to?: string}  $filters  validated
+     * @param  array{period: string, tab: string, game?: string, page?: int, from?: string, to?: string}  $filters  validated
      * @return array{from: string|null, to: string|null, today: string, counts: array{waiting: int, taken: int}, stillOpen: int, offers: LengthAwarePaginator<int, Reward>}
      */
     public function offers(Business $business, array $filters): array
@@ -102,13 +103,14 @@ class RedemptionService
         };
         $start = $business->businessDayWindow($from)[0];
         $end = $business->businessDayWindow($to)[1];
+        $won = fn () => $business->rewards()->when($filters['game'] ?? null, fn ($q, string $game) => $q->wonIn($game));
         // Every offer that still works, whichever day it was won.
         $open = $filters['period'] === 'open';
 
         $waiting = $open
-            ? $business->rewards()->usable()
-            : $business->rewards()->where('status', '!=', RewardStatus::Redeemed->value)->where('won_at', '>=', $start)->where('won_at', '<', $end);
-        $taken = $business->rewards()->where('status', RewardStatus::Redeemed->value)
+            ? $won()->usable()
+            : $won()->where('status', '!=', RewardStatus::Redeemed->value)->where('won_at', '>=', $start)->where('won_at', '<', $end);
+        $taken = $won()->where('status', RewardStatus::Redeemed->value)
             ->where('redeemed_at', '>=', $start)->where('redeemed_at', '<', $end);
 
         $isTaken = $filters['tab'] === 'taken';
@@ -123,10 +125,41 @@ class RedemptionService
             'today' => $today,
             'counts' => ['waiting' => $waiting->count(), 'taken' => $taken->count()],
             // Won on other days than these, and still good: easily missed.
-            'stillOpen' => $open ? 0 : $business->rewards()->usable()
+            'stillOpen' => $open ? 0 : $won()->usable()
                 ->where(fn ($q) => $q->where('won_at', '<', $start)->orWhere('won_at', '>=', $end))->count(),
             'offers' => $offers,
         ];
+    }
+
+    /**
+     * The offer behind a customer's code, to look at before it is given.
+     *
+     * @throws ValidationException
+     */
+    public function find(Business $business, string $code): Reward
+    {
+        $reward = $business->rewards()->where('code', strtoupper(trim($code)))->with(['customer:id,name,phone', 'gamePrize.run'])->first();
+        $this->check($reward, 'code', late: true);
+
+        return $reward;
+    }
+
+    /**
+     * @param  bool  $late  one that has just ended may still be given
+     *
+     * @throws ValidationException
+     */
+    private function check(?Reward $reward, string $field, bool $late): void
+    {
+        $problem = match (true) {
+            $reward === null => $field === 'code' ? 'No offer with this code at your shop. Check the code again.' : 'This offer is not from your shop.',
+            $reward->status === RewardStatus::Redeemed => 'The customer has already taken this offer.',
+            ! $reward->isRedeemable() && ! ($late && $reward->canGiveLate()) => 'This offer has expired.',
+            default => null,
+        };
+        if ($problem !== null) {
+            throw ValidationException::withMessages([$field => [$problem]]);
+        }
     }
 
     /**
@@ -140,15 +173,7 @@ class RedemptionService
             $reward = $business->rewards()->where($which)->lockForUpdate()->first();
 
             // Checked under the lock, so two taps cannot use it twice.
-            $problem = match (true) {
-                $reward === null => $field === 'code' ? 'No reward found with this code for your business.' : 'This offer is not from your shop.',
-                $reward->status === RewardStatus::Redeemed => 'The customer has already taken this offer.',
-                ! $reward->isRedeemable() => 'This offer has expired.',
-                default => null,
-            };
-            if ($problem !== null) {
-                throw ValidationException::withMessages([$field => [$problem]]);
-            }
+            $this->check($reward, $field, late: $field === 'offer');
 
             $reward->update([
                 'status' => RewardStatus::Redeemed,
@@ -164,8 +189,8 @@ class RedemptionService
             $this->notifications->notify(
                 $reward->customer,
                 NotificationType::RewardRedeemed,
-                'Reward redeemed ✅',
-                "Your reward \"{$prize}\" was redeemed at {$business->name}.",
+                'Offer claimed ✅',
+                "You have claimed “{$prize}” at {$business->name}. Thank you!",
                 ['link' => '/wallet'],
             );
 

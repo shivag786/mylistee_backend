@@ -103,9 +103,22 @@ class Reward extends Model
         return $this->belongsTo(Offer::class);
     }
 
+    /** The game prize it is, when it was won in a tower game. @return BelongsTo<GamePrize, $this> */
+    public function gamePrize(): BelongsTo
+    {
+        return $this->belongsTo(GamePrize::class);
+    }
+
     public function scopeForCustomer(Builder $query, int $customerId): Builder
     {
         return $query->where('customer_id', $customerId);
+    }
+
+    /** Can still be used right now. */
+    public function scopeUsable(Builder $query): Builder
+    {
+        return $query->where('status', RewardStatus::Active->value)
+            ->where(fn (Builder $q) => $q->whereNull('expires_at')->orWhere('expires_at', '>=', Carbon::now()));
     }
 
     /** Flip still-active-but-past-expiry rewards to Expired (lazy sweep). */

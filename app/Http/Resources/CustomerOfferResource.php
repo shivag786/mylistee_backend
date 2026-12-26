@@ -1,0 +1,62 @@
+<?php
+
+namespace App\Http\Resources;
+
+use App\Enums\RewardStatus;
+use App\Models\Reward;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+/**
+ * One customer's offer in the shop's list. The number is masked here, on the
+ * server: the shop gets its last three digits to tell two customers apart.
+ *
+ * @mixin Reward
+ */
+class CustomerOfferResource extends JsonResource
+{
+    private const DIGITS_SHOWN = 3;
+
+    private const MOBILE_LENGTH = 10;
+
+    /** @return array<string, mixed> */
+    public function toArray(Request $request): array
+    {
+        return [
+            'id' => $this->uuid,
+            'title' => $this->title,
+            // Before and now, in rupees; null when it is not on something priced.
+            'normalPrice' => $this->normal_price,
+            'payPrice' => $this->pay_price,
+            'from' => $this->wonIn(),
+            'customerName' => $this->customer?->name,
+            'customerPhone' => self::masked($this->customer?->phone),
+            'status' => $this->status === RewardStatus::Active && $this->isExpired() ? RewardStatus::Expired->value : $this->status->value,
+            'wonAt' => $this->won_at?->toIso8601String(),
+            'expiresAt' => $this->expires_at?->toIso8601String(),
+            'takenAt' => $this->redeemed_at?->toIso8601String(),
+        ];
+    }
+
+    /** What the customer got it from. */
+    private function wonIn(): ?string
+    {
+        $game = $this->gamePrize?->run?->game;
+
+        return match (true) {
+            $game !== null => config("games.levels.{$game}.name"),
+            $this->offer_id !== null => 'Spin & win',
+            $this->type === 'loyalty' => 'Loyalty coins',
+            $this->type === 'coupon' => 'Combo coupon',
+            default => null,
+        };
+    }
+
+    /** "XXXXXXX210" */
+    public static function masked(?string $phone): ?string
+    {
+        $digits = substr((string) preg_replace('/\D/', '', (string) $phone), -self::MOBILE_LENGTH);
+
+        return $digits === '' ? null : str_repeat('X', max(0, strlen($digits) - self::DIGITS_SHOWN)).substr($digits, -self::DIGITS_SHOWN);
+    }
+}

@@ -687,6 +687,9 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             // Redemption (document/phase/11 §Redemption)
             Route::post('redeem/verify', [RedemptionController::class, 'verify'])->name('redeem.verify');
             Route::post('redeem', [RedemptionController::class, 'redeem'])->name('redeem');
+            // Every offer customers got, ticked off when they take it.
+            Route::get('customer-offers', [RedemptionController::class, 'offers'])->name('redeem.offers');
+            Route::post('customer-offers/{uuid}/taken', [RedemptionController::class, 'taken'])->name('redeem.offers.taken');
             Route::get('redemptions', [RedemptionController::class, 'history'])->name('redemptions');
 
             // Reviews — owner reads & replies (Phase 1)

@@ -8,6 +8,7 @@ use App\Enums\RewardStatus;
 use App\Models\Business;
 use App\Models\Reward;
 use App\Models\User;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -21,6 +22,9 @@ use Illuminate\Validation\ValidationException;
  */
 class RedemptionService
 {
+    /** Offers on one page of the shop's list. */
+    private const PER_PAGE = 24;
+
     public function __construct(
         private readonly NotificationService $notifications,
         private readonly LoyaltyService $loyalty,
@@ -66,22 +70,84 @@ class RedemptionService
      */
     public function redeem(Business $business, string $code, User $redeemer): Reward
     {
-        $reward = DB::transaction(function () use ($business, $code, $redeemer): Reward {
-            $reward = $business->rewards()
-                ->where('code', strtoupper(trim($code)))
-                ->lockForUpdate()
-                ->first();
+        return $this->use($business, ['code' => strtoupper(trim($code))], $redeemer, 'code');
+    }
 
-            // Re-validate under the lock to prevent a double redemption race.
-            if ($reward === null) {
-                throw ValidationException::withMessages([
-                    'code' => ['No reward found with this code for your business.'],
-                ]);
-            }
-            if ($reward->status !== RewardStatus::Active || $reward->isExpired()) {
-                throw ValidationException::withMessages([
-                    'code' => ['This reward is no longer redeemable.'],
-                ]);
+    /**
+     * The shop ticks an offer off in its list: the customer has taken it, no PIN needed.
+     *
+     * @throws ValidationException
+     */
+    public function take(Business $business, string $uuid, User $redeemer): Reward
+    {
+        return $this->use($business, ['uuid' => $uuid], $redeemer, 'offer');
+    }
+
+    /**
+     * Customers' offers at this shop, newest first: those not taken yet (by the day they
+     * were won; the ones that ran out stay in the list) or those taken (by the day they were).
+     *
+     * @param  array{period: string, tab: string, page?: int, from?: string, to?: string}  $filters  validated
+     * @return array{from: string|null, to: string|null, today: string, counts: array{waiting: int, taken: int}, stillOpen: int, offers: LengthAwarePaginator<int, Reward>}
+     */
+    public function offers(Business $business, array $filters): array
+    {
+        $today = $business->businessDateOf();
+        $before = fn (int $days): string => Carbon::parse($today)->subDays($days)->toDateString();
+        [$from, $to] = match ($filters['period']) {
+            'yesterday' => [$before(1), $before(1)],
+            'week' => [$before(6), $today],
+            'custom' => [$filters['from'], $filters['to']],
+            default => [$today, $today],
+        };
+        $start = $business->businessDayWindow($from)[0];
+        $end = $business->businessDayWindow($to)[1];
+        // Every offer that still works, whichever day it was won.
+        $open = $filters['period'] === 'open';
+
+        $waiting = $open
+            ? $business->rewards()->usable()
+            : $business->rewards()->where('status', '!=', RewardStatus::Redeemed->value)->where('won_at', '>=', $start)->where('won_at', '<', $end);
+        $taken = $business->rewards()->where('status', RewardStatus::Redeemed->value)
+            ->where('redeemed_at', '>=', $start)->where('redeemed_at', '<', $end);
+
+        $isTaken = $filters['tab'] === 'taken';
+        $offers = ($isTaken ? clone $taken : clone $waiting)
+            ->with(['customer:id,name,phone', 'gamePrize:id,game_run_id', 'gamePrize.run:id,game'])
+            ->latest($isTaken ? 'redeemed_at' : 'won_at')->latest('id')
+            ->paginate(self::PER_PAGE, ['*'], 'page', max(1, (int) ($filters['page'] ?? 1)));
+
+        return [
+            'from' => $open ? null : $from,
+            'to' => $open ? null : $to,
+            'today' => $today,
+            'counts' => ['waiting' => $waiting->count(), 'taken' => $taken->count()],
+            // Won on other days than these, and still good: easily missed.
+            'stillOpen' => $open ? 0 : $business->rewards()->usable()
+                ->where(fn ($q) => $q->where('won_at', '<', $start)->orWhere('won_at', '>=', $end))->count(),
+            'offers' => $offers,
+        ];
+    }
+
+    /**
+     * @param  array<string, string>  $which
+     *
+     * @throws ValidationException
+     */
+    private function use(Business $business, array $which, User $redeemer, string $field): Reward
+    {
+        $reward = DB::transaction(function () use ($business, $which, $redeemer, $field): Reward {
+            $reward = $business->rewards()->where($which)->lockForUpdate()->first();
+
+            // Checked under the lock, so two taps cannot use it twice.
+            $problem = match (true) {
+                $reward === null => $field === 'code' ? 'No reward found with this code for your business.' : 'This offer is not from your shop.',
+                $reward->status === RewardStatus::Redeemed => 'The customer has already taken this offer.',
+                ! $reward->isRedeemable() => 'This offer has expired.',
+                default => null,
+            };
+            if ($problem !== null) {
+                throw ValidationException::withMessages([$field => [$problem]]);
             }
 
             $reward->update([

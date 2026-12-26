@@ -3,7 +3,10 @@
 namespace App\Http\Controllers\Api\V1\Business;
 
 use App\Enums\RewardStatus;
+use App\Http\Controllers\Api\V1\Business\Concerns\ResolvesBusiness;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Api\V1\Business\RewardOffersRequest;
+use App\Http\Resources\CustomerOfferResource;
 use App\Http\Resources\RedemptionResource;
 use App\Services\RedemptionService;
 use App\Support\ApiResponse;
@@ -16,6 +19,8 @@ use Illuminate\Http\Request;
  */
 class RedemptionController extends Controller
 {
+    use ResolvesBusiness;
+
     public function __construct(private readonly RedemptionService $redemptions) {}
 
     /** POST /business/redeem/verify { code } — preview a code before redeeming. */
@@ -44,6 +49,26 @@ class RedemptionController extends Controller
         $reward = $this->redemptions->redeem($business, $data['code'], $request->user());
 
         return ApiResponse::success(new RedemptionResource($reward), 'Reward redeemed successfully.');
+    }
+
+    /** GET /business/customer-offers?tab&period&from&to&page — customers' offers, taken or not. */
+    public function offers(RewardOffersRequest $request): JsonResponse
+    {
+        $list = $this->redemptions->offers($this->business($request), $request->filters());
+        $offers = $list['offers'];
+
+        return ApiResponse::success([
+            'offers' => CustomerOfferResource::collection($offers->items()),
+            'page' => ['current' => $offers->currentPage(), 'last' => $offers->lastPage(), 'total' => $offers->total()],
+        ] + $list, 'Customer offers.');
+    }
+
+    /** POST /business/customer-offers/{uuid}/taken — the customer has taken it. */
+    public function taken(Request $request, string $uuid): JsonResponse
+    {
+        $reward = $this->redemptions->take($this->business($request), $uuid, $request->user());
+
+        return ApiResponse::success(new CustomerOfferResource($reward), 'Marked as taken.');
     }
 
     /** GET /business/redemptions — recent redemptions for this business. */

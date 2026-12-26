@@ -23,7 +23,7 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * Playing the Food Tower games on a shop's page. Anyone plays, as often as
- * they like; a sign-in is needed only to take what was won. A win shows a few
+ * they like; what was won is locked until they sign in. A win then shows a few
  * of the shop's prizes and the customer takes one into their wallet: one a day
  * from each game. The same prize is not held twice before it is used, and the
  * coins that stay after a loss come once a day per game too.
@@ -116,9 +116,10 @@ class GameService
 
     /**
      * The tower stands or fell. Answers what it earned, to be taken with the
-     * same token. Asked again, it answers the same.
+     * same token. Asked again, it answers the same; a guest is told only that a
+     * prize waits, and asks again once signed in.
      *
-     * @return array{won: bool, coins: int, doneToday: bool, prizes: list<array<string, mixed>>}
+     * @return array{won: bool, layers: int, coins: int, doneToday: bool, locked: bool, prizes: list<array<string, mixed>>}
      */
     public function finish(string $token, int $layers, ?User $customer = null): array
     {
@@ -148,9 +149,12 @@ class GameService
 
             return [
                 'won' => $play->won,
+                'layers' => (int) $play->layers,
                 'coins' => $play->coins,
                 'doneToday' => $done,
-                'prizes' => $done ? [] : GamePrize::query()->whereIn('id', $ids)->get()->map(fn (GamePrize $p) => [
+                // A prize is there; which one, and its price, is seen after the sign-in.
+                'locked' => $customer === null && $ids !== [],
+                'prizes' => $done || $customer === null ? [] : GamePrize::query()->whereIn('id', $ids)->get()->map(fn (GamePrize $p) => [
                     'id' => $p->uuid,
                     'name' => $p->name,
                     'kind' => $p->kind,

@@ -324,7 +324,7 @@ class PrizeHoursTest extends TestCase
         foreach ([10, 7] as $layers) { // finishing wins it too, as there is no bigger one
             $token = $this->guest()->postJson('/api/v1/games/start', ['businessSlug' => $this->shop->slug, 'game' => 'burger'])->json('data.token');
             $this->travel(20)->seconds();
-            $end = $this->guest()->postJson('/api/v1/games/finish', ['token' => $token, 'layers' => $layers])->assertOk()->json('data');
+            $end = $this->as(User::factory()->create())->postJson('/api/v1/games/finish', ['token' => $token, 'layers' => $layers])->assertOk()->json('data');
             $this->assertSame([1, 1], [count($end['prizes']), $end['prizes'][0]['left']]);
             $tokens[] = [$token, $end['prizes'][0]['id']];
         }
@@ -342,6 +342,6 @@ class PrizeHoursTest extends TestCase
         $start(['prizes' => [$prize(60, ['at' => 5]), $prize(40, ['at' => 10])], 'hours' => 720], 'cake')->assertOk()->assertJsonPath('data.choices.layers', [5, 10]);
         $token = $this->guest()->postJson('/api/v1/games/start', ['businessSlug' => $this->shop->slug, 'game' => 'cake'])->json('data.token');
         $this->travel(60)->seconds();
-        $this->guest()->postJson('/api/v1/games/finish', ['token' => $token, 'layers' => 11])->assertJsonPath('data.prizes.0.price', 40)->assertJsonCount(1, 'data.prizes');
+        $this->as(User::factory()->create())->postJson('/api/v1/games/finish', ['token' => $token, 'layers' => 11])->assertJsonPath('data.prizes.0.price', 40)->assertJsonCount(1, 'data.prizes');
     }
 }

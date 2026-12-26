@@ -84,6 +84,12 @@ class GameTest extends TestCase
         return [$token, $on->postJson('/api/v1/games/finish', ['token' => $token, 'layers' => $layers])->assertOk()->json('data')];
     }
 
+    /** What a guest's play won, seen after signing in. */
+    private function unlock(string $token, ?User $as = null): array
+    {
+        return $this->as($as ?? User::factory()->create())->postJson('/api/v1/games/finish', ['token' => $token, 'layers' => 0])->assertOk()->json('data');
+    }
+
     private function claim(User $user, string $token, ?string $prize = null)
     {
         return $this->as($user)->postJson('/api/v1/games/claim', ['token' => $token, 'prizeId' => $prize]);
@@ -159,7 +165,10 @@ class GameTest extends TestCase
 
         $customer = User::factory()->create();
         [$token, $end] = $this->play(6);
-        $this->assertFalse($end['won']);
+        // A guest learns that a prize waits, not which one.
+        $this->assertSame([false, 6, true, []], [$end['won'], $end['layers'], $end['locked'], $end['prizes']]);
+        $end = $this->unlock($token, $customer);
+        $this->assertSame([false, 6, false], [$end['won'], $end['layers'], $end['locked']]);
         $this->assertCount(1, $end['prizes']);
         $this->assertEquals(72, $end['prizes'][0]['price']);
         $this->claim($customer, $token, $end['prizes'][0]['id'])->assertOk()->assertJsonPath('data.reward.title', 'Cold coffee for ₹72');
@@ -171,7 +180,8 @@ class GameTest extends TestCase
         // The next day: the same one is not held twice; finishing wins the big ones only.
         $this->as($this->owner)->postJson('/api/v1/business/games/burger/stop')->assertOk()->assertJsonPath('data.last.prizes.2.won', 1);
         $this->begin(extra: ['hours' => 168] + $with(['at' => 5] + $small))->assertOk();
-        [$token, $end] = $this->play(5);
+        [$token] = $this->play(5);
+        $end = $this->unlock($token);
         $this->claim($customer, $token, $end['prizes'][0]['id'])->assertJsonValidationErrors(['prizeId']);
         $this->travel(1)->days();
         [$token, $end] = $this->play(5, $customer);
@@ -265,10 +275,12 @@ class GameTest extends TestCase
     {
         $this->begin()->assertOk();
         [$token, $won] = $this->play(10);
+        $this->assertTrue($won['won'] && $won['locked']);
+        $won = $this->unlock($token);
         $this->assertTrue($won['won']);
         $this->assertCount(2, $won['prizes']);
         $coffee = collect($won['prizes'])->firstWhere('name', 'Cold coffee');
-        $this->postJson('/api/v1/games/claim', ['token' => $token, 'prizeId' => $coffee['id']])->assertUnauthorized();
+        $this->guest()->postJson('/api/v1/games/claim', ['token' => $token, 'prizeId' => $coffee['id']])->assertUnauthorized();
 
         $customer = User::factory()->create(['name' => 'Priya']);
         $this->claim($customer, $token, (string) Str::uuid())->assertJsonValidationErrors(['prizeId']);
@@ -352,7 +364,8 @@ class GameTest extends TestCase
     {
         $this->begin()->assertOk();
         $this->burger->update(['in_stock' => false]);
-        [, $won] = $this->play(10);
+        [$token] = $this->play(10);
+        $won = $this->unlock($token);
         $this->assertSame(['Cold coffee'], array_column($won['prizes'], 'name'));
         $this->coffee->update(['in_stock' => false]);
         $this->guest()->getJson("/api/v1/businesses/{$this->shop->slug}")->assertJsonPath('data.games', []);

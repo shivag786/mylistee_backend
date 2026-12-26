@@ -154,7 +154,6 @@ class PaymentSettingsAndLoginTest extends TestCase
         $user = User::where('phone', '9876543210')->firstOrFail();
         // Hashed, and not kept in plain text the way owner PINs are.
         $this->assertTrue(Hash::check('4816', $user->pin));
-        $this->assertNull($user->pin_plain);
 
         $this->app['auth']->forgetGuards();
         $this->postJson('/api/v1/auth/pin-login', ['identifier' => '9876543210', 'pin' => '4816'])

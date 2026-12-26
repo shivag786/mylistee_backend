@@ -2,7 +2,9 @@
 
 namespace App\Http\Resources\Admin;
 
+use App\Enums\BusinessStatus;
 use App\Models\Business;
+use App\Services\QrService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Storage;
@@ -22,12 +24,11 @@ class AdminBusinessResource extends JsonResource
             'name' => $this->name,
             'slug' => $this->slug,
             // What the shop's permanent QR opens (same as the owner's QR page).
-            'qrUrl' => app(\App\Services\QrService::class)->profileUrl((string) $this->slug),
+            'qrUrl' => app(QrService::class)->profileUrl((string) $this->slug),
             'ownerName' => $this->owner?->name,
             'ownerEmail' => $this->owner?->email,
-            // Login credentials for the owner (demo — pin_plain is plaintext).
+            // What the owner signs in with. Their PIN is never readable; an admin can only reset it.
             'ownerMobile' => $this->owner?->phone,
-            'ownerPin' => $this->owner?->pin_plain,
             'category' => $this->category?->name,
             'categoryId' => $this->category?->uuid,
             // Editable business details (for the admin edit form).
@@ -48,7 +49,7 @@ class AdminBusinessResource extends JsonResource
             'closingTime' => $this->closing_time ? substr((string) $this->closing_time, 0, 5) : null,
             'logoUrl' => $this->logo_path ? Storage::disk('public')->url($this->logo_path) : null,
             'coverUrl' => $this->cover_path ? Storage::disk('public')->url($this->cover_path) : null,
-            'status' => $this->status instanceof \App\Enums\BusinessStatus ? $this->status->value : $this->status,
+            'status' => $this->status instanceof BusinessStatus ? $this->status->value : $this->status,
             'verified' => (bool) $this->verified,
             'featured' => (bool) $this->featured,
             // The owner's own switches, for the admin to see.

@@ -2,7 +2,6 @@
 
 namespace App\Services\WhatsApp;
 
-use App\Enums\UserRole;
 use App\Models\User;
 use App\Support\Phone;
 use App\Support\SecureCache;
@@ -86,10 +85,7 @@ class WhatsAppOtpService
         }
 
         SecureCache::store()->forget($key);
-        $user->forceFill([
-            'pin' => $pin,
-            'pin_plain' => $user->role === UserRole::BusinessOwner ? $pin : null,
-        ])->save();
+        $user->forceFill(['pin' => $pin])->save();
         // Lift any sign-in lockout the forgotten PIN caused, and sign out other devices.
         RateLimiter::clear('pin-login:'.mb_strtolower((string) $user->phone));
         $user->tokens()->delete();

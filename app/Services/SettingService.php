@@ -3,7 +3,10 @@
 namespace App\Services;
 
 use App\Models\Setting;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Platform settings (document/phase/14 §Platform Settings). A known set of keys
@@ -216,9 +219,15 @@ class SettingService
      * so the admin form can show "a secret is saved" without the API ever
      * returning it, and saving an unrelated field cannot wipe it.
      *
+     * They are also encrypted in the table (with APP_KEY), so a copy of the
+     * database alone does not hand over the payment gateway.
+     *
      * @var list<string>
      */
     private const SECRETS = ['razorpayKeySecret', 'razorpayWebhookSecret', 'gmailAppPassword', 'openaiApiKey', 'geminiApiKey'];
+
+    /** Marks a stored secret as encrypted; one saved before encryption has no mark. */
+    private const ENCRYPTED = 'enc:';
 
     /**
      * All settings merged over their defaults.
@@ -232,7 +241,7 @@ class SettingService
         $out = [];
         foreach (self::DEFAULTS as $key => $default) {
             $row = $stored->get($key);
-            $out[$key] = is_array($row) ? Arr::get($row, 'value', $default) : $default;
+            $out[$key] = $this->open($key, is_array($row) ? Arr::get($row, 'value', $default) : $default);
         }
 
         return $out;
@@ -302,7 +311,33 @@ class SettingService
     {
         $row = Setting::query()->where('key', $key)->value('value');
 
-        return is_array($row) ? Arr::get($row, 'value', $default) : ($default ?? (self::DEFAULTS[$key] ?? null));
+        return is_array($row)
+            ? $this->open($key, Arr::get($row, 'value', $default))
+            : ($default ?? (self::DEFAULTS[$key] ?? null));
+    }
+
+    /** A stored value as the server uses it: secrets decrypted, the rest as is. */
+    private function open(string $key, mixed $value): mixed
+    {
+        if (! in_array($key, self::SECRETS, true) || ! is_string($value) || ! str_starts_with($value, self::ENCRYPTED)) {
+            return $value;
+        }
+
+        try {
+            return Crypt::decryptString(substr($value, strlen(self::ENCRYPTED)));
+        } catch (DecryptException) {
+            // APP_KEY changed. Read as "not set" (payments off, or .env's key)
+            // rather than sending scrambled text to the gateway.
+            Log::critical("Setting {$key} cannot be decrypted. Was APP_KEY changed? Save it again in Admin > Settings.");
+
+            return '';
+        }
+    }
+
+    /** A value as it is stored: secrets encrypted, the rest as is. */
+    private function seal(string $key, mixed $value): mixed
+    {
+        return in_array($key, self::SECRETS, true) ? self::ENCRYPTED.Crypt::encryptString((string) $value) : $value;
     }
 
     /**
@@ -337,7 +372,7 @@ class SettingService
             }
             Setting::updateOrCreate(
                 ['key' => $key],
-                ['value' => ['value' => $value], 'group' => 'general'],
+                ['value' => ['value' => $this->seal($key, $value)], 'group' => 'general'],
             );
         }
 

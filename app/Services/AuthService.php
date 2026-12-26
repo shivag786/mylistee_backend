@@ -6,9 +6,11 @@ use App\Enums\CoinSource;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\User;
+use App\Rules\StrongPin;
 use App\Support\Phone;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -126,9 +128,6 @@ class AuthService
      * be used to brute-force it. Existing tokens are left alone — the caller
      * stays signed in on this device.
      *
-     * `pin_plain` is kept in step with the hash because the admin panel reads it
-     * (demo only — see registerOwner).
-     *
      * @throws ValidationException when the current PIN is wrong or locked out
      */
     public function changePin(User $user, string $currentPin, string $newPin): void
@@ -157,13 +156,28 @@ class AuthService
 
         RateLimiter::clear($key);
 
-        $user->forceFill([
-            'pin' => $newPin,
-            // Only an owner's PIN is kept readable, so an admin can read it back
-            // to them. A customer's never is -- changing it must not start doing
-            // what signing up deliberately does not.
-            'pin_plain' => $user->role === UserRole::BusinessOwner ? $newPin : null,
-        ])->save();
+        $user->forceFill(['pin' => $newPin])->save();
+    }
+
+    /**
+     * A new random PIN for someone locked out, set by an admin who has checked
+     * it is really them. The PIN is only ever in the return value: the server
+     * keeps the hash. Every session is signed out, so whoever held the account
+     * before the reset loses it.
+     */
+    public function resetPin(User $user): string
+    {
+        do {
+            $pin = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+        } while (Validator::make(['pin' => $pin], ['pin' => [new StrongPin]])->fails());
+
+        $user->forceFill(['pin' => $pin])->save();
+        $user->tokens()->delete();
+
+        // Lift any lockout their failed guesses left, so the new PIN works now.
+        RateLimiter::clear('pin-login:'.mb_strtolower(trim((string) $user->phone)));
+
+        return $pin;
     }
 
     private const PIN_MAX_ATTEMPTS = 5;
@@ -185,7 +199,7 @@ class AuthService
     /**
      * Public business-owner sign-up (mobile + PIN). Creates an active owner
      * account and signs them in, so they can go straight to registering their
-     * business. `pin_plain` is stored for the admin panel (demo only).
+     * business.
      *
      * @return array{user: User, token: string}
      */
@@ -193,9 +207,6 @@ class AuthService
      * Customer sign-up with mobile + PIN, for when an admin has turned mobile
      * login on. There is no OTP: the PIN is what stops someone who merely knows
      * a number from walking into that account, its wallet and its orders.
-     *
-     * Unlike registerOwner, the PIN is not kept in plain text -- an admin has
-     * no reason to read a customer's PIN back.
      *
      * @return array{user: User, token: string}
      */
@@ -219,7 +230,6 @@ class AuthService
             'name' => $name,
             'phone' => $phone,
             'pin' => $pin,
-            'pin_plain' => $pin,
             'role' => UserRole::BusinessOwner,
             'status' => UserStatus::Active,
             'provider' => 'pin',
@@ -358,7 +368,6 @@ class AuthService
                 throw ValidationException::withMessages(['newPin' => ['Your new PIN must be different from the current one.']]);
             }
             $changes['pin'] = $newPin;
-            $changes['pin_plain'] = $user->role === UserRole::BusinessOwner ? $newPin : null;
         }
         if ($changes === []) {
             throw ValidationException::withMessages(['mobile' => ['Nothing to change.']]);

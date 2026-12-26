@@ -38,7 +38,6 @@ class User extends Authenticatable
         'gender',
         'anniversary',
         'pin',
-        'pin_plain',
         'role',
         'status',
         'provider',
@@ -53,7 +52,6 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'pin',
-        'pin_plain',
         'remember_token',
         'firebase_uid',
     ];

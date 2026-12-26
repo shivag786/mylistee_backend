@@ -54,6 +54,24 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Idle Days
+    |--------------------------------------------------------------------------
+    |
+    | A sign-in nobody has used for this many days stops working, by role. It
+    | counts from the last use, so a shop's till that is open every day is never
+    | signed out in the middle of work. 0 = never.
+    |
+    */
+
+    'idle_days' => [
+        'customer' => (int) env('SESSION_IDLE_DAYS_CUSTOMER', 90),
+        'business_owner' => (int) env('SESSION_IDLE_DAYS_OWNER', 30),
+        'staff' => (int) env('SESSION_IDLE_DAYS_STAFF', 30),
+        'admin' => (int) env('SESSION_IDLE_DAYS_ADMIN', 7),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Token Prefix
     |--------------------------------------------------------------------------
     |

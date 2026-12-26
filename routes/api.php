@@ -806,6 +806,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::patch('businesses/{uuid}/status', [AdminBusinessController::class, 'updateStatus'])->name('businesses.status');
             Route::patch('businesses/{uuid}/verify', [AdminBusinessController::class, 'verify'])->name('businesses.verify');
             Route::patch('businesses/{uuid}/feature', [AdminBusinessController::class, 'feature'])->name('businesses.feature');
+            Route::post('businesses/{uuid}/reset-owner-pin', [AdminBusinessController::class, 'resetOwnerPin'])->middleware('throttle:10,1')->name('businesses.reset-owner-pin');
             Route::post('businesses/{uuid}/welcome', [AdminBusinessController::class, 'sendWelcome'])->middleware('throttle:20,1')->name('businesses.welcome');
 
             // Master category management (Phase 7.1)

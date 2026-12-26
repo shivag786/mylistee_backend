@@ -102,7 +102,6 @@ class PinLoginTest extends TestCase
         $this->assertDatabaseHas('users', [
             'phone' => '9123456780',
             'role' => 'business_owner',
-            'pin_plain' => '4816',
         ]);
 
         // The new owner can immediately sign in with those credentials.

@@ -187,7 +187,7 @@ class LoginOtpService
             return DB::transaction(fn () => $this->auth->registerCustomer(trim((string) $name), $phone, $pin));
         }
 
-        $user->forceFill(['pin' => $pin, 'pin_plain' => null])->save();
+        $user->forceFill(['pin' => $pin])->save();
         if ($user->name === null || trim((string) $user->name) === '') {
             $user->forceFill(['name' => trim((string) $name)])->save();
         }

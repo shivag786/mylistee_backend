@@ -122,7 +122,6 @@ class LoginOtpTest extends TestCase
 
         $user = User::where('phone', '9876543210')->firstOrFail();
         $this->assertSame(UserRole::Customer, $user->role);
-        $this->assertNull($user->pin_plain);
 
         // Both ways in afterwards: PIN, or a code.
         $this->postJson('/api/v1/auth/pin-login', ['country' => 'IN', 'identifier' => '+91 98765 43210', 'pin' => '7391'])->assertOk();

@@ -8,7 +8,10 @@ use App\Models\User;
 use App\Services\SettingService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Routing\Middleware\ThrottleRequests;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 /**
@@ -34,7 +37,7 @@ class CustomerPinSafetyTest extends TestCase
         return $this->withToken($user->createToken('api')->plainTextToken);
     }
 
-    private function signUp(string $pin, string $mobile = '9876543210'): \Illuminate\Testing\TestResponse
+    private function signUp(string $pin, string $mobile = '9876543210'): TestResponse
     {
         return $this->postJson('/api/v1/auth/register-customer', [
             'name' => 'Asha',
@@ -77,26 +80,25 @@ class CustomerPinSafetyTest extends TestCase
 
     public function test_changing_a_customers_pin_never_stores_it_readable(): void
     {
-        // The change-PIN path stored every user's PIN in plain text for the
-        // admin to read -- right for owners, wrong for customers.
         $this->signUp('4816')->assertCreated();
         $user = User::where('phone', '9876543210')->firstOrFail();
 
         $this->as($user)->postJson('/api/v1/auth/change-pin', ['currentPin' => '4816', 'newPin' => '7391'])
             ->assertOk();
 
-        $this->assertNull($user->fresh()->pin_plain);
         $this->assertTrue(Hash::check('7391', $user->fresh()->pin));
     }
 
-    public function test_an_owners_changed_pin_stays_readable_for_the_admin(): void
+    public function test_an_owners_pin_is_only_kept_as_a_hash(): void
     {
         $owner = User::factory()->businessOwner()->create(['phone' => '9000000055', 'pin' => '4816']);
 
         $this->as($owner)->postJson('/api/v1/auth/change-pin', ['currentPin' => '4816', 'newPin' => '7391'])
             ->assertOk();
 
-        $this->assertSame('7391', $owner->fresh()->pin_plain);
+        $this->assertTrue(Hash::check('7391', $owner->fresh()->pin));
+        $this->assertFalse(Schema::hasColumn('users', 'pin_plain'));
+        $this->assertStringNotContainsString('7391', json_encode(DB::table('users')->find($owner->id)));
     }
 
     // -------------------------------------------------------- spraying
@@ -170,7 +172,7 @@ class CustomerPinSafetyTest extends TestCase
         $pin = $this->as($this->admin())->postJson("/api/v1/admin/customers/{$customer->uuid}/reset-pin")
             ->json('data.pin');
 
-        $this->assertNull($customer->fresh()->pin_plain);
+        $this->assertStringNotContainsString($pin, json_encode(DB::table('users')->find($customer->id)->pin));
 
         $log = AuditLog::where('action', 'customer.pin_reset')->firstOrFail();
         $this->assertStringNotContainsString($pin, json_encode($log->toArray()));

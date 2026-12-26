@@ -116,7 +116,7 @@ class AuthController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'mobile' => ['required', 'string', 'digits:10', 'unique:users,phone'],
-            'pin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/', new StrongPin],
+            'pin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/'],
         ], [
             'mobile.digits' => 'Enter a valid 10-digit mobile number.',
             'mobile.unique' => 'An account with this mobile number already exists. Please sign in.',
@@ -153,7 +153,7 @@ class AuthController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'mobile' => ['required', 'string', 'digits:10', 'unique:users,phone'],
-            'pin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/', new StrongPin],
+            'pin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/'],
         ], [
             'mobile.digits' => 'Enter a valid 10-digit mobile number.',
             'mobile.unique' => 'An account with this mobile number already exists. Please sign in.',
@@ -197,7 +197,8 @@ class AuthController extends Controller
     {
         $validated = $request->validate([
             'currentPin' => ['required', 'string', 'max:32'],
-            'newPin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/', new StrongPin],
+            // Any digits will do for a customer or a shop; an admin's PIN opens the whole site.
+            'newPin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/', ...($request->user()->hasRole(UserRole::Admin) ? [new StrongPin] : [])],
         ], [
             'newPin.regex' => 'Your PIN must be digits only.',
         ]);

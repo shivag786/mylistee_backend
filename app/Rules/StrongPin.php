@@ -6,14 +6,14 @@ use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
 
 /**
- * Refuses the PINs an attacker tries first.
+ * Refuses the PINs an attacker tries first. For Listee's own admins and the PINs
+ * Listee makes itself; customers, shops and staff choose any digits they like
+ * (owner's decision, 26 Dec 2026), and wrong tries still lock.
  *
  * Sign-in locks a single number after five wrong PINs -- which does nothing
  * against the attack that matters here. Trying one common PIN, say 1234, once
  * against thousands of different numbers never trips any number's lockout, and
- * a large share of people choose one of a handful of PINs. With no OTP behind
- * it, the PIN is the whole of an account's protection, so the handful is simply
- * not allowed.
+ * a large share of people choose one of a handful of PINs.
  *
  * Checked only when a PIN is chosen. Existing PINs keep working.
  */

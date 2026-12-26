@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\UserResource;
-use App\Rules\StrongPin;
 use App\Services\Auth\LoginOtpService;
 use App\Support\ApiResponse;
 use App\Support\Phone;
@@ -57,7 +56,7 @@ class LoginOtpController extends Controller
         $data = $request->validate([
             'ticket' => ['required', 'string', 'size:48', 'alpha_num'],
             'name' => ['nullable', 'string', 'max:120'],
-            'pin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/', new StrongPin],
+            'pin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/'],
         ], ['pin.regex' => 'Your PIN must be digits only.']);
 
         $session = $this->otp->complete($data['ticket'], $data['name'] ?? null, $data['pin']);

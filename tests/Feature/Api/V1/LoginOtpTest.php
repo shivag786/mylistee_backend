@@ -112,7 +112,7 @@ class LoginOtpTest extends TestCase
         // The code works once.
         $this->postJson('/api/v1/auth/otp/verify', ['mobile' => '9876543210', 'code' => $code])->assertStatus(422);
 
-        $this->postJson('/api/v1/auth/otp/complete', ['ticket' => $ticket, 'name' => 'Asha', 'pin' => '1234'])->assertStatus(422); // weak PIN
+        $this->postJson('/api/v1/auth/otp/complete', ['ticket' => $ticket, 'name' => 'Asha', 'pin' => '123'])->assertStatus(422); // too short
         $this->postJson('/api/v1/auth/otp/complete', ['ticket' => $ticket, 'name' => 'Asha', 'pin' => '7391'])
             ->assertOk()
             ->assertJsonPath('data.user.name', 'Asha')

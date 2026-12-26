@@ -16,8 +16,8 @@ use Tests\TestCase;
 
 /**
  * With no OTP, a PIN is all that guards a customer's account. These cover the
- * three things that keep that from being thin: the obvious PINs are refused,
- * guessing one PIN across many numbers is capped, and a customer locked out has
+ * things that keep that from being thin: easy PINs are the customer's own
+ * choice but refused for an admin, guessing one PIN across many numbers is capped, and a customer locked out has
  * a way back in that does not leave their PIN lying around.
  */
 class CustomerPinSafetyTest extends TestCase
@@ -48,17 +48,20 @@ class CustomerPinSafetyTest extends TestCase
 
     // --------------------------------------------------------- weak PINs
 
-    public function test_the_pins_an_attacker_tries_first_are_refused(): void
+    public function test_a_customer_or_a_shop_may_choose_any_pin(): void
     {
         // Sign-up is throttled to five a minute; this checks the PIN rule, so
         // the request-rate limit is out of the way.
         $this->withoutMiddleware(ThrottleRequests::class);
 
-        foreach (['1234', '4321', '0000', '1111', '123456', '987654', '1212', '2580'] as $pin) {
-            $this->signUp($pin)->assertUnprocessable()->assertJsonValidationErrors('pin');
+        foreach (['1234', '0000', '987654', '2580'] as $i => $pin) {
+            $this->signUp($pin, "987654321{$i}")->assertCreated();
         }
-
-        $this->assertDatabaseCount('users', 0);
+        $this->postJson('/api/v1/auth/register-owner', ['name' => 'Ravi', 'mobile' => '9876543219', 'pin' => '1111'])->assertCreated();
+        // Still digits, 4 to 8 of them.
+        foreach (['123', '12ab', '123456789'] as $pin) {
+            $this->signUp($pin, '9876543218')->assertJsonValidationErrors('pin');
+        }
     }
 
     public function test_an_ordinary_pin_is_accepted(): void
@@ -66,13 +69,16 @@ class CustomerPinSafetyTest extends TestCase
         $this->signUp('4816')->assertCreated();
     }
 
-    public function test_a_weak_pin_cannot_be_chosen_by_changing_it_either(): void
+    public function test_an_easy_pin_can_be_chosen_by_changing_it_but_not_by_an_admin(): void
     {
         $this->signUp('4816')->assertCreated();
         $user = User::where('phone', '9876543210')->firstOrFail();
 
         $this->as($user)->postJson('/api/v1/auth/change-pin', ['currentPin' => '4816', 'newPin' => '1234'])
-            ->assertUnprocessable()
+            ->assertOk();
+
+        $admin = User::factory()->create(['role' => UserRole::Admin, 'phone' => '9000000066', 'pin' => '4816']);
+        $this->as($admin)->postJson('/api/v1/auth/change-pin', ['currentPin' => '4816', 'newPin' => '1234'])
             ->assertJsonValidationErrors('newPin');
     }
 

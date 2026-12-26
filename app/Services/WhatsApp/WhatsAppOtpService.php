@@ -2,11 +2,14 @@
 
 namespace App\Services\WhatsApp;
 
+use App\Enums\UserRole;
 use App\Models\User;
+use App\Rules\StrongPin;
 use App\Support\Phone;
 use App\Support\SecureCache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -82,6 +85,10 @@ class WhatsAppOtpService
         $user = $this->findUser($phone);
         if ($user === null) {
             throw $wrong;
+        }
+        // An admin's PIN opens the whole site, so an easy one is refused; anyone else picks what they like.
+        if ($user->hasRole(UserRole::Admin)) {
+            Validator::make(['pin' => $pin], ['pin' => [new StrongPin]])->validate();
         }
 
         SecureCache::store()->forget($key);

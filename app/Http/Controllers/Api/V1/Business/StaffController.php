@@ -5,7 +5,6 @@ namespace App\Http\Controllers\Api\V1\Business;
 use App\Http\Controllers\Api\V1\Business\Concerns\ResolvesBusiness;
 use App\Http\Controllers\Controller;
 use App\Models\BusinessStaff;
-use App\Rules\StrongPin;
 use App\Services\StaffService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -104,7 +103,7 @@ class StaffController extends Controller
         return [
             'name' => [$req, 'string', 'max:80'],
             'phone' => [$req, 'string', 'regex:/^(\+?91)?[6-9]\d{9}$/'],
-            'pin' => [$creating ? 'required' : 'nullable', 'string', 'min:4', 'max:6', 'regex:/^[0-9]+$/', new StrongPin],
+            'pin' => [$creating ? 'required' : 'nullable', 'string', 'min:4', 'max:6', 'regex:/^[0-9]+$/'],
             'role' => [$creating ? 'required' : 'sometimes', Rule::in(array_keys(StaffService::roles()))],
             'permissions' => ['sometimes', 'array'],
             'permissions.*' => ['string', Rule::in(array_keys(StaffService::permissionList()))],

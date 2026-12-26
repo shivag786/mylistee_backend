@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
-use App\Rules\StrongPin;
 use App\Services\WhatsApp\WhatsAppOtpService;
 use App\Support\ApiResponse;
 use App\Support\Phone;
@@ -37,7 +36,7 @@ class PinResetController extends Controller
             'mobile' => ['required', 'string', 'max:20'],
             'country' => ['nullable', 'string', Phone::countryRule()],
             'code' => ['required', 'string', 'digits:6'],
-            'pin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/', new StrongPin],
+            'pin' => ['required', 'string', 'min:4', 'max:8', 'regex:/^[0-9]+$/'],
         ], [
             'code.digits' => 'Enter the 6-digit code from WhatsApp.',
             'pin.regex' => 'Your PIN must be digits only.',

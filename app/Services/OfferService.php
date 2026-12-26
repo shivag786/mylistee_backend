@@ -188,7 +188,7 @@ class OfferService
             $planName = $plan?->name ?? 'Free';
             throw ValidationException::withMessages([
                 'status' => [
-                    "Your {$planName} plan allows up to {$limit} active offers. Archive one or upgrade to add more.",
+                    "Your {$planName} plan allows {$limit} offers and prizes at a time. Stop one, or take a bigger plan, to add more.",
                 ],
             ]);
         }

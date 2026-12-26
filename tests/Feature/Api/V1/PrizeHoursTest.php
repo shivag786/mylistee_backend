@@ -221,6 +221,24 @@ class PrizeHoursTest extends TestCase
         $this->assertNull($this->page('spin')['endsAt']);
     }
 
+    /** As the panel sends it: a form, not JSON. */
+    public function test_a_prize_is_made_and_changed_from_a_form(): void
+    {
+        foreach (['true', '1'] as $i => $yes) {
+            $id = $this->as($this->owner)->post('/api/v1/business/offers', ['title' => "Free tea {$i}", 'type' => 'free_item', 'always' => $yes, 'dailyFrom' => '', 'dailyTo' => ''], ['Accept' => 'application/json'])
+                ->assertCreated()->assertJsonPath('data.endsAt', null)->json('data.id');
+            $this->as($this->owner)->post("/api/v1/business/offers/{$id}", ['_method' => 'PUT', 'title' => "Free chai {$i}", 'always' => $yes], ['Accept' => 'application/json'])
+                ->assertOk()->assertJsonPath('data.title', "Free chai {$i}");
+        }
+    }
+
+    public function test_a_refusal_says_what_is_wrong_in_plain_words(): void
+    {
+        $this->prize('')->assertUnprocessable()->assertJsonPath('message', 'Please fill in the name.');
+        $this->prize('Free tea', ['dailyFrom' => '16:00'])->assertUnprocessable()->assertJsonPath('message', 'Please fill in the "to" time too.');
+        $this->as($this->owner)->postJson('/api/v1/business/games/off-day', ['day' => 9])->assertUnprocessable()->assertJsonPath('message', 'The day off must be from 1 to 7.');
+    }
+
     public function test_the_wheel_runs_between_exact_times(): void
     {
         $iso = fn (string $at) => Carbon::parse($at, 'Asia/Kolkata')->utc()->toIso8601String();

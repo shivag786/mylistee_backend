@@ -54,7 +54,7 @@ class PlaysTest extends TestCase
     {
         $this->asAdmin()->getJson('/api/v1/admin/plays')->assertOk()
             ->assertJsonCount(2, 'data.shops')
-            ->assertJsonPath('data.shops.0', ['id' => $this->on->uuid, 'name' => 'Chai Point', 'city' => $this->on->city, 'on' => true, 'plays' => 1, 'won' => 1])
+            ->assertJsonPath('data.shops.0', ['id' => $this->on->uuid, 'name' => 'Chai Point', 'city' => $this->on->city, 'on' => true, 'plays' => 1, 'won' => 1, 'taken' => 0])
             ->assertJsonPath('data.shops.1.on', false)
             ->assertJsonPath('data.totals', ['shops' => 2, 'shopsOn' => 1, 'plays' => 1, 'playsToday' => 1, 'won' => 2, 'taken' => 1]);
     }
@@ -84,6 +84,44 @@ class PlaysTest extends TestCase
         $this->getJson("{$url}?game=spin")->assertJsonCount(0, 'data.winners');
         $this->getJson("{$url}?result=waiting")->assertJsonCount(0, 'data.winners')->assertJsonPath('data.counts.taken', 1);
         $this->getJson("{$url}?game=chess")->assertStatus(422);
+    }
+
+    public function test_the_numbers_and_winners_of_a_period(): void
+    {
+        // Just after midnight in India, so UTC is still on the day before.
+        $this->travelTo(now('Asia/Kolkata')->startOfDay()->addMinutes(30));
+        Reward::query()->delete();
+        Spin::query()->delete();
+        $offer = $this->on->offers()->first();
+        $win = function (string $title, float $wonHoursAgo, ?float $takenHoursAgo) use ($offer): void {
+            $reward = Reward::factory()->create(['business_id' => $this->on->id, 'offer_id' => $offer->id, 'title' => $title, 'won_at' => now()->subMinutes((int) ($wonHoursAgo * 60)),
+                'status' => $takenHoursAgo === null ? 'active' : 'redeemed', 'redeemed_at' => $takenHoursAgo === null ? null : now()->subMinutes((int) ($takenHoursAgo * 60))]);
+            $spin = Spin::create(['uuid' => (string) Str::uuid(), 'business_id' => $this->on->id, 'customer_id' => $reward->customer_id, 'offer_id' => $offer->id, 'reward_id' => $reward->id]);
+            $spin->forceFill(['created_at' => $reward->won_at])->save();
+        };
+        $win('Now', 0.1, null);
+        $win('Won yesterday, taken today', 2, 0.2);
+        $win('Yesterday', 3, null);
+        $win('Six days ago', 24 * 6, 24 * 6);
+        $win('Seven days ago', 24 * 7, null);
+
+        $url = "/api/v1/admin/plays/{$this->on->uuid}";
+        $this->asAdmin();
+        // period => plays, won, taken, winners: all, not taken, taken
+        foreach (['today' => [1, 1, 1, 2, 1, 1], 'yesterday' => [2, 2, 0, 2, 1, 0], '7d' => [4, 4, 2, 4, 2, 2], 'all' => [5, 5, 2, 5, 3, 2]] as $period => [$plays, $won, $taken, $all, $waiting, $given]) {
+            $this->getJson("/api/v1/admin/plays?period={$period}")->assertOk()
+                ->assertJsonPath('data.totals.plays', $plays)->assertJsonPath('data.totals.won', $won)->assertJsonPath('data.totals.taken', $taken)
+                ->assertJsonCount(2, 'data.shops')
+                ->assertJsonPath('data.shops.0.plays', $plays)->assertJsonPath('data.shops.0.won', $won)->assertJsonPath('data.shops.0.taken', $taken);
+            $this->getJson("{$url}?period={$period}")->assertOk()
+                ->assertJsonPath('data.games.0.state', 'on')
+                ->assertJsonPath('data.games.0.plays', $plays)->assertJsonPath('data.games.0.won', $won)->assertJsonPath('data.games.0.taken', $taken)
+                ->assertJsonPath('data.counts', ['all' => $all, 'waiting' => $waiting, 'taken' => $given])
+                ->assertJsonCount($all, 'data.winners');
+        }
+        $this->getJson("{$url}?period=today&result=taken")->assertJsonPath('data.winners.0.title', 'Won yesterday, taken today');
+        $this->getJson('/api/v1/admin/plays?period=year')->assertStatus(422);
+        $this->getJson("{$url}?period=year")->assertStatus(422);
     }
 
     public function test_only_an_admin_sees_it(): void

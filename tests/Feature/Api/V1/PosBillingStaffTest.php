@@ -115,6 +115,28 @@ class PosBillingStaffTest extends TestCase
         $this->assertSame('PT/2627/0002', $second->json('data.invoiceNo'));
     }
 
+    public function test_the_owner_answers_the_gst_question_once_and_sees_this_months_gst(): void
+    {
+        [$owner, , $product] = $this->shop();
+        $this->as($owner)->getJson('/api/v1/business/billing')->assertOk()->assertJsonPath('data.gstAnswered', false);
+        // "No" is an answer: bills stay without GST.
+        $this->as($owner)->putJson('/api/v1/business/billing', ['gstEnabled' => false])->assertOk()
+            ->assertJsonPath('data.gstAnswered', true)->assertJsonPath('data.gstEnabled', false);
+        $this->as($owner)->getJson('/api/v1/business/dashboard')->assertOk()
+            ->assertJsonPath('data.setup.gst', true)->assertJsonPath('data.setup.menu', true)->assertJsonPath('data.setup.qr', false);
+
+        $this->gst($owner);
+        $this->counterOrder($owner, $product, 2, ['paid' => 'cod'])->assertCreated();
+        $this->counterOrder($owner, $product)->assertCreated(); // not paid: not counted
+        $this->as($owner)->getJson('/api/v1/business/billing/gst-month')->assertOk()
+            ->assertJsonPath('data.from', '2026-11-01')->assertJsonPath('data.to', '2026-11-12')
+            ->assertJsonPath('data.cgst', 5)->assertJsonPath('data.sgst', 5)
+            ->assertJsonPath('data.taxable', 200)->assertJsonPath('data.bills', 1);
+
+        [$cook] = $this->staff($owner, 'kitchen');
+        $this->as($cook)->getJson('/api/v1/business/billing/gst-month')->assertForbidden();
+    }
+
     public function test_the_customer_sees_a_full_tax_invoice_for_a_gst_shop(): void
     {
         [$owner, $business, $product] = $this->shop();

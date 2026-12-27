@@ -8,6 +8,7 @@ use App\Models\Business;
 use App\Models\BusinessGallery;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -136,7 +137,7 @@ class BusinessService
      */
     public function dashboard(Business $business): array
     {
-        $today = \Illuminate\Support\Carbon::today();
+        $today = Carbon::today();
 
         $todaySpins = $business->spins()->whereDate('created_at', $today)->count();
         $todayRewards = $business->rewards()->whereDate('won_at', $today)->count();
@@ -161,13 +162,14 @@ class BusinessService
                 'totalFollowers' => $business->followers()->count(),
                 // Every order the shop has taken, not counting unpaid online checkouts.
                 'totalOrders' => $business->orders()
-                    ->where('status', '!=', \App\Enums\OrderStatus::AwaitingPayment->value)->count(),
+                    ->where('status', '!=', OrderStatus::AwaitingPayment->value)->count(),
                 'completedOrders' => $business->orders()
-                    ->where('status', \App\Enums\OrderStatus::Completed->value)->count(),
+                    ->where('status', OrderStatus::Completed->value)->count(),
                 'totalSpins' => $business->total_spins,
                 'totalRewards' => $business->total_rewards,
             ],
             'onboarding' => $this->onboardingChecklist($business),
+            'setup' => $this->setupSteps($business),
             'plan' => $this->planSummary($business),
             'sales' => $this->salesSummary($business),
         ];
@@ -182,7 +184,7 @@ class BusinessService
      */
     private function salesSummary(Business $business): array
     {
-        $today = \Illuminate\Support\Carbon::today();
+        $today = Carbon::today();
         $from = $today->copy()->subDays(6);
 
         $paid = $business->orders()
@@ -234,6 +236,24 @@ class BusinessService
             'key' => $plan?->key ?? 'free',
             'name' => $plan?->name ?? 'Free',
             'maxActiveOffers' => $plan?->max_active_offers,
+        ];
+    }
+
+    /**
+     * What a shop needs to bill and be found, for the More page's setup card
+     * (the printer is a choice of each device, so the website adds that one).
+     *
+     * @return array{gst: bool, menu: bool, timings: bool, qr: bool}
+     */
+    private function setupSteps(Business $business): array
+    {
+        $billing = $business->posSettings();
+
+        return [
+            'gst' => $billing->gst_answered || $billing->gst_enabled,
+            'menu' => $business->products()->exists(),
+            'timings' => $business->hasHours(),
+            'qr' => (bool) $business->qrCode?->download_count,
         ];
     }
 

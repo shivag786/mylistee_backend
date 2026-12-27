@@ -23,6 +23,19 @@ class OwnerMenuLayoutController extends Controller
 {
     public const KEY = 'ownerMenu';
 
+    /** Shown, under "More tools", shown with a lock, or closed. */
+    private const STATES = 'in:show,more,lock,hide';
+
+    /** A shop cannot work without these: whatever is sent, they stay shown. */
+    public const ALWAYS_SHOWN = [
+        '/business/dashboard',
+        '/business/quick-order',
+        '/business/orders',
+        '/business/products',
+        '/business/profile',
+        '/business/settings',
+    ];
+
     /** GET /admin/owner-menu-layout */
     public function show(): JsonResponse
     {
@@ -38,7 +51,7 @@ class OwnerMenuLayoutController extends Controller
             'groups.*.title' => ['nullable', 'string', 'max:40'],
             'groups.*.items' => ['present', 'array', 'max:80'],
             'groups.*.items.*.to' => ['required', 'string', 'max:120', 'regex:#^/[a-z0-9/_-]*$#i'],
-            'groups.*.items.*.state' => ['required', 'in:show,hide,lock'],
+            'groups.*.items.*.state' => ['required', self::STATES],
             'sets' => ['nullable', 'array', 'max:20'],
             'sets.*.id' => ['required', 'string', 'max:40', 'regex:/^[a-z0-9_-]+$/i'],
             'sets.*.name' => ['nullable', 'string', 'max:40'],
@@ -49,7 +62,7 @@ class OwnerMenuLayoutController extends Controller
             'sets.*.groups.*.title' => ['nullable', 'string', 'max:40'],
             'sets.*.groups.*.items' => ['present', 'array', 'max:80'],
             'sets.*.groups.*.items.*.to' => ['required', 'string', 'max:120', 'regex:#^/[a-z0-9/_-]*$#i'],
-            'sets.*.groups.*.items.*.state' => ['required', 'in:show,hide,lock'],
+            'sets.*.groups.*.items.*.state' => ['required', self::STATES],
         ]);
 
         $groups = self::clean($data['groups']);
@@ -110,7 +123,7 @@ class OwnerMenuLayoutController extends Controller
                     continue;
                 }
                 $seenPages[$item['to']] = true;
-                $items[] = ['to' => $item['to'], 'state' => $item['state']];
+                $items[] = ['to' => $item['to'], 'state' => in_array($item['to'], self::ALWAYS_SHOWN, true) ? 'show' : $item['state']];
             }
             $groups[] = ['id' => $group['id'], 'title' => trim((string) ($group['title'] ?? '')), 'items' => $items];
         }

@@ -216,6 +216,32 @@ class ReportPackService
         ];
     }
 
+    /**
+     * GST on the paid bills between two business days (both counted).
+     *
+     * @return array{taxable: float, cgst: float, sgst: float, bills: int}
+     */
+    public function gstTotals(Business $business, string $from, string $to): array
+    {
+        return $this->taxTotals($this->paid($business, $from, $to));
+    }
+
+    /**
+     * @param  Collection<int, Order>  $orders
+     * @return array{taxable: float, cgst: float, sgst: float, bills: int}
+     */
+    private function taxTotals(Collection $orders): array
+    {
+        $taxed = $orders->filter(fn ($o) => (float) $o->cgst + (float) $o->sgst > 0);
+
+        return [
+            'taxable' => round((float) $taxed->sum('taxable_amount'), 2),
+            'cgst' => round((float) $taxed->sum('cgst'), 2),
+            'sgst' => round((float) $taxed->sum('sgst'), 2),
+            'bills' => $taxed->count(),
+        ];
+    }
+
     private function gst(Business $business, string $from, string $to): array
     {
         $orders = $this->paid($business, $from, $to, ['items']);
@@ -238,9 +264,7 @@ class ReportPackService
             $rows[] = [$rate.'%', $r['qty'], round($r['taxable'], 2), round($r['tax'] / 2, 2), round($r['tax'] / 2, 2), round($r['taxable'] + $r['tax'], 2)];
         }
         $taxed = $orders->filter(fn ($o) => (float) $o->cgst + (float) $o->sgst > 0);
-        $cgst = round((float) $taxed->sum('cgst'), 2);
-        $sgst = round((float) $taxed->sum('sgst'), 2);
-        $taxable = round((float) $taxed->sum('taxable_amount'), 2);
+        ['taxable' => $taxable, 'cgst' => $cgst, 'sgst' => $sgst] = $this->taxTotals($orders);
         $rows[] = ['=Total (bills)', '', $taxable, $cgst, $sgst, round($taxable + $cgst + $sgst, 2)];
 
         $bills = $taxed->sortBy('paid_at')->map(fn (Order $o) => [

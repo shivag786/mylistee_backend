@@ -4,6 +4,7 @@ namespace App\Http\Resources;
 
 use App\Models\Business;
 use App\Services\OrderPaymentService;
+use App\Services\OwnerMenuUseService;
 use App\Services\PlanAccessService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -73,6 +74,8 @@ class BusinessResource extends JsonResource
                 'available' => $this->customCakesAvailable(),
                 'enabled' => $this->customCakesAvailable() && (bool) $this->cakeSettings()->enabled,
             ],
+            // Menu pages this shop already works with: they stay in its menu.
+            'menuInUse' => app(OwnerMenuUseService::class)->pages($this->resource),
             // Can customers pay this shop online right now? The owner has Listee
             // Pay on and nothing stops it. The owner panel shows "you get
             // online ₹x" only when this is true.

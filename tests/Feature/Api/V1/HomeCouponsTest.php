@@ -67,6 +67,8 @@ class HomeCouponsTest extends TestCase
 
     public function test_an_open_wheel_is_a_ticket_and_rewards_off_hides_the_rest(): void
     {
+        // Midday in India: the wheel keeps the shop's hours, so an evening run would find it closed.
+        $this->travelTo(now('Asia/Kolkata')->setTime(12, 0));
         $shop = Business::factory()->create();
         Offer::factory()->count(3)->create(['business_id' => $shop->id]);
         $this->coupon($shop, 'SAVE75');

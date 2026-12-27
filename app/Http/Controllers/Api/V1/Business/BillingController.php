@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Business;
 use App\Models\BusinessPosSetting;
 use App\Services\PlanAccessService;
+use App\Services\ReportPackService;
 use App\Services\TaxService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -30,6 +31,16 @@ class BillingController extends Controller
     public function show(Request $request): JsonResponse
     {
         return ApiResponse::success($this->payload($this->business($request)), 'Billing settings.');
+    }
+
+    /** GET /business/billing/gst-month — GST on this month's paid bills, so far. */
+    public function gstMonth(Request $request, ReportPackService $reports): JsonResponse
+    {
+        $business = $this->business($request);
+        $today = $business->businessDateOf();
+        $from = substr($today, 0, 8).'01';
+
+        return ApiResponse::success(['from' => $from, 'to' => $today] + $reports->gstTotals($business, $from, $today), 'GST this month.');
     }
 
     /** PUT /business/billing */
@@ -96,6 +107,10 @@ class BillingController extends Controller
                 $fields[$column] = $key === 'invoicePrefix' && $data[$key] !== null ? strtoupper($data[$key]) : $data[$key];
             }
         }
+        // "No GST number" is an answer too: the setup list does not ask again.
+        if (array_key_exists('gstEnabled', $data)) {
+            $fields['gst_answered'] = true;
+        }
         $business->posSettings()->update($fields);
         $business->unsetRelation('posSetting');
 
@@ -112,6 +127,7 @@ class BillingController extends Controller
             'available' => $this->access->allows($business, 'billing'),
             'active' => $this->tax->active($business),
             'gstEnabled' => $s->gst_enabled,
+            'gstAnswered' => $s->gst_answered || $s->gst_enabled,
             'gstin' => $business->gst,
             'legalName' => $s->legal_name,
             'fssai' => $s->fssai,

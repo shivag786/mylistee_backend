@@ -14,6 +14,7 @@ class BusinessPosSetting extends Model
     protected $fillable = [
         'business_id',
         'gst_enabled',
+        'gst_answered',
         'legal_name',
         'fssai',
         'prices_include_tax',
@@ -40,6 +41,7 @@ class BusinessPosSetting extends Model
 
     protected $attributes = [
         'gst_enabled' => false,
+        'gst_answered' => false,
         'prices_include_tax' => false,
         'default_tax_rate' => 5,
         'service_charge_percent' => 0,
@@ -57,6 +59,7 @@ class BusinessPosSetting extends Model
     {
         return [
             'gst_enabled' => 'boolean',
+            'gst_answered' => 'boolean',
             'prices_include_tax' => 'boolean',
             'default_tax_rate' => 'decimal:2',
             'service_charge_percent' => 'decimal:2',

@@ -11,6 +11,7 @@ use App\Services\BusinessDiscoveryService;
 use App\Services\GameService;
 use App\Services\GameSetupService;
 use App\Services\RewardService;
+use App\Services\ShopSeoService;
 use App\Services\SpinnerService;
 use App\Services\VisitService;
 use App\Support\ApiResponse;
@@ -30,6 +31,7 @@ class PublicBusinessController extends Controller
         private readonly BusinessDiscoveryService $discovery,
         private readonly VisitService $visits,
         private readonly GameService $games,
+        private readonly ShopSeoService $seo,
     ) {}
 
     /** GET /businesses — discovery list (search / category / sort / nearby). */
@@ -150,6 +152,8 @@ class PublicBusinessController extends Controller
             'gameZone' => GameSetupService::zoneOpenFor($business, $wheel['open'] || $wheel['opensAt'] !== null || $running !== []),
             // What the shop front wears today; null = its everyday look.
             'festival' => Festival::today(),
+            // The page's title, description and links for search engines.
+            'seo' => $this->seo->head($business),
         ], 'Business profile.');
     }
 }

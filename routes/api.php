@@ -121,6 +121,7 @@ use App\Http\Controllers\Api\V1\ReviewController;
 use App\Http\Controllers\Api\V1\ReviewLinkController;
 use App\Http\Controllers\Api\V1\RewardCardController;
 use App\Http\Controllers\Api\V1\SpinFeedController;
+use App\Http\Controllers\Api\V1\ShopSeoController;
 use App\Http\Controllers\Api\V1\SpinnerController;
 use App\Http\Controllers\Api\V1\TableBookingController;
 use App\Http\Controllers\Api\V1\UpsellController;
@@ -151,6 +152,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     Route::get('plans', [PlanController::class, 'index'])->name('plans.index');
     Route::get('businesses', [PublicBusinessController::class, 'index'])->name('businesses.index');
     Route::get('businesses/{slug}', [PublicBusinessController::class, 'show'])->name('businesses.show');
+    // Asked by the website's own server for every visitor, so not counted per address.
+    Route::get('businesses/{slug}/seo', [ShopSeoController::class, 'show'])->withoutMiddleware('throttle:api')->middleware('throttle:600,1')->name('businesses.seo');
     // The bill behind the "Pay now" button of a WhatsApp payment message.
     Route::get('pay/{uuid}', [BillPayController::class, 'show'])->middleware('throttle:60,1')->name('bill.pay');
     // The bill as a PDF: the document Meta attaches to the WhatsApp bill message.

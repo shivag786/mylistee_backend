@@ -386,6 +386,20 @@ class Business extends Model
             && FeatureFlag::isEnabled('owner_custom_cakes', true);
     }
 
+    /** Customers can order a custom cake here: allowed, and switched on by the owner. */
+    public function takesCakeOrders(): bool
+    {
+        return $this->customCakesAvailable() && $this->cakeSettings()->enabled;
+    }
+
+    /** Customers can book a table from home. A stall or cart has no tables, so nothing to book. */
+    public function takesTableBookings(): bool
+    {
+        return ! $this->serviceSetting?->isCounter()
+            && $this->bookingSettings()->enabled
+            && $this->areas()->where('active', true)->exists();
+    }
+
     /** The admin lets this shop's category get order messages on WhatsApp (paid from the shop's balance). */
     public function whatsappOrdersAvailable(): bool
     {

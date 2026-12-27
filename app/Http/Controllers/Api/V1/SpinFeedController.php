@@ -34,14 +34,13 @@ class SpinFeedController extends Controller
     public function index(Request $request): JsonResponse
     {
         $limit = max(1, min((int) $request->query('limit', 12), 30));
-        $city = trim((string) $request->query('city', ''));
         $ranker = FeedRanker::fromRequest($request);
         $user = $request->user('sanctum');
 
         $shops = Business::query()
             ->where('status', BusinessStatus::Active->value)
             ->whereHas('offers', fn ($q) => $q->live(), '>=', SpinnerService::MIN_PRIZES)
-            ->when($city !== '', fn ($q) => $q->where(fn ($w) => $w->where('city', $city)->orWhereNull('city')))
+            ->inCity((string) $request->query('city', ''))
             ->with(['liveOffers'])
             ->latest('id')
             ->limit(self::POOL)

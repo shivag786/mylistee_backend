@@ -55,6 +55,7 @@ class BusinessDiscoveryService
             $dish = fn ($p) => $p->where('is_visible', true)->where('name', 'like', $term);
             $query->where(function ($q) use ($term, $dish): void {
                 $q->where('name', 'like', $term)
+                    ->orWhere('address', 'like', $term)
                     ->orWhereHas('category', fn ($c) => $c->where('name', 'like', $term))
                     // "momos" also finds the shops that sell momos.
                     ->orWhereHas('products', $dish);
@@ -76,15 +77,17 @@ class BusinessDiscoveryService
         // matches fewer and fewer rows and this becomes a plain equality check
         // on its own.
         if (! empty($filters['city'])) {
-            $city = $filters['city'];
-            $query->where(function ($q) use ($city): void {
-                $q->where('city', $city)->orWhereNull('city');
-            });
+            $query->inCity((string) $filters['city']);
         }
 
         // Recommended row: admin-verified shops only.
         if (! empty($filters['verified'])) {
             $query->where('verified', true);
+        }
+
+        // Shops the admin picked for the top of the home page.
+        if (! empty($filters['featured'])) {
+            $query->where('featured', true);
         }
 
         // New-shops row: onboarded within the last 14 days.

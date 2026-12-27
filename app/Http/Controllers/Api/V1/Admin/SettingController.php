@@ -73,6 +73,7 @@ class SettingController extends Controller
             'brandName' => ['sometimes', 'string', 'max:60'],
             'supportEmail' => ['sometimes', 'nullable', 'email', 'max:120'],
             'supportPhone' => ['sometimes', 'nullable', 'string', 'max:32'],
+            'supportWhatsapp' => ['sometimes', 'nullable', 'string', 'max:20', 'regex:/^\+?[0-9 ]{10,20}$/'],
             'playStoreCustomerUrl' => ['sometimes', 'nullable', 'url:https', 'max:255'],
             'playStoreVendorUrl' => ['sometimes', 'nullable', 'url:https', 'max:255'],
             'customerAppMinVersion' => ['sometimes', 'nullable', 'string', 'max:20', 'regex:/^(\d+\.\d+(\.\d+)?)?$/'],

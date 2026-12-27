@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Http\Controllers\Api\V1\Admin\OwnerMenuLayoutController;
 use App\Http\Controllers\Controller;
 use App\Models\FeatureFlag;
 use App\Services\Auth\LoginOtpService;
@@ -50,6 +51,7 @@ class ConfigController extends Controller
             'support' => [
                 'email' => (string) $this->settings->get('supportEmail', 'info@listee.org'),
                 'phone' => (string) $this->settings->get('supportPhone', ''),
+                'whatsapp' => (string) ($this->settings->get('supportWhatsapp') ?: $this->settings->get('supportPhone', '')),
             ],
             // Coins a new customer gets on sign-up (shown on the "get the app" prompt).
             'welcomeCoins' => (int) config('loyalty.earn.welcome', 50) * max(1, (int) config('loyalty.coin_value', 1)),
@@ -78,7 +80,7 @@ class ConfigController extends Controller
             // Admin-arranged home page sections; null = the built-in order.
             'homeLayout' => $this->settings->get('homeLayout'),
             // Menu position for the vendor web sidebar (null = built-in order).
-            'ownerMenu' => \App\Http\Controllers\Api\V1\Admin\OwnerMenuLayoutController::current(),
+            'ownerMenu' => OwnerMenuLayoutController::current(),
             // What `/` shows signed-out visitors ('shops' | 'landing'), the
             // landing page's admin-edited content (null = built-in) and the SEO tags.
             'homePage' => (string) $this->settings->get('homePage', 'shops'),

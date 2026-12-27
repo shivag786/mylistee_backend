@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\Storage;
  *    today (a deal, a spin, a special, a new combo), each with a headline and a
  *    few dishes for the full-screen story.
  *
- * Optional `lat`/`lng`; a signed-in viewer's follows rank first (FeedRanker).
+ * Optional `city`, `lat`/`lng`; a signed-in viewer's follows rank first (FeedRanker).
  */
 class HomeSpotlightController extends Controller
 {
@@ -34,13 +34,14 @@ class HomeSpotlightController extends Controller
 
     private const STORY_ITEMS = 4;
 
-    /** GET /home/spotlight?lat=&lng= */
+    /** GET /home/spotlight?city=&lat=&lng= */
     public function index(Request $request): JsonResponse
     {
         $ranker = FeedRanker::fromRequest($request);
 
         $shops = Business::query()
             ->where('status', BusinessStatus::Active->value)
+            ->inCity((string) $request->query('city', ''))
             ->withCount('liveOffers')
             ->with([
                 'products' => fn ($q) => $q->where('is_visible', true)->where('in_stock', true)

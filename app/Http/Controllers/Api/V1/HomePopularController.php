@@ -58,11 +58,7 @@ class HomePopularController extends Controller
             ->where('is_visible', true)
             ->where('in_stock', true)
             ->whereHas('business', function ($b) use ($city): void {
-                $b->where('status', BusinessStatus::Active->value);
-                // Same rule as discovery: shops with no city set yet still show.
-                if ($city !== '') {
-                    $b->where(fn ($q) => $q->where('city', $city)->orWhereNull('city'));
-                }
+                $b->where('status', BusinessStatus::Active->value)->inCity($city);
             })
             ->with(['business', 'promotions'])
             ->get();

@@ -18,11 +18,11 @@ use Illuminate\Http\Request;
  *
  * Ranked per viewer (FeedRanker): followed shops, then nearby ones, then the
  * bigger saving — at most two combos per shop so one shop can't fill the row.
- * Optional `lat`/`lng` query params give the distance.
+ * Optional `lat`/`lng` query params give the distance; `city` keeps to one city.
  */
 class ComboFeedController extends Controller
 {
-    /** GET /combos?lat=&lng=&limit= */
+    /** GET /combos?city=&lat=&lng=&limit= */
     public function index(Request $request): JsonResponse
     {
         $limit = max(1, min($request->integer('limit', 12), 30));
@@ -30,7 +30,7 @@ class ComboFeedController extends Controller
 
         $active = Combo::query()
             ->where('is_visible', true)
-            ->whereHas('business', fn ($q) => $q->where('status', BusinessStatus::Active->value))
+            ->whereHas('business', fn ($q) => $q->where('status', BusinessStatus::Active->value)->inCity((string) $request->query('city', '')))
             ->with(['business', 'items.product'])
             ->latest('id')
             ->limit(200)

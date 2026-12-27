@@ -6,6 +6,7 @@ use App\Enums\BusinessStatus;
 use App\Enums\BusinessType;
 use App\Enums\ServiceType;
 use Database\Factories\BusinessFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -389,6 +390,20 @@ class Business extends Model
     public function whatsappOrdersAvailable(): bool
     {
         return (bool) ($this->category?->whatsapp_orders ?? false);
+    }
+
+    /**
+     * Shops a visitor in this city sees; a blank city means every shop. Shops whose
+     * owner has not set a city yet stay in, so they are never lost from the app.
+     *
+     * @param  Builder<Business>  $query
+     */
+    public function scopeInCity(Builder $query, string $city): void
+    {
+        $city = trim($city);
+        if ($city !== '') {
+            $query->where(fn (Builder $q) => $q->where('city', $city)->orWhereNull('city'));
+        }
     }
 
     /** "Rewards & coupons" setup. @return HasOne<ShopRewardSetting, $this> */

@@ -20,6 +20,8 @@ class SettingService
         'brandName' => 'Listee',
         'supportEmail' => 'info@listee.org',
         'supportPhone' => '',
+        // The WhatsApp number people write to from the website ('' = supportPhone).
+        'supportWhatsapp' => '',
         // Store pages of the two phone apps (customer: Listee, vendor: Listee
         // Business). Shown on shop posters, the website and in the apps.
         'playStoreCustomerUrl' => '',

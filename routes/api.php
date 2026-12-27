@@ -100,6 +100,8 @@ use App\Http\Controllers\Api\V1\EnquiryController;
 use App\Http\Controllers\Api\V1\FavoriteController;
 use App\Http\Controllers\Api\V1\GameController;
 use App\Http\Controllers\Api\V1\HealthController;
+use App\Http\Controllers\Api\V1\HomeCouponController;
+use App\Http\Controllers\Api\V1\HomeCravingController;
 use App\Http\Controllers\Api\V1\HomePopularController;
 use App\Http\Controllers\Api\V1\HomeSpotlightController;
 use App\Http\Controllers\Api\V1\LandingStatsController;
@@ -187,6 +189,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     Route::get('app/manifest.webmanifest', [AppBrandingController::class, 'manifest'])->name('app.manifest');
 
     Route::get('home/spotlight', [HomeSpotlightController::class, 'index'])->name('home.spotlight');
+    Route::get('home/coupons', [HomeCouponController::class, 'index'])->name('home.coupons');
+    Route::get('home/cravings', [HomeCravingController::class, 'index'])->name('home.cravings');
     Route::get('home/popular-items', [HomePopularController::class, 'index'])->name('home.popular');
     Route::get('spins', [SpinFeedController::class, 'index'])->name('spins.index');
     // Anyone may turn the wheel; opening the box it stops on needs a sign-in (spinner/open).

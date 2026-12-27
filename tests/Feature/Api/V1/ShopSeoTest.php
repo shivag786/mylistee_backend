@@ -47,11 +47,27 @@ class ShopSeoTest extends TestCase
 
     public function test_a_shop_without_menu_or_hours_does_not_claim_them(): void
     {
-        $this->shop(['opening_time' => null, 'closing_time' => null, 'city' => null]);
+        $shop = $this->shop(['opening_time' => null, 'closing_time' => null, 'city' => null, 'address' => 'Sadar Bazar', 'phone' => null]);
 
         $seo = $this->getJson('/api/v1/businesses/chai-point/seo')->assertOk()->assertJsonPath('data.hours', null)->assertJsonPath('data.moreShops', [])->json('data');
-        $this->assertStringContainsString('address and contact', $seo['title']);
-        $this->assertStringNotContainsString('menu', $seo['description']);
+        $this->assertStringContainsString('see the address.', $seo['description']);
+        $this->assertStringNotContainsString('menu', $seo['title'].$seo['description']);
+
+        $shop->forceFill(['address' => null])->save();
+        $this->getJson('/api/v1/businesses/chai-point?preview=1')->assertJsonPath('data.seo.title', 'Chai Point — shop page | '.config('app.name'));
+    }
+
+    public function test_only_a_few_dishes_are_named(): void
+    {
+        $shop = $this->shop();
+        foreach (['Samosa', 'Kachori', 'Jalebi.', 'Lassi'] as $i => $name) {
+            Product::factory()->create(['business_id' => $shop->id, 'name' => $name, 'position' => $i, 'is_visible' => true]);
+        }
+
+        $url = '/api/v1/businesses/chai-point?preview=1';
+        $this->assertStringContainsString(' Samosa, Kachori, Jalebi and more.', $this->getJson($url)->json('data.seo.description'));
+        $shop->products()->where('name', 'Lassi')->delete();
+        $this->assertStringContainsString(' Samosa, Kachori and Jalebi.', $this->getJson($url)->json('data.seo.description'));
     }
 
     public function test_it_links_other_open_shops_of_the_city_unless_the_shop_keeps_to_itself(): void

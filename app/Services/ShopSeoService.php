@@ -84,9 +84,9 @@ class ShopSeoService
         $where = implode(' in ', array_filter([$kind === null ? null : Str::lower($kind), $city]));
         $text = $business->name.($where === '' ? '' : ($kind === null ? " in {$city}" : " ({$where})")).': see the '.$this->join($this->has($business)).'.';
 
-        $dishes = $business->products->take((int) config('seo.dishes'))->map(fn (Product $p) => Str::limit(trim($p->name), 40))->all();
+        $dishes = $business->products->take((int) config('seo.dishes'))->map(fn (Product $p) => Str::limit(trim($p->name, ' .'), 40))->all();
         if ($dishes !== []) {
-            $text .= ' '.$this->join($dishes).($business->products->count() > count($dishes) ? ' and more.' : '.');
+            $text .= ' '.($business->products->count() > count($dishes) ? implode(', ', $dishes).' and more.' : $this->join($dishes).'.');
         }
 
         $can = array_filter([
@@ -103,12 +103,16 @@ class ShopSeoService
     {
         $offers = $business->combos->contains(fn ($c) => $c->isActiveNow()) || $business->liveOffers->count() >= SpinnerService::MIN_PRIZES;
 
+        $menu = $business->products->isNotEmpty();
+
         return array_values(array_filter([
-            $business->products->isNotEmpty() ? 'menu' : null,
-            $business->products->isNotEmpty() ? 'prices' : null,
+            $menu ? 'menu' : null,
+            $menu ? 'prices' : null,
+            ! $menu && $business->address ? 'address' : null,
+            ! $menu && $business->phone ? 'phone number' : null,
             $offers ? 'offers' : null,
             $business->hasHours() ? 'timings' : null,
-        ])) ?: ['address', 'contact'];
+        ])) ?: ['shop page'];
     }
 
     private function image(Business $business): ?string

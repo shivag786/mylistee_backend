@@ -38,6 +38,8 @@ class RewardResource extends JsonResource
                 $this->offer_id !== null => 'spin',
                 default => 'other',
             },
+            // Which game, where the list loads it: its prize is shown at that game.
+            'game' => $this->relationLoaded('gamePrize') ? $this->gamePrize?->run?->game : null,
             'type' => $this->type,
             'status' => $effectiveStatus,
             'wonAt' => $this->won_at?->toIso8601String(),

@@ -58,7 +58,7 @@ class WalletService
 
         return Reward::forCustomer($customer->id)
             ->when($status, fn ($q) => $q->where('status', $status->value))
-            ->with('business')
+            ->with(['business', 'gamePrize:id,game_run_id', 'gamePrize.run:id,game'])
             ->when($status === RewardStatus::Active, fn ($q) => $q->orderByRaw('expires_at IS NULL')->orderBy('expires_at'))
             ->latest('won_at')
             ->get();

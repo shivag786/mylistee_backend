@@ -290,6 +290,7 @@ class GameTest extends TestCase
 
         $reward = $this->as($customer)->getJson('/api/v1/wallet/rewards')->assertOk()->json('data.0');
         $this->assertSame('Cold coffee for ₹59', $reward['title']);
+        $this->assertSame('burger', $reward['game']);
         $this->guest();
         $this->as($customer)->getJson("/api/v1/businesses/{$this->shop->slug}")->assertJsonPath('data.games.0.won', true);
 

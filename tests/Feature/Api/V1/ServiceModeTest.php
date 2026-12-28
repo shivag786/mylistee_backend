@@ -230,6 +230,35 @@ class ServiceModeTest extends TestCase
             ->assertJsonPath('data.deliveryLocation', null);
     }
 
+    public function test_the_shop_sees_the_number_to_call_on_every_order(): void
+    {
+        [$owner, $business] = $this->shop();
+        $customer = $this->customer();
+        $customer->forceFill(['phone' => '+919123456780'])->save();
+        $product = Product::factory()->create(['business_id' => $business->id, 'selling_price' => 100]);
+
+        // Collected at the shop: no delivery number, so the account's own.
+        $placed = $this->token($customer)->postJson('/api/v1/orders', [
+            'business' => $business->slug,
+            'items' => [['type' => 'product', 'id' => $product->uuid, 'quantity' => 1]],
+            'serviceType' => 'pickup',
+        ])->assertCreated()->assertJsonMissingPath('data.customerPhone');
+
+        $this->token($owner)->getJson('/api/v1/business/orders')
+            ->assertOk()
+            ->assertJsonPath('data.0.deliveryPhone', null)
+            ->assertJsonPath('data.0.customerPhone', '9123456780');
+
+        $this->token($owner)->patchJson("/api/v1/business/orders/{$placed->json('data.id')}/status", ['status' => 'confirmed'])
+            ->assertOk()
+            ->assertJsonPath('data.customerPhone', '9123456780');
+
+        // The cook's screen needs no account number.
+        $this->token($owner)->getJson('/api/v1/business/kitchen')
+            ->assertOk()
+            ->assertJsonPath('data.orders.0.customerPhone', null);
+    }
+
     public function test_a_mode_the_shop_does_not_offer_is_rejected(): void
     {
         [, $business] = $this->shop();

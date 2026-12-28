@@ -204,7 +204,7 @@ class PaymentMessageController extends Controller
         }
 
         return ApiResponse::success([
-            'order' => new OrderResource($order->fresh()->load(['items', 'customer:id,name', 'diningTable:id,label', 'creator:id,name,role', 'creator.staffProfile:id,user_id,role', 'latestWhatsApp'])),
+            'order' => new OrderResource($order->fresh()->load(['items', 'customer:id,name,phone', 'diningTable:id,label', 'creator:id,name,role', 'creator.staffProfile:id,user_id,role', 'latestWhatsApp'])),
             'print' => $print,
             'whatsapp' => $whatsapp,
             // "By a button": the screen offers the WhatsApp bill button instead.

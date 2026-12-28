@@ -161,6 +161,9 @@ class OrderResource extends JsonResource
             'completedAt' => $this->completed_at?->toIso8601String(),
             // Who did what (the shop's eyes only).
             $this->mergeWhen($request->routeIs('business.*'), fn () => [
+                // The number to call about this order: the one given with it, else the customer's account.
+                'customerPhone' => CustomerOfferResource::whole($this->delivery_phone)
+                    ?? CustomerOfferResource::whole($this->whenLoaded('customer', fn () => $this->customer?->phone, null)),
                 'createdBy' => $this->created_by ? $this->creator?->name : null,
                 // counter · waiter · table_qr · app: the tag on the shop's card.
                 'channel' => $this->resource->channel(),

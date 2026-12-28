@@ -58,7 +58,7 @@ class CustomerOfferResource extends JsonResource
     }
 
     /** "9876543210"; with its country code when it is not an Indian one. */
-    private static function whole(?string $phone): ?string
+    public static function whole(?string $phone): ?string
     {
         return $phone ? preg_replace('/^\+91(?=\d{10}$)/', '', $phone) : null;
     }

@@ -23,6 +23,7 @@ class BusinessPosSetting extends Model
         'round_off',
         'invoice_prefix',
         'bill_footer',
+        'bill_design',
         'upi_id',
         'upi_name',
         'upi_qr_on_bill',
@@ -72,6 +73,7 @@ class BusinessPosSetting extends Model
             'kot_pickup' => 'boolean',
             'kot_on_accept' => 'boolean',
             'day_start_hour' => 'integer',
+            'bill_design' => 'array',
             'alert_settings' => 'array',
             'attendance_settings' => 'array',
         ];

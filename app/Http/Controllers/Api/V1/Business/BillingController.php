@@ -10,6 +10,7 @@ use App\Services\PlanAccessService;
 use App\Services\ReportPackService;
 use App\Services\TaxService;
 use App\Support\ApiResponse;
+use App\Support\BillDesign;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -117,6 +118,22 @@ class BillingController extends Controller
         return ApiResponse::success($this->payload($business), 'Billing settings saved.');
     }
 
+    /**
+     * PUT /business/bill-design — how the printed bill is laid out (null: the
+     * standard bill). Not part of the GST billing plan: every shop prints bills.
+     */
+    public function saveDesign(Request $request): JsonResponse
+    {
+        $business = $this->business($request);
+        $data = $request->validate(BillDesign::rules(), BillDesign::messages());
+        $business->posSettings()->update([
+            'bill_design' => $data['design'] === null ? null : BillDesign::tidy($data['design']),
+        ]);
+        $business->unsetRelation('posSetting');
+
+        return ApiResponse::success($this->payload($business), 'Bill design saved.');
+    }
+
     /** @return array<string, mixed> */
     private function payload(Business $business): array
     {
@@ -137,6 +154,7 @@ class BillingController extends Controller
             'roundOff' => $s->round_off,
             'invoicePrefix' => $s->invoice_prefix,
             'billFooter' => $s->bill_footer,
+            'billDesign' => $s->bill_design,
             'upiId' => $s->upi_id,
             'upiName' => $s->upi_name,
             // Bills that are not paid yet carry a QR the customer scans to pay by UPI.

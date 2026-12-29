@@ -718,6 +718,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::get('billing', [BillingController::class, 'show'])->name('billing.show');
             Route::put('billing', [BillingController::class, 'update'])->name('billing.update');
             Route::get('billing/gst-month', [BillingController::class, 'gstMonth'])->name('billing.gst-month');
+            // The printed bill's layout: every plan prints bills, so it is outside "billing".
+            Route::put('bill-design', [BillingController::class, 'saveDesign'])->name('bill-design.update');
 
             // Raw stock: raw materials, recipes, purchases, wastage, counts and usage.
             Route::prefix('raw-materials')->name('raw-materials.')->controller(RawMaterialController::class)->group(function (): void {

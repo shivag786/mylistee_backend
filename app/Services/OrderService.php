@@ -1409,6 +1409,8 @@ class OrderService
                     'note' => self::itemNote($item['note'] ?? null),
                     'raw_per_unit' => $countsRaw ? ($this->raw->perUnitOfCombo($combo) ?: null) : null,
                     'name' => $combo->name,
+                    // Sizes the combo's name does not say: the kitchen must know Half from Full.
+                    'options' => ($inside = $combo->contents()) !== [] ? ['variant' => null, 'addons' => $inside] : null,
                     'unit_price' => $unit,
                     'tax_rate' => $combo->tax_rate !== null ? (float) $combo->tax_rate : null,
                     'quantity' => $quantity,
@@ -1566,6 +1568,53 @@ class OrderService
 
             return $order->fresh('items');
         });
+    }
+
+    /**
+     * Close many orders whose money is in. One that can not be closed never
+     * stops the others.
+     *
+     * @param  list<array{id: string, payment_method: string}>  $wanted
+     * @return array{done: list<string>, amount: float, skipped: list<array{id: string, token: string|null, reason: string}>}
+     */
+    public function completeMany(Business $business, array $wanted, User $actor): array
+    {
+        $orders = $business->orders()->where('status', '!=', OrderStatus::AwaitingPayment->value)
+            ->whereIn('uuid', array_column($wanted, 'id'))
+            ->with(['items', 'diningTable:id,label', 'business'])->get()->keyBy('uuid');
+        $done = [];
+        $skipped = [];
+        $amount = 0.0;
+
+        foreach ($wanted as $pick) {
+            $order = $orders[$pick['id']] ?? null;
+            $why = match (true) {
+                $order === null => 'This order was not found.',
+                $order->status === OrderStatus::Placed => 'Accept it first.',
+                $order->status === OrderStatus::Cancelled => 'It was cancelled.',
+                $order->status === OrderStatus::Completed => 'It is already done.',
+                default => null,
+            };
+            if ($why === null) {
+                try {
+                    $open = $order->status === OrderStatus::Confirmed;
+                    $due = $open ? $order->amountDue() : 0.0;
+                    // Already paid in full online: nothing was taken at the counter.
+                    $open
+                        ? $this->transition($order, OrderStatus::Paid, $actor, $due > 0 ? PaymentMethod::from($pick['payment_method']) : null)
+                        : $this->transition($order, OrderStatus::Completed, $actor);
+                    $amount += $due;
+                    $done[] = $pick['id'];
+
+                    continue;
+                } catch (ValidationException $e) {
+                    $why = collect($e->errors())->flatten()->first() ?? 'It could not be closed.';
+                }
+            }
+            $skipped[] = ['id' => $pick['id'], 'token' => $order?->token, 'reason' => $why];
+        }
+
+        return ['done' => $done, 'amount' => round($amount, 2), 'skipped' => $skipped];
     }
 
     /**

@@ -38,7 +38,7 @@ class GameController extends Controller
         $business = $game === GameSetupService::SPIN ? $this->business($request) : $this->shop($request);
         abort_unless(in_array($game, GameSetupService::keys(), true), 404);
 
-        return ApiResponse::success($this->games->page($business, $game, (int) $request->query('page', '1')), 'Game.');
+        return ApiResponse::success($this->games->page($business, $game, (int) $request->query('page', '1'), $request->boolean('sizes')), 'Game.');
     }
 
     public function start(StartGameRequest $request, string $game): JsonResponse
@@ -47,7 +47,7 @@ class GameController extends Controller
         $this->tower($game);
         $this->games->start($business, $game, $request->validated(), $request->user());
 
-        return ApiResponse::success($this->games->page($business, $game), 'The game is on.');
+        return ApiResponse::success($this->games->page($business, $game, sizes: $request->boolean('sizes')), 'The game is on.');
     }
 
     public function stop(Request $request, string $game): JsonResponse
@@ -56,7 +56,7 @@ class GameController extends Controller
         $this->tower($game);
         $this->games->stop($business, $game);
 
-        return ApiResponse::success($this->games->page($business, $game), 'The game is off.');
+        return ApiResponse::success($this->games->page($business, $game, sizes: $request->boolean('sizes')), 'The game is off.');
     }
 
     public function keep(Request $request, string $game): JsonResponse
@@ -65,7 +65,7 @@ class GameController extends Controller
         $business = $game === GameSetupService::SPIN ? $this->business($request) : $this->shop($request);
         $this->games->keepOn($business, $game);
 
-        return ApiResponse::success($this->games->page($business, $game), 'It runs every day now.');
+        return ApiResponse::success($this->games->page($business, $game, sizes: $request->boolean('sizes')), 'It runs every day now.');
     }
 
     public function offDay(Request $request): JsonResponse

@@ -78,6 +78,8 @@ class ProductResource extends JsonResource
                 'label' => Product::variantLabel($v),
                 'price' => (float) $v['price'],
                 'sellingPrice' => $this->applyDiscount((float) $v['price']),
+                // After today's offer, as the dish's own effectivePrice.
+                'effectivePrice' => $this->whenLoaded('promotions', fn () => $this->priceFor($v['id'])),
             ], $this->variants()),
             'addons' => array_map(fn (array $a): array => [
                 'id' => $a['id'],

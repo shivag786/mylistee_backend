@@ -555,6 +555,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::post('orders', [OwnerOrderController::class, 'store'])->name('orders.store');
             Route::post('orders/quote', [OwnerOrderController::class, 'quote'])->name('orders.quote');
             Route::get('walk-ins', [OwnerOrderController::class, 'walkIns'])->name('walk-ins');
+            // Many paid orders at once, after a rush.
+            Route::post('orders/complete', [OwnerOrderController::class, 'completeMany'])->middleware('throttle:20,1')->name('orders.complete');
             Route::patch('orders/{uuid}/status', [OwnerOrderController::class, 'status'])->name('orders.status');
             // POS: move to another table, change quantities, add items.
             Route::patch('orders/{uuid}', [OwnerOrderController::class, 'update'])->name('orders.update');

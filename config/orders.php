@@ -18,4 +18,17 @@ return [
         'threshold' => (int) env('ORDERS_POPULAR_THRESHOLD', 5),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Completing many orders together
+    |--------------------------------------------------------------------------
+    |
+    | How many orders a shop can mark paid and done in one tap.
+    |
+    */
+
+    'complete_many' => [
+        'max' => (int) env('ORDERS_COMPLETE_MANY_MAX', 60),
+    ],
+
 ];

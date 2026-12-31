@@ -414,6 +414,31 @@ class OrderController extends Controller
         );
     }
 
+    /**
+     * POST /business/orders/complete — the money for many orders is in: mark
+     * them paid and done together. Each order says how it was paid. One that
+     * can not be closed (not accepted, already closed) is left as it is and
+     * comes back under `skipped` with the reason.
+     */
+    public function completeMany(Request $request): JsonResponse
+    {
+        $business = $this->business($request);
+        if (! $request->user()->canAtShop('settle_bills')) {
+            return ApiResponse::error('You don\'t have access to this. Please ask the owner.', ['permission' => ['settle_bills']], 403);
+        }
+        $validated = $request->validate([
+            'orders' => ['required', 'array', 'list', 'min:1', 'max:'.(int) config('orders.complete_many.max')],
+            'orders.*.id' => ['required', 'uuid', 'distinct'],
+            // Khata needs a mobile number for each bill, so it is not for many at once.
+            'orders.*.payment_method' => ['required', Rule::in([PaymentMethod::Cod->value, PaymentMethod::Upi->value, PaymentMethod::Card->value])],
+        ]);
+
+        $result = $this->orders->completeMany($business, $validated['orders'], $request->user());
+        $n = count($result['done']);
+
+        return ApiResponse::success($result, $n === 1 ? '1 order completed.' : "{$n} orders completed.");
+    }
+
     /** PATCH /business/orders/{uuid}/status */
     public function status(Request $request, string $uuid): JsonResponse
     {

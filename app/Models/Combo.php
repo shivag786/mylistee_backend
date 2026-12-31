@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Database\Factories\ComboFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -16,7 +17,7 @@ use Illuminate\Support\Str;
  */
 class Combo extends Model
 {
-    /** @use HasFactory<\Database\Factories\ComboFactory> */
+    /** @use HasFactory<ComboFactory> */
     use HasFactory, SoftDeletes;
 
     protected $fillable = [
@@ -86,7 +87,7 @@ class Combo extends Model
     public function totalPrice(): float
     {
         return (float) $this->items->sum(
-            fn (ComboItem $item) => (float) ($item->product?->selling_price ?? 0) * $item->quantity,
+            fn (ComboItem $item) => $item->unitPrice() * $item->quantity,
         );
     }
 
@@ -94,10 +95,27 @@ class Combo extends Model
     public function totalMrp(): float
     {
         return (float) $this->items->sum(function (ComboItem $item): float {
-            $unit = $item->product?->mrp ?? $item->product?->selling_price ?? 0;
+            // The MRP is the plain dish's: a size has its own price before the discount.
+            $variant = $item->variant();
+            $unit = $variant['price'] ?? $item->product?->mrp ?? $item->product?->selling_price ?? 0;
 
             return (float) $unit * $item->quantity;
         });
+    }
+
+    /**
+     * What is inside, for the kitchen, when a dish has a size the combo's own
+     * name does not say. Empty when the name says it all.
+     *
+     * @return list<string>
+     */
+    public function contents(): array
+    {
+        $sized = $this->items->contains(fn (ComboItem $i) => $i->variant() !== null && ! str_contains($this->name, (string) $i->label()));
+
+        return $sized
+            ? $this->items->map(fn (ComboItem $i) => ($i->quantity > 1 ? "{$i->quantity}× " : '').($i->label() ?? 'Item'))->values()->all()
+            : [];
     }
 
     /** What the customer saves vs buying the items separately. */

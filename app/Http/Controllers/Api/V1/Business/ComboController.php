@@ -10,6 +10,7 @@ use App\Services\ComboService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 /**
  * Combo builder CRUD for the owner (Phase 7.3). Combos bundle 2–5 of the
@@ -84,7 +85,7 @@ class ComboController extends Controller
             // Optional: left blank, the combo is named after its items.
             'name' => ['sometimes', 'nullable', 'string', 'max:120'],
             'combo_price' => [$required ? 'required' : 'sometimes', 'numeric', 'min:0', 'max:9999999'],
-            'tax_rate' => ['nullable', 'numeric', \Illuminate\Validation\Rule::in([0, 0.25, 3, 5, 12, 18, 28])],
+            'tax_rate' => ['nullable', 'numeric', Rule::in([0, 0.25, 3, 5, 12, 18, 28])],
             'product_category_id' => ['nullable', 'string'],
             'coins_earned' => ['nullable', 'integer', 'min:0', 'max:100000'],
             'wallet_coins_accepted' => ['nullable', 'boolean'],
@@ -98,6 +99,8 @@ class ComboController extends Controller
             'is_visible' => ['nullable', 'boolean'],
             'items' => $itemsRule,
             'items.*.product_id' => ['required_with:items', 'string'],
+            // The size, for a dish that has them.
+            'items.*.variant' => ['nullable', 'string', 'max:16'],
             'items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:20'],
         ]);
     }

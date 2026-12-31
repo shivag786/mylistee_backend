@@ -94,7 +94,7 @@ class RawStockService
             if ($comboItem->product === null) {
                 continue;
             }
-            foreach ($this->perUnit($comboItem->product) as $id => $qty) {
+            foreach ($this->perUnit($comboItem->product, $comboItem->variant_id) as $id => $qty) {
                 $per[$id] = round(($per[$id] ?? 0) + $qty * max(1, (int) $comboItem->quantity), 4);
             }
         }

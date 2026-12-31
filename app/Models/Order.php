@@ -50,6 +50,12 @@ class Order extends Model
         'payment_method',
         'payment_split',
         'payment_choice',
+        'upi_state',
+        'upi_amount',
+        'upi_paid',
+        'upi_asked_at',
+        'upi_checked_at',
+        'upi_checked_by',
         'online_amount',
         'convenience_fee',
         'platform_fee',
@@ -106,6 +112,10 @@ class Order extends Model
             'payment_method' => PaymentMethod::class,
             'payment_split' => 'array',
             'online_amount' => 'decimal:2',
+            'upi_amount' => 'decimal:2',
+            'upi_paid' => 'decimal:2',
+            'upi_asked_at' => 'datetime',
+            'upi_checked_at' => 'datetime',
             'convenience_fee' => 'decimal:2',
             'platform_fee' => 'decimal:2',
             'gateway_fee' => 'decimal:2',
@@ -148,6 +158,15 @@ class Order extends Model
         ];
     }
 
+    /** Paid to the shop's own UPI: the shop has to look at its bank… */
+    public const UPI_WAITING = 'waiting';
+
+    /** …the money is there… */
+    public const UPI_RECEIVED = 'received';
+
+    /** …or it is not. */
+    public const UPI_MISSING = 'missing';
+
     /** Whether the online share has landed. */
     public function isPaidOnline(): bool
     {
@@ -158,14 +177,15 @@ class Order extends Model
      * What the shop still has to collect at the counter.
      *
      * The online share comes off only once it has actually been captured -- an
-     * order sitting in AwaitingPayment has taken nothing yet. The convenience
+     * order sitting in AwaitingPayment has taken nothing yet. The same goes for the
+     * shop's own UPI: only what the shop says it received. The convenience
      * fee is never part of this: it paid for the gateway, not for the food.
      */
     public function amountDue(): float
     {
         $paid = $this->isPaidOnline() ? (float) $this->online_amount : 0.0;
 
-        return max(0.0, round((float) $this->total - $paid, 2));
+        return max(0.0, round((float) $this->total - $paid - (float) $this->upi_paid, 2));
     }
 
     /**

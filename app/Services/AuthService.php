@@ -160,6 +160,32 @@ class AuthService
     }
 
     /**
+     * Ask for the login PIN again before something that moves money. Shares the
+     * lockout of changing the PIN, so it can not be used to guess it.
+     *
+     * @throws ValidationException when the PIN is wrong, missing or locked out
+     */
+    public function confirmPin(User $user, string $pin): void
+    {
+        $key = 'pin-change:'.$user->id;
+        if (RateLimiter::tooManyAttempts($key, self::PIN_MAX_ATTEMPTS)) {
+            throw ValidationException::withMessages(['pin' => [$this->lockoutMessage(RateLimiter::availableIn($key))]]);
+        }
+        if ($user->pin === null) {
+            throw ValidationException::withMessages(['pin' => ['Set a login PIN for your account first.']]);
+        }
+        if ($pin === '') {
+            throw ValidationException::withMessages(['pin' => ['Enter your login PIN to change the UPI ID.']]);
+        }
+        if (! Hash::check($pin, $user->pin)) {
+            RateLimiter::hit($key, self::PIN_DECAY_SECONDS);
+
+            throw ValidationException::withMessages(['pin' => ['That is not your login PIN.']]);
+        }
+        RateLimiter::clear($key);
+    }
+
+    /**
      * A new random PIN for someone locked out, set by an admin who has checked
      * it is really them. The PIN is only ever in the return value: the server
      * keeps the hash. Every session is signed out, so whoever held the account

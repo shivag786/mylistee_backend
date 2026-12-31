@@ -100,6 +100,36 @@ class OrderAlertService
         });
     }
 
+    /** The customer is paying the shop's UPI now: look at the bank. */
+    public function upiToCheck(Order $order): void
+    {
+        $order->loadMissing(['business.owner', 'customer:id,name']);
+        $owner = $order->business?->owner;
+        if ($owner === null) {
+            return;
+        }
+        $people = [$owner];
+        foreach ($order->business->staff()->where('active', true)->with('user')->get() as $staff) {
+            if ($staff->user && $staff->allows('settle_bills')) {
+                $people[] = $staff->user;
+            }
+        }
+        $amount = OwnerAlertService::money((float) $order->upi_amount);
+        $who = trim((string) ($order->customer?->name ?? $order->customer_label));
+
+        DB::afterCommit(function () use ($people, $order, $amount, $who): void {
+            foreach ($people as $person) {
+                $this->notifications->notify(
+                    $person,
+                    NotificationType::OrderUpdate,
+                    "Check your bank: {$amount} by UPI",
+                    "Order {$order->token}".($who !== '' ? " · {$who}" : '').'. Tap Received when the money is there.',
+                    ['link' => '/business/orders', 'tag' => "order-upi-{$order->uuid}", 'orderId' => (string) $order->uuid],
+                );
+            }
+        });
+    }
+
     /** A sample alert, so an owner can check this phone rings. */
     public function test(User $owner): void
     {

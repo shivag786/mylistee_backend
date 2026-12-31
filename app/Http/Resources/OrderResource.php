@@ -7,6 +7,7 @@ use App\Enums\PaymentMethod;
 use App\Enums\ServiceType;
 use App\Models\Order;
 use App\Services\TaxService;
+use App\Services\UpiPaymentService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -115,6 +116,18 @@ class OrderResource extends JsonResource
             'onlineAmount' => (float) $this->online_amount,
             'convenienceFee' => (float) $this->convenience_fee,
             'paidOnline' => $this->isPaidOnline(),
+            // Paying the shop's own UPI: waiting (the shop checks its bank),
+            // received or missing; what was asked for and what came so far.
+            'upiState' => $this->upi_state,
+            'upiAmount' => (float) $this->upi_amount,
+            'upiPaid' => (float) $this->upi_paid,
+            'upiAskedAt' => $this->upi_asked_at?->toIso8601String(),
+            // Customer side: this bill can be paid by UPI now.
+            'canPayUpi' => $this->when(
+                ! $request->routeIs('business.*') && $this->relationLoaded('business'),
+                fn () => in_array($this->status, [OrderStatus::Placed, OrderStatus::Confirmed], true) && $this->amountDue() > 0 && $this->business !== null
+                    && app(UpiPaymentService::class)->available($this->business),
+            ),
             // What the shop still collects in person. The convenience fee is never
             // in it: that paid for the gateway, not the order.
             'amountDue' => $this->amountDue(),

@@ -56,7 +56,7 @@ return [
         'settle_bills' => [
             'name' => 'Collect payment',
             'description' => 'Mark bills paid (cash / UPI / card / split), merge or split bills, and keep the khata (udhaar)',
-            'routes' => ['business.orders.index', 'business.orders.status', 'business.orders.merge', 'business.orders.split', 'business.khata.*', 'business.orders.payment-message', 'business.orders.final-bill', 'business.orders.final-bill.preview', 'business.orders.final-bill.customer', 'business.payment-message.show', 'business.customers.store'],
+            'routes' => ['business.orders.index', 'business.orders.status', 'business.orders.upi-checks', 'business.orders.upi-checks.answer', 'business.orders.merge', 'business.orders.split', 'business.khata.*', 'business.orders.payment-message', 'business.orders.final-bill', 'business.orders.final-bill.preview', 'business.orders.final-bill.customer', 'business.payment-message.show', 'business.customers.store'],
         ],
         'cancel_orders' => [
             'name' => 'Cancel orders & remove items',

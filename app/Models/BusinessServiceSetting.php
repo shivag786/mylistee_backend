@@ -43,6 +43,9 @@ class BusinessServiceSetting extends Model
         'payment_mode',
         'partial_percent',
         'cod_enabled',
+        'upi_enabled',
+        'upi_auto_paid',
+        'repeat_minutes',
         'layout',
         'prep_minutes',
         'show_countdown',
@@ -63,6 +66,9 @@ class BusinessServiceSetting extends Model
             'delivery_fee' => 'decimal:2',
             'partial_percent' => 'integer',
             'cod_enabled' => 'boolean',
+            'upi_enabled' => 'boolean',
+            'upi_auto_paid' => 'boolean',
+            'repeat_minutes' => 'integer',
             'prep_minutes' => 'integer',
             'show_countdown' => 'boolean',
             'pickup_later' => 'boolean',
@@ -83,6 +89,12 @@ class BusinessServiceSetting extends Model
     public function prepMinutes(): int
     {
         return max(self::PREP_MIN, min(self::PREP_MAX, (int) ($this->prep_minutes ?: 15)));
+    }
+
+    /** For how long a second order joins the first bill; 0 is never. */
+    public function repeatMinutes(): int
+    {
+        return (int) ($this->repeat_minutes ?? config('orders.repeat.minutes'));
     }
 
     /** @return array<string, bool> each suggestion kind on or off */

@@ -13,8 +13,10 @@ use App\Models\Business;
 use App\Models\Order;
 use App\Services\DayReportService;
 use App\Services\KhataService;
+use App\Services\OrderPaymentService;
 use App\Services\OrderService;
 use App\Services\ShopPushService;
+use App\Services\UpiPaymentService;
 use App\Support\ApiResponse;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -437,6 +439,50 @@ class OrderController extends Controller
         $n = count($result['done']);
 
         return ApiResponse::success($result, $n === 1 ? '1 order completed.' : "{$n} orders completed.");
+    }
+
+    /**
+     * GET /business/orders/upi-checks — payments to the shop's own UPI it still
+     * has to find in its bank: today's, and older ones to clear.
+     */
+    public function upiChecks(Request $request, UpiPaymentService $upi): JsonResponse
+    {
+        return ApiResponse::success($this->upiPayload($this->business($request), $upi), 'UPI payments to check.');
+    }
+
+    /** POST /business/orders/upi-checks { orders: [uuid], received } — the shop's word on them. */
+    public function answerUpi(Request $request, UpiPaymentService $upi): JsonResponse
+    {
+        $business = $this->business($request);
+        $data = $request->validate([
+            'orders' => ['required', 'array', 'list', 'min:1', 'max:'.(int) config('orders.upi.list')],
+            'orders.*' => ['required', 'uuid', 'distinct'],
+            'received' => ['required', 'boolean'],
+        ]);
+        $orders = $business->orders()->whereIn('uuid', $data['orders'])->get();
+        if ($orders->count() !== count($data['orders'])) {
+            return ApiResponse::error('Order not found.', status: 404);
+        }
+        foreach ($orders as $order) {
+            $upi->answer($order, (bool) $data['received'], $request->user());
+        }
+
+        return ApiResponse::success($this->upiPayload($business, $upi), $data['received'] ? 'Marked received.' : 'Marked not received.');
+    }
+
+    /** @return array<string, mixed> */
+    private function upiPayload(Business $business, UpiPaymentService $upi): array
+    {
+        $checks = $upi->checks($business);
+
+        return [
+            ...$checks,
+            'waiting' => OrderResource::collection($checks['waiting']),
+            'old' => OrderResource::collection($checks['old']),
+            // A busy day of checking by hand, and Listee Pay (nothing to check) is not on.
+            'suggestListeePay' => $checks['today'] >= (int) config('orders.upi.nudge_from')
+                && ! app(OrderPaymentService::class)->optionsFor($business)['onlineAvailable'],
+        ];
     }
 
     /** PATCH /business/orders/{uuid}/status */

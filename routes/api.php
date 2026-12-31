@@ -65,6 +65,7 @@ use App\Http\Controllers\Api\V1\Business\OrderAlertController;
 use App\Http\Controllers\Api\V1\Business\OrderController as OwnerOrderController;
 use App\Http\Controllers\Api\V1\Business\PaymentMessageController;
 use App\Http\Controllers\Api\V1\Business\PayoutAccountController;
+use App\Http\Controllers\Api\V1\Business\PayWaysController;
 use App\Http\Controllers\Api\V1\Business\PersonalLinkController;
 use App\Http\Controllers\Api\V1\Business\ProductCategoryController;
 use App\Http\Controllers\Api\V1\Business\ProductController;
@@ -155,7 +156,10 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     // Asked by the website's own server for every visitor, so not counted per address.
     Route::get('businesses/{slug}/seo', [ShopSeoController::class, 'show'])->withoutMiddleware('throttle:api')->middleware('throttle:600,1')->name('businesses.seo');
     // The bill behind the "Pay now" button of a WhatsApp payment message.
-    Route::get('pay/{uuid}', [BillPayController::class, 'show'])->middleware('throttle:60,1')->name('bill.pay');
+    // It looks again by itself while the shop checks its bank, and a whole cafe shares one address.
+    Route::get('pay/{uuid}', [BillPayController::class, 'show'])->middleware('throttle:240,1')->name('bill.pay');
+    // The customer opens their UPI app for it, or pays later. Never marks it paid.
+    Route::post('pay/{uuid}', [BillPayController::class, 'pay'])->middleware('throttle:60,1')->name('bill.pay.when');
     // The bill as a PDF: the document Meta attaches to the WhatsApp bill message.
     Route::get('pay/{uuid}/bill', [BillPayController::class, 'pdf'])->middleware('throttle:120,1')->name('bill.pdf');
     // A shop's report file (PDF / Excel); the sealed link is the key, for 15 minutes.
@@ -555,6 +559,9 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::post('orders', [OwnerOrderController::class, 'store'])->name('orders.store');
             Route::post('orders/quote', [OwnerOrderController::class, 'quote'])->name('orders.quote');
             Route::get('walk-ins', [OwnerOrderController::class, 'walkIns'])->name('walk-ins');
+            // Payments to the shop's own UPI: check the bank, then say so.
+            Route::get('orders/upi-checks', [OwnerOrderController::class, 'upiChecks'])->name('orders.upi-checks');
+            Route::post('orders/upi-checks', [OwnerOrderController::class, 'answerUpi'])->middleware('throttle:60,1')->name('orders.upi-checks.answer');
             // Many paid orders at once, after a rush.
             Route::post('orders/complete', [OwnerOrderController::class, 'completeMany'])->middleware('throttle:20,1')->name('orders.complete');
             Route::patch('orders/{uuid}/status', [OwnerOrderController::class, 'status'])->name('orders.status');
@@ -593,6 +600,10 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             // Service modes + delivery fee (Phase 7.6 — table/service layer)
             Route::get('service-settings', [ServiceSettingController::class, 'show'])->name('service-settings.show');
             Route::put('service-settings', [ServiceSettingController::class, 'update'])->name('service-settings.update');
+            // Cash, the shop's own UPI, Listee Pay, and the second order on one bill. Owner only.
+            Route::get('pay-ways', [PayWaysController::class, 'show'])->name('pay-ways.show');
+            Route::put('pay-ways', [PayWaysController::class, 'update'])->name('pay-ways.update');
+            Route::put('upi', [PayWaysController::class, 'saveUpi'])->middleware('throttle:10,1')->name('upi.update');
 
             // Dining tables (Phase 7.6) — literal `reorder` before {uuid}
             Route::get('tables', [TableController::class, 'index'])->name('tables.index');

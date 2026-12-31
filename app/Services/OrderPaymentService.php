@@ -43,6 +43,9 @@ class OrderPaymentService
 
     public const CHOICE_COD = 'cod';
 
+    /** Straight to the shop's own UPI; the shop says when it came. */
+    public const CHOICE_UPI = 'upi';
+
     /** Razorpay will not open an order below one rupee. */
     private const GATEWAY_MINIMUM = 1.0;
 
@@ -63,7 +66,7 @@ class OrderPaymentService
      * whatever the shop chose -- otherwise a shop that switched cash off would
      * quietly stop taking orders the moment the admin had not set Razorpay up.
      *
-     * @return array{onlineAvailable: bool, codAvailable: bool, paymentMode: string, partialPercent: int, feePercent: float}
+     * @return array{onlineAvailable: bool, codAvailable: bool, upiAvailable: bool, paymentMode: string, partialPercent: int, feePercent: float}
      */
     public function optionsFor(Business $business): array
     {
@@ -73,10 +76,12 @@ class OrderPaymentService
         $planCounter = $access->allows($business, 'pay_counter');
         // The owner's Listee Pay switch: off means pay at the counter only.
         $online = ! $business->online_pay_hidden && $this->onlinePayBlocker($business) === null;
+        $upi = $planCounter && app(UpiPaymentService::class)->available($business);
 
         return [
             'onlineAvailable' => $online,
-            'codAvailable' => $planCounter && (! $online || (bool) $setting->cod_enabled),
+            'codAvailable' => $planCounter && ((! $online && ! $upi) || (bool) $setting->cod_enabled),
+            'upiAvailable' => $upi,
             'paymentMode' => $setting->payment_mode ?? 'full',
             'partialPercent' => (int) ($setting->partial_percent ?? 50),
             // A fee added to the customer's online payment. Off by default: the
@@ -116,6 +121,16 @@ class OrderPaymentService
             if (! $options['codAvailable']) {
                 throw ValidationException::withMessages([
                     'paymentChoice' => ['This shop takes payment online. Please choose Pay online.'],
+                ]);
+            }
+
+            return ['online' => 0.0, 'fee' => 0.0];
+        }
+
+        if ($choice === self::CHOICE_UPI) {
+            if (! $options['upiAvailable']) {
+                throw ValidationException::withMessages([
+                    'paymentChoice' => ['This shop does not take UPI here right now. Please choose another way to pay.'],
                 ]);
             }
 

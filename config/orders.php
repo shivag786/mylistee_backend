@@ -31,4 +31,34 @@ return [
         'max' => (int) env('ORDERS_COMPLETE_MANY_MAX', 60),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | A second order from the same customer
+    |--------------------------------------------------------------------------
+    |
+    | Within this many minutes it joins the first bill, when that bill is not
+    | paid and the order not complete. The shop picks one of the choices, or off.
+    |
+    */
+
+    'repeat' => [
+        'minutes' => (int) env('ORDERS_REPEAT_MINUTES', 120),
+        'choices' => [60, 120, 180, 240],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Payments to the shop's own UPI
+    |--------------------------------------------------------------------------
+    |
+    | How many payments the shop's "check your bank" list holds at once, and
+    | after how many checks in a day it is told about Listee Pay.
+    |
+    */
+
+    'upi' => [
+        'list' => (int) env('ORDERS_UPI_LIST', 100),
+        'nudge_from' => (int) env('ORDERS_UPI_NUDGE_FROM', 3),
+    ],
+
 ];

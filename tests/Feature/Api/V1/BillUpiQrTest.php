@@ -24,7 +24,7 @@ class BillUpiQrTest extends TestCase
 
     private function owner(): User
     {
-        $owner = User::factory()->businessOwner()->create();
+        $owner = User::factory()->businessOwner()->create(['pin' => '4826']);
         Business::factory()->create(['owner_id' => $owner->id]);
 
         return $owner;
@@ -45,7 +45,7 @@ class BillUpiQrTest extends TestCase
         $owner = $this->owner();
 
         $this->actingAs($owner)->putJson('/api/v1/business/billing', [
-            'upiId' => '  Sharma.Dhaba@OKAXIS ',
+            'upiId' => '  Sharma.Dhaba@OKAXIS ', 'pin' => '4826',
             'upiName' => '  Sharma   Dhaba ',
             'upiQrOnBill' => true,
             'upiQrWithAmount' => false,
@@ -68,11 +68,11 @@ class BillUpiQrTest extends TestCase
         $owner = $this->owner();
 
         foreach (['9876543210', 'shop@', '@okaxis', 'shop name@okaxis', 'shop@1bank'] as $bad) {
-            $this->actingAs($owner)->putJson('/api/v1/business/billing', ['upiId' => $bad])
+            $this->actingAs($owner)->putJson('/api/v1/business/billing', ['upiId' => $bad, 'pin' => '4826'])
                 ->assertStatus(422)
                 ->assertJsonValidationErrors('upiId');
         }
-        $this->actingAs($owner)->putJson('/api/v1/business/billing', ['upiId' => '9876543210@ybl'])->assertOk();
+        $this->actingAs($owner)->putJson('/api/v1/business/billing', ['upiId' => '9876543210@ybl', 'pin' => '4826'])->assertOk();
     }
 
     public function test_the_qr_needs_a_upi_id(): void
@@ -83,13 +83,13 @@ class BillUpiQrTest extends TestCase
             ->assertStatus(422)
             ->assertJsonValidationErrors('upiId');
 
-        $this->actingAs($owner)->putJson('/api/v1/business/billing', ['upiId' => 'shop@paytm', 'upiQrOnBill' => true])->assertOk();
+        $this->actingAs($owner)->putJson('/api/v1/business/billing', ['upiId' => 'shop@paytm', 'pin' => '4826', 'upiQrOnBill' => true])->assertOk();
 
         // Clearing the ID while the QR is on is refused; clearing both works.
-        $this->actingAs($owner)->putJson('/api/v1/business/billing', ['upiId' => null])
+        $this->actingAs($owner)->putJson('/api/v1/business/billing', ['upiId' => null, 'pin' => '4826'])
             ->assertStatus(422)
             ->assertJsonValidationErrors('upiId');
-        $this->actingAs($owner)->putJson('/api/v1/business/billing', ['upiId' => null, 'upiQrOnBill' => false])
+        $this->actingAs($owner)->putJson('/api/v1/business/billing', ['upiId' => null, 'pin' => '4826', 'upiQrOnBill' => false])
             ->assertOk()
             ->assertJsonPath('data.upiId', null)
             ->assertJsonPath('data.upiQrOnBill', false);

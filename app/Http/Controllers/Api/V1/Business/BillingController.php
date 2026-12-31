@@ -9,6 +9,7 @@ use App\Models\BusinessPosSetting;
 use App\Services\PlanAccessService;
 use App\Services\ReportPackService;
 use App\Services\TaxService;
+use App\Services\UpiPaymentService;
 use App\Support\ApiResponse;
 use App\Support\BillDesign;
 use Illuminate\Http\JsonResponse;
@@ -45,7 +46,7 @@ class BillingController extends Controller
     }
 
     /** PUT /business/billing */
-    public function update(Request $request): JsonResponse
+    public function update(Request $request, UpiPaymentService $upi): JsonResponse
     {
         $business = $this->business($request);
         $data = $request->validate([
@@ -61,7 +62,9 @@ class BillingController extends Controller
             'invoicePrefix' => ['nullable', 'string', 'max:5', 'regex:/^[A-Za-z0-9]*$/'],
             'billFooter' => ['nullable', 'string', 'max:200'],
             // name@bank, as UPI apps show it under the shop's QR.
-            'upiId' => ['nullable', 'string', 'max:100', 'regex:/^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9.-]{1,64}$/'],
+            'upiId' => ['nullable', 'string', 'max:100', PayWaysController::UPI_ID_RULE],
+            // A new UPI ID needs the owner's login PIN.
+            'pin' => ['nullable', 'string', 'max:12'],
             'upiName' => ['nullable', 'string', 'max:60'],
             'upiQrOnBill' => ['sometimes', 'boolean'],
             'upiQrWithAmount' => ['sometimes', 'boolean'],
@@ -91,6 +94,12 @@ class BillingController extends Controller
             return ApiResponse::error('Add your GSTIN to charge GST.', ['gstin' => ['Add your GSTIN to charge GST.']], 422);
         }
 
+        // Where the money goes: PIN and an alert to the owner when it changes.
+        if (array_key_exists('upiId', $data)) {
+            $upi->saveId($business, $request->user(), $data['upiId'], array_key_exists('upiName', $data) ? $data['upiName'] : $settings->upi_name, $data['pin'] ?? null);
+            $settings = $business->posSettings();
+        }
+
         if (array_key_exists('gstin', $data)) {
             $business->forceFill(['gst' => $data['gstin'] !== null ? strtoupper($data['gstin']) : null])->save();
         }
@@ -100,7 +109,7 @@ class BillingController extends Controller
             'pricesIncludeTax' => 'prices_include_tax', 'defaultTaxRate' => 'default_tax_rate',
             'serviceChargePercent' => 'service_charge_percent', 'roundOff' => 'round_off',
             'invoicePrefix' => 'invoice_prefix', 'billFooter' => 'bill_footer', 'dayStartHour' => 'day_start_hour',
-            'upiId' => 'upi_id', 'upiName' => 'upi_name', 'upiQrOnBill' => 'upi_qr_on_bill', 'upiQrWithAmount' => 'upi_qr_with_amount',
+            'upiName' => 'upi_name', 'upiQrOnBill' => 'upi_qr_on_bill', 'upiQrWithAmount' => 'upi_qr_with_amount',
         ];
         $fields = [];
         foreach ($map as $key => $column) {

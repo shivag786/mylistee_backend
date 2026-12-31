@@ -131,6 +131,11 @@ class OrderService
             // Anything to collect online holds the order back until it lands.
             $awaitingPayment = $online > 0;
 
+            // The customer goes to their UPI app next; the shop checks its bank.
+            $byUpi = $paymentChoice === OrderPaymentService::CHOICE_UPI && $total > 0
+                ? app(UpiPaymentService::class)->asked($total)
+                : [];
+
             // Refuses the order (with "Only N left") when a counted product is short.
             $stockTaken = $this->stock->deduct($priced['stockNeeds']);
 
@@ -143,6 +148,7 @@ class OrderService
                 'table_id' => $table?->id,
                 'status' => $awaitingPayment ? OrderStatus::AwaitingPayment : OrderStatus::Placed,
                 'payment_choice' => $paymentChoice,
+                ...$byUpi,
                 'online_amount' => $online,
                 'convenience_fee' => $fee,
                 'platform_fee' => $fees['platform'],
@@ -185,7 +191,7 @@ class OrderService
             // An order waiting on its online payment is not an order for the shop
             // yet -- OrderPaymentService notifies them when the money lands.
             if (! $awaitingPayment) {
-                $this->alerts->newOrder($order);
+                $this->alerts->newOrder($order, $byUpi !== [] && ! $business->serviceSetting?->upi_auto_paid ? 'Paying by UPI. Check your bank for '.OwnerAlertService::money($total).'.' : null);
             }
 
             return $order->load('items');
@@ -691,6 +697,11 @@ class OrderService
                     throw ValidationException::withMessages(['order' => ["Order {$o->token} is not an open bill. Only accepted, unpaid bills can be merged."]]);
                 }
             }
+            foreach ([$from, $into] as $o) {
+                if ($o->upi_state === Order::UPI_WAITING || (float) $o->upi_paid > 0) {
+                    throw ValidationException::withMessages(['order' => ["Order {$o->token} has a UPI payment, so it is settled on its own."]]);
+                }
+            }
             if ($from->isPaidOnline() || (float) $from->online_amount > 0 || (int) $from->coins_used > 0 || $from->coupon_id !== null) {
                 throw ValidationException::withMessages(['order' => ["Order {$from->token} has an online payment, coins or a coupon, so it is settled on its own."]]);
             }
@@ -781,6 +792,10 @@ class OrderService
             }
             if ($order->isPaidOnline() || (float) $order->online_amount > 0 || (int) $order->coins_used > 0) {
                 throw ValidationException::withMessages(['order' => ['This bill has an online payment or coins, so it can\'t be split.']]);
+            }
+
+            if ($order->upi_state === Order::UPI_WAITING || (float) $order->upi_paid > 0) {
+                throw ValidationException::withMessages(['order' => ['This bill has a UPI payment, so it can\'t be split.']]);
             }
 
             $moving = [];
@@ -984,19 +999,15 @@ class OrderService
     }
 
     /**
-     * Work an edited order's bill out again from its lines (their prices stay
-     * as they were when added). Coins spent beyond the new bill go back.
+     * What this order comes to with these lines on it: its own discount, coupon
+     * and coins worked out again. Changes nothing.
      *
-     * @throws ValidationException
+     * @param  list<array{amount: float, rate: float|null}>  $lines
+     * @return array{subtotal: float, billDiscount: float, couponDiscount: float, manualDiscount: float, coinsUsed: int, coinDiscount: float, bill: array<string, mixed>}
      */
-    private function reprice(Order $order): void
+    private function billOf(Order $order, array $lines): array
     {
-        $order->load('items');
-        if ($order->items->isEmpty()) {
-            throw ValidationException::withMessages(['items' => ['An order needs at least one item. Cancel it instead.']]);
-        }
-
-        $subtotal = round((float) $order->items->sum(fn ($i) => (float) $i->unit_price * (int) $i->quantity), 2);
+        $subtotal = round(array_sum(array_column($lines, 'amount')), 2);
         $billDiscount = 0.0;
         $couponDiscount = 0.0;
         if ($order->coupon_id !== null) {
@@ -1016,19 +1027,46 @@ class OrderService
 
         $coinValue = max(1, (int) config('loyalty.coin_value', 1));
         $coinsUsed = (int) min((int) $order->coins_used, floor($discounted / $coinValue));
+        $coinDiscount = round($coinsUsed * $coinValue, 2);
+
+        return [
+            'subtotal' => $subtotal,
+            'billDiscount' => $billDiscount,
+            'couponDiscount' => $couponDiscount,
+            'manualDiscount' => $manualDiscount,
+            'coinsUsed' => $coinsUsed,
+            'coinDiscount' => $coinDiscount,
+            // Taxed as the order was first priced (a settings change mid-meal doesn't flip it).
+            'bill' => $this->tax->compute(
+                $order->business,
+                $lines,
+                $billDiscount + $couponDiscount + $manualDiscount + $coinDiscount,
+                (float) $order->delivery_fee,
+                $order->tax_mode,
+            ),
+        ];
+    }
+
+    /**
+     * Work an edited order's bill out again from its lines (their prices stay
+     * as they were when added). Coins spent beyond the new bill go back.
+     *
+     * @throws ValidationException
+     */
+    private function reprice(Order $order): void
+    {
+        $order->load('items');
+        if ($order->items->isEmpty()) {
+            throw ValidationException::withMessages(['items' => ['An order needs at least one item. Cancel it instead.']]);
+        }
+
+        [
+            'subtotal' => $subtotal, 'billDiscount' => $billDiscount, 'couponDiscount' => $couponDiscount,
+            'manualDiscount' => $manualDiscount, 'coinsUsed' => $coinsUsed, 'coinDiscount' => $coinDiscount, 'bill' => $bill,
+        ] = $this->billOf($order, $order->items->map(fn ($i) => ['amount' => (float) $i->unit_price * (int) $i->quantity, 'rate' => $i->tax_rate !== null ? (float) $i->tax_rate : null])->all());
         if ($coinsUsed < (int) $order->coins_used && $order->customer) {
             $this->loyalty->refund($order->customer, (int) $order->coins_used - $coinsUsed, $order->business, $order, "Coins back: order {$order->token} changed");
         }
-        $coinDiscount = round($coinsUsed * $coinValue, 2);
-
-        // Taxed as the order was first priced (a settings change mid-meal doesn't flip it).
-        $bill = $this->tax->compute(
-            $order->business,
-            $order->items->map(fn ($i) => ['amount' => (float) $i->unit_price * (int) $i->quantity, 'rate' => $i->tax_rate !== null ? (float) $i->tax_rate : null])->all(),
-            $billDiscount + $couponDiscount + $manualDiscount + $coinDiscount,
-            (float) $order->delivery_fee,
-            $order->tax_mode,
-        );
         foreach ($order->items->values() as $i => $item) {
             $item->update(['tax_rate' => $bill['lines'][$i]['rate'], 'taxable_value' => $bill['lines'][$i]['taxable'], 'tax_amount' => $bill['lines'][$i]['tax']]);
         }
@@ -1138,6 +1176,10 @@ class OrderService
         if ($items === []) {
             throw ValidationException::withMessages(['items' => ['Pick something to add.']]);
         }
+        // The amount the customer is paying right now must not move under them.
+        if ($order->upi_state === Order::UPI_WAITING) {
+            throw ValidationException::withMessages(['order' => ['The shop is checking your payment for this order. Please place a new order.']]);
+        }
 
         $before = (float) $order->total;
         $order = $this->edit($order, ['add' => $items], null, true);
@@ -1146,6 +1188,64 @@ class OrderService
         $this->alerts->itemsAdded($order, $added);
 
         return $order;
+    }
+
+    /**
+     * The customer's open bill a new order can join: same shop, served the same
+     * way (and at the same table), nothing paid on it, not complete, and placed
+     * within the time the shop chose.
+     */
+    public function joinable(Business $business, ?User $customer, ?ServiceType $serviceType, ?string $tableUuid): ?Order
+    {
+        $minutes = $business->serviceSetting?->repeatMinutes() ?? (int) config('orders.repeat.minutes');
+        if ($customer === null || $minutes <= 0) {
+            return null;
+        }
+        $type = $serviceType ?? ServiceType::default();
+
+        return $business->orders()
+            ->where('customer_id', $customer->id)
+            ->where(fn ($q) => $q->where('source', '!=', 'counter')->orWhereNull('source'))
+            ->whereIn('status', Order::TABLE_OPEN)
+            ->where('service_type', $type->value)
+            ->where('placed_at', '>=', Carbon::now()->subMinutes($minutes))
+            ->where('online_amount', '<=', 0)
+            ->where('upi_paid', '<=', 0)
+            ->where(fn ($q) => $q->whereNull('upi_state')->orWhere('upi_state', Order::UPI_MISSING))
+            ->when(filled($tableUuid), fn ($q) => $q->whereHas('diningTable', fn ($t) => $t->where('uuid', $tableUuid)))
+            ->with(['items', 'business'])
+            ->latest('id')
+            ->first();
+    }
+
+    /**
+     * What the open bill comes to with these items on it, before anything is
+     * placed.
+     *
+     * @param  list<array<string, mixed>>  $items
+     * @return array{id: string, token: string, serial: int|null, placedAt: string|null, total: float, adds: float, totalAfter: float}|null
+     */
+    public function joinPreview(Business $business, ?User $customer, array $items, ?ServiceType $serviceType, ?string $tableUuid): ?array
+    {
+        $order = $this->joinable($business, $customer, $serviceType, $tableUuid);
+        if ($order === null) {
+            return null;
+        }
+        $lines = $this->priceItems($business, $items)['lines'];
+        $after = $this->billOf($order, [
+            ...$order->items->map(fn ($i) => ['amount' => (float) $i->unit_price * (int) $i->quantity, 'rate' => $i->tax_rate !== null ? (float) $i->tax_rate : null])->all(),
+            ...self::taxLines($lines),
+        ])['bill']['total'];
+
+        return [
+            'id' => $order->uuid,
+            'token' => (string) $order->token,
+            'serial' => $order->serial,
+            'placedAt' => $order->placed_at?->toIso8601String(),
+            'total' => (float) $order->total,
+            'adds' => round($after - (float) $order->total, 2),
+            'totalAfter' => (float) $after,
+        ];
     }
 
     /** A making time kept inside what a shop may promise. */
@@ -1673,13 +1773,19 @@ class OrderService
     /** @param  list<array<string, mixed>>|null  $payments */
     private function markPaid(Order $order, User $actor, ?PaymentMethod $paymentMethod = null, ?array $payments = null): void
     {
-        [$method, $split, $onKhata] = $this->settle($order, $paymentMethod, $payments);
+        // The customer chose UPI and the shop closes the order without saying how.
+        if ($paymentMethod === null && empty($payments) && $order->upi_state === Order::UPI_WAITING) {
+            $paymentMethod = PaymentMethod::Upi;
+        }
+        [$method, $split, $onKhata] = $this->withUpiPaid($order, $this->settle($order, $paymentMethod, $payments));
         $order->update([
             'status' => OrderStatus::Paid,
             'paid_at' => Carbon::now(),
             'paid_by' => $actor->id,
             'payment_method' => $method,
             'payment_split' => $split,
+            // Paid another way after all: that UPI payment is not missing any more.
+            ...($order->upi_state !== null && $order->upi_state !== Order::UPI_RECEIVED ? ['upi_state' => null] : []),
         ]);
 
         // The bill's invoice number; a shop billing GST per bill pays per bill.
@@ -1732,8 +1838,8 @@ class OrderService
             $this->notifications->notify(
                 $order->customer,
                 NotificationType::OrderUpdate,
-                'Payment received ✅',
-                "Your order {$order->token} at {$order->business->name} is paid. Thank you!{$coins}",
+                (float) $order->upi_paid > 0 ? 'Order completed ✅' : 'Payment received ✅',
+                "Your order {$order->token} at {$order->business->name} is ".((float) $order->upi_paid > 0 ? 'complete' : 'paid').". Thank you!{$coins}",
                 ['link' => '/wallet'],
             );
         }
@@ -1803,6 +1909,40 @@ class OrderService
         return [PaymentMethod::from((string) array_key_first($parts)), $split, (float) ($parts[PaymentMethod::Credit->value] ?? 0)];
     }
 
+    /**
+     * What the shop already received on its UPI goes on the bill beside what
+     * was collected when it closed.
+     *
+     * @param  array{0: PaymentMethod, 1: list<array{method: string, amount: float}>|null, 2: float}  $settled
+     * @return array{0: PaymentMethod, 1: list<array{method: string, amount: float}>|null, 2: float}
+     */
+    private function withUpiPaid(Order $order, array $settled): array
+    {
+        [$method, $split, $onKhata] = $settled;
+        $due = $order->amountDue();
+        $online = $order->isPaidOnline() ? (float) $order->online_amount : 0.0;
+        $upi = min((float) $order->upi_paid, round((float) $order->total - $online, 2));
+        if ($upi <= 0) {
+            return $settled;
+        }
+        if ($due <= 0) {
+            return [PaymentMethod::Upi, null, 0.0];
+        }
+
+        $parts = [];
+        foreach ($split ?? [['method' => $method->value, 'amount' => $due]] as $p) {
+            $parts[$p['method']] = (float) $p['amount'];
+        }
+        $parts[PaymentMethod::Upi->value] = round(($parts[PaymentMethod::Upi->value] ?? 0) + $upi, 2);
+        arsort($parts);
+
+        return [
+            PaymentMethod::from((string) array_key_first($parts)),
+            count($parts) > 1 ? array_map(fn ($m, $a) => ['method' => $m, 'amount' => $a], array_keys($parts), array_values($parts)) : null,
+            $onKhata,
+        ];
+    }
+
     private function markCancelled(Order $order, ?User $actor = null, ?string $reason = null): void
     {
         // Refund first: if the gateway refuses, the cancel is refused with it,
@@ -1844,7 +1984,8 @@ class OrderService
                 $order->customer,
                 NotificationType::OrderUpdate,
                 'Order cancelled',
-                "Your order {$order->token} at {$order->business->name} was cancelled.",
+                "Your order {$order->token} at {$order->business->name} was cancelled."
+                    .((float) $order->upi_paid > 0 ? ' Ask the shop for your '.OwnerAlertService::money((float) $order->upi_paid).' back.' : ''),
                 ['link' => '/wallet'],
             );
             $this->whatsapp->order('order_cancelled', $order);

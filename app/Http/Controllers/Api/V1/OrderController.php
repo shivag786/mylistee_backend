@@ -112,7 +112,7 @@ class OrderController extends Controller
             'deliveryLng' => ['nullable', 'numeric', 'between:-180,180', 'required_with:deliveryLat'],
             // Optional: a client that predates online payment sends none, which
             // means cash. See OrderService::place().
-            'paymentChoice' => ['nullable', Rule::in([OrderPaymentService::CHOICE_ONLINE, OrderPaymentService::CHOICE_COD])],
+            'paymentChoice' => ['nullable', Rule::in([OrderPaymentService::CHOICE_ONLINE, OrderPaymentService::CHOICE_COD, OrderPaymentService::CHOICE_UPI])],
             'couponCode' => ['nullable', 'string', 'max:24'],
             // A later pickup time (ISO 8601); none means as soon as possible.
             'pickupAt' => ['nullable', 'date'],
@@ -226,6 +226,12 @@ class OrderController extends Controller
         // A plan without ordering shows the menu as a catalogue.
         $quote['acceptingOrders'] = $business->acceptsOrders(filled($validated['table'] ?? null), (bool) ($validated['tableScanned'] ?? false))
             && $this->access()->orderingOpen($business);
+
+        // Ordering again soon: the items can go on the customer's open bill. A
+        // coupon or coins belong to a bill of their own.
+        $quote['joins'] = blank($validated['couponCode'] ?? null) && ($validated['coinsToUse'] ?? 0) === 0
+            ? $this->orders->joinPreview($business, $request->user('sanctum'), $validated['items'], isset($validated['serviceType']) ? ServiceType::from($validated['serviceType']) : null, $validated['table'] ?? null)
+            : null;
 
         return ApiResponse::success($quote, 'Quote.');
     }

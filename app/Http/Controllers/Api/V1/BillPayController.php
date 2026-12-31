@@ -6,11 +6,14 @@ use App\Enums\OrderStatus;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
 use App\Models\Order;
+use App\Services\UpiPaymentService;
 use App\Support\ApiResponse;
 use App\Support\BillPdf;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 
 /**
  * The page behind the "Pay now" button in the payment message
@@ -28,6 +31,23 @@ class BillPayController extends Controller
         return $bill === null
             ? ApiResponse::error('Bill not found.', status: 404)
             : ApiResponse::success($bill, ($bill['demo'] ?? false) ? 'Test bill.' : 'Bill.');
+    }
+
+    /**
+     * POST /pay/{uuid} { when: now | later } — the customer opens their UPI app
+     * (the shop is asked to check its bank), or pays later after all. It never
+     * marks anything paid: only the shop does.
+     */
+    public function pay(Request $request, string $uuid, UpiPaymentService $upi): JsonResponse
+    {
+        $data = $request->validate(['when' => ['required', Rule::in(['now', 'later'])]]);
+        $order = Order::where('uuid', $uuid)->first();
+        if ($order === null) {
+            return ApiResponse::error('Bill not found.', status: 404);
+        }
+        $data['when'] === 'now' ? $upi->ask($order) : $upi->later($order);
+
+        return ApiResponse::success($this->bill($uuid), 'Saved.');
     }
 
     /**
@@ -117,6 +137,10 @@ class BillPayController extends Controller
                 'total' => round((float) $i->unit_price * (int) $i->quantity, 2),
             ])->values(),
             'upi' => filled($settings->upi_id) ? ['id' => $settings->upi_id, 'name' => $settings->upi_name ?: $order->business->name] : null,
+            // The shop checks its bank and answers here: waiting | received | missing.
+            'upiCheck' => app(UpiPaymentService::class)->available($order->business),
+            'upiState' => $order->upi_state,
+            'upiPaid' => (float) $order->upi_paid,
         ];
     }
 

@@ -3,15 +3,20 @@
 namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Enums\BusinessStatus;
+use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Admin\AdminBusinessResource;
 use App\Models\Business;
 use App\Models\BusinessCategory;
+use App\Models\WhatsAppTemplate;
 use App\Services\AuditService;
+use App\Services\AuthService;
 use App\Services\ImageStorageService;
+use App\Services\WhatsApp\WhatsAppSender;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Validation\Rule;
 
 /**
@@ -23,13 +28,14 @@ class BusinessController extends Controller
     public function __construct(
         private readonly AuditService $audit,
         private readonly ImageStorageService $images,
+        private readonly AuthService $auth,
     ) {}
 
     /** GET /admin/businesses */
     public function index(Request $request): JsonResponse
     {
         $query = Business::query()
-            ->with(['owner:id,name,email,phone,pin_plain', 'category:id,name'])
+            ->with(['owner:id,name,email,phone', 'category:id,name'])
             ->when($request->string('search')->trim()->value(), function ($q, $search): void {
                 $q->where(function ($sub) use ($search): void {
                     $sub->where('name', 'like', "%{$search}%")
@@ -144,6 +150,32 @@ class BusinessController extends Controller
         );
     }
 
+    /**
+     * POST /admin/businesses/{uuid}/reset-owner-pin — for an owner who forgot
+     * their PIN. Shown in this response only; signs the owner out everywhere.
+     */
+    public function resetOwnerPin(Request $request, string $uuid): JsonResponse
+    {
+        $business = Business::where('uuid', $uuid)->with('owner')->first();
+        if ($business === null) {
+            return ApiResponse::error('Business not found.', status: 404);
+        }
+
+        // An admin's own account changes its PIN from its profile, never here.
+        $owner = $business->owner;
+        if ($owner === null || $owner->role !== UserRole::BusinessOwner || blank($owner->phone)) {
+            return ApiResponse::error('This shop has no owner who signs in with a mobile number and PIN.', status: 422);
+        }
+
+        $pin = $this->auth->resetPin($owner);
+        $this->audit->log($request->user(), 'business.owner_pin_reset', $business, "Reset the owner's PIN for {$business->name} and signed out every session");
+
+        return ApiResponse::success(
+            ['pin' => $pin, 'phone' => $owner->phone],
+            'PIN reset. Share it with the owner -- it will not be shown again.',
+        );
+    }
+
     /** POST /admin/businesses/{uuid}/image — upload/replace the logo or banner. */
     public function uploadImage(Request $request, string $uuid): JsonResponse
     {
@@ -214,18 +246,18 @@ class BusinessController extends Controller
     {
         $business = Business::where('uuid', $uuid)->with('owner')->firstOrFail();
         $phone = (string) ($business->owner?->phone ?: $business->whatsapp ?: $business->phone);
-        $template = \App\Models\WhatsAppTemplate::where('name', 'listee_vendor_welcome')->first();
+        $template = WhatsAppTemplate::where('name', 'listee_vendor_welcome')->first();
         if ($template === null || $phone === '') {
             return ApiResponse::error($template === null
                 ? 'The listee_vendor_welcome template is not in WhatsApp → Templates. Sync templates first.'
                 : 'This shop has no mobile number.', null, 422);
         }
 
-        $message = app(\App\Services\WhatsApp\WhatsAppSender::class)->send(
+        $message = app(WhatsAppSender::class)->send(
             template: $template,
             phone: $phone,
             purpose: 'vendor_welcome',
-            context: \App\Services\WhatsApp\WhatsAppSender::shopContext($business),
+            context: WhatsAppSender::shopContext($business),
             typed: [
                 'body.0' => $business->owner?->name ?: $business->name,
                 'body.1' => $business->name,
@@ -257,7 +289,7 @@ class BusinessController extends Controller
     }
 
     /**
-     * @param  \Illuminate\Pagination\LengthAwarePaginator<int, Business>  $page
+     * @param  LengthAwarePaginator<int, Business>  $page
      * @return array<string, int>
      */
     private function pageMeta($page): array

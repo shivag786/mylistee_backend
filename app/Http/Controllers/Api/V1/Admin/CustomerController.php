@@ -7,11 +7,13 @@ use App\Enums\UserStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Admin\AdminCustomerResource;
 use App\Models\User;
+use App\Rules\StrongPin;
 use App\Services\AuditService;
-use App\Services\AuthService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 
 /**
@@ -20,10 +22,7 @@ use Illuminate\Validation\Rule;
  */
 class CustomerController extends Controller
 {
-    public function __construct(
-        private readonly AuditService $audit,
-        private readonly AuthService $auth,
-    ) {}
+    public function __construct(private readonly AuditService $audit) {}
 
     /** GET /admin/customers */
     public function index(Request $request): JsonResponse
@@ -149,12 +148,29 @@ class CustomerController extends Controller
             return ApiResponse::error('This customer has no mobile number, so a PIN cannot be used to sign in.', status: 422);
         }
 
-        $pin = $this->auth->resetPin($customer);
+        $pin = $this->freshPin();
+
+        $customer->forceFill(['pin' => $pin, 'pin_plain' => null])->save();
+        $customer->tokens()->delete();
+
+        // Lift any lockout their failed guesses left, so the new PIN works now.
+        RateLimiter::clear('pin-login:'.mb_strtolower(trim($customer->phone)));
+
         $this->audit->log($request->user(), 'customer.pin_reset', $customer, 'Reset PIN and signed out every session');
 
         return ApiResponse::success(
             ['pin' => $pin, 'phone' => $customer->phone],
             'PIN reset. Share it with the customer -- it will not be shown again.',
         );
+    }
+
+    /** A random six-digit PIN that clears the same bar a customer's own must. */
+    private function freshPin(): string
+    {
+        do {
+            $pin = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+        } while (Validator::make(['pin' => $pin], ['pin' => [new StrongPin]])->fails());
+
+        return $pin;
     }
 }

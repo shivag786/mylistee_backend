@@ -74,6 +74,7 @@ class AccountController extends Controller
                 'gender' => null,
                 'anniversary' => null,
                 'pin' => null,
+                'pin_plain' => null,
                 'password' => null,
                 'status' => UserStatus::Blocked->value,
             ])->save();

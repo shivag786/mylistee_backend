@@ -41,6 +41,7 @@ class DemoAccountSeeder extends Seeder
                 'name' => 'Platform Admin',
                 'phone' => self::ADMIN_PHONE,
                 'pin' => self::DEFAULT_PIN,
+                'pin_plain' => self::DEFAULT_PIN,
                 'role' => UserRole::Admin,
                 'status' => UserStatus::Active,
                 'provider' => 'pin',
@@ -54,6 +55,7 @@ class DemoAccountSeeder extends Seeder
                 'name' => 'Demo Owner',
                 'phone' => self::OWNER_PHONE,
                 'pin' => self::DEFAULT_PIN,
+                'pin_plain' => self::DEFAULT_PIN,
                 'role' => UserRole::BusinessOwner,
                 'status' => UserStatus::Active,
                 'provider' => 'pin',
@@ -71,9 +73,17 @@ class DemoAccountSeeder extends Seeder
                         $owner->phone = $owner->businesses()->orderByDesc('id')->value('phone');
                     }
                     $owner->pin = self::DEFAULT_PIN;
+                    $owner->pin_plain = self::DEFAULT_PIN;
                     $owner->save();
                 }
             });
+
+        // Owners seeded before pin_plain existed: record the known default so the
+        // admin panel can show their credentials.
+        User::where('role', UserRole::BusinessOwner->value)
+            ->whereNotNull('pin')
+            ->whereNull('pin_plain')
+            ->update(['pin_plain' => self::DEFAULT_PIN]);
     }
 
     private function ensureBusiness(User $owner): void

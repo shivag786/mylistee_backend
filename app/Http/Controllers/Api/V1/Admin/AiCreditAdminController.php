@@ -113,7 +113,7 @@ class AiCreditAdminController extends Controller
 
     public function settings(Request $request): JsonResponse
     {
-        $data = $request->validate(['ideasPerAnswer' => ['required', 'integer', 'min:1', 'max:10']]);
+        $data = $request->validate(['ideasPerAnswer' => ['required', 'integer', 'min:1', 'max:'.AiAssistantService::MAX_IDEAS]]);
         $this->settings->set(['aiIdeasPerAnswer' => $data['ideasPerAnswer']]);
 
         return ApiResponse::success(['ideasPerAnswer' => $this->ai->ideasPerAnswer()], 'Saved.');

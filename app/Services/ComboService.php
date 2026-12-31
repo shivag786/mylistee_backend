@@ -23,7 +23,7 @@ class ComboService
 
     /**
      * @param  array<string, mixed>  $data
-     * @param  array<int, array{product_id: string, quantity?: int}>  $items
+     * @param  array<int, array{product_id: string, variant?: string|null, quantity?: int}>  $items
      */
     public function create(Business $business, array $data, array $items, ?UploadedFile $image, User $actor): Combo
     {
@@ -62,7 +62,7 @@ class ComboService
 
     /**
      * @param  array<string, mixed>  $data
-     * @param  array<int, array{product_id: string, quantity?: int}>|null  $items
+     * @param  array<int, array{product_id: string, variant?: string|null, quantity?: int}>|null  $items
      */
     public function update(Combo $combo, array $data, ?array $items, ?UploadedFile $image, User $actor): Combo
     {
@@ -112,7 +112,7 @@ class ComboService
     {
         $combo->name = Str::limit(
             $combo->load('items.product')->items
-                ->map(fn ($item) => ($item->quantity > 1 ? "{$item->quantity}× " : '').($item->product?->name ?? 'Item'))
+                ->map(fn ($item) => ($item->quantity > 1 ? "{$item->quantity}× " : '').($item->label() ?? 'Item'))
                 ->implode(' + '),
             120,
         );
@@ -123,7 +123,7 @@ class ComboService
      * Replace the combo's items. Enforces the 2–5 product rule and same-business
      * ownership.
      *
-     * @param  array<int, array{product_id: string, quantity?: int}>  $items
+     * @param  array<int, array{product_id: string, variant?: string|null, quantity?: int}>  $items
      *
      * @throws ValidationException
      */
@@ -136,6 +136,13 @@ class ComboService
             ]);
         }
 
+        $picks = array_map(fn (array $i) => $i['product_id'].'|'.($i['variant'] ?? ''), $items);
+        if (count($picks) !== count(array_unique($picks))) {
+            throw ValidationException::withMessages([
+                'items' => ['The same item is there twice. Raise its quantity instead.'],
+            ]);
+        }
+
         $combo->items()->delete();
 
         foreach ($items as $item) {
@@ -145,8 +152,15 @@ class ComboService
                     'items' => ['One of the selected products is not in your menu.'],
                 ]);
             }
+            $variant = $item['variant'] ?? null;
+            if ($variant !== null && ! collect($product->variants())->contains('id', $variant)) {
+                throw ValidationException::withMessages([
+                    'items' => ["{$product->name}: this size is no longer on your menu."],
+                ]);
+            }
             $combo->items()->create([
                 'product_id' => $product->id,
+                'variant_id' => $variant,
                 'quantity' => max(1, (int) ($item['quantity'] ?? 1)),
             ]);
         }

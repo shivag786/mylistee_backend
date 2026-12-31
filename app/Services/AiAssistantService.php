@@ -63,6 +63,9 @@ class AiAssistantService
     /** Shown as the limit when a plan has unlimited AI answers. */
     public const UNLIMITED = 100000;
 
+    /** Enough to choose from; a longer list only confuses the shop. */
+    public const MAX_IDEAS = 5;
+
     /**
      * AI answers a month for this shop's plan; null = unlimited. A shop with
      * no plan at all falls back to the admin's old single limit.
@@ -77,10 +80,10 @@ class AiAssistantService
         return $plan->ai_answers_per_month === null ? null : max(0, (int) $plan->ai_answers_per_month);
     }
 
-    /** Ideas in one answer (admin setting, 1–10). */
+    /** Ideas in one answer (admin setting, 1–5). */
     public function ideasPerAnswer(): int
     {
-        return min(10, max(1, (int) $this->settings->get('aiIdeasPerAnswer', 3)));
+        return min(self::MAX_IDEAS, max(1, (int) $this->settings->get('aiIdeasPerAnswer', 3)));
     }
 
     /**

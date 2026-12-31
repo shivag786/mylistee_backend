@@ -38,6 +38,8 @@ class StartGameRequest extends FormRequest
             'prizes.*.price' => ['required', 'numeric', 'min:1', 'max:1000000'],
             'prizes.*.items' => ['required', 'array', 'list', 'min:1', 'max:'.(int) config('games.combo_items.max')],
             'prizes.*.items.*.productId' => ['required', 'uuid'],
+            // The size, for a dish that has them; without it, the cheapest one.
+            'prizes.*.items.*.variant' => ['nullable', 'string', 'max:16'],
             'prizes.*.items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:9'],
             // How an earlier page sent it: dropped silently, the shop would miss a prize.
             'safePrize' => ['prohibited'],

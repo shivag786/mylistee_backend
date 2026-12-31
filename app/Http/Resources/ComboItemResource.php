@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\ComboItem;
+use App\Models\Product;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Storage;
@@ -21,9 +22,13 @@ class ComboItemResource extends JsonResource
 
         return [
             'productId' => $product?->uuid,
-            'name' => $product?->name,
+            'variant' => $this->variant_id,
+            // The size on its own, for a small tag beside the name.
+            'size' => ($size = $this->variant()) !== null ? Product::variantLabel($size) : null,
+            // With the size, so every screen says what is really inside: "Momos (Full)".
+            'name' => $product === null ? null : $this->resource->label(),
             'imageUrl' => $product?->image_path ? Storage::disk('public')->url($product->image_path) : null,
-            'sellingPrice' => $product !== null ? (float) $product->selling_price : null,
+            'sellingPrice' => $product !== null ? $this->unitPrice() : null,
             'quantity' => (int) $this->quantity,
         ];
     }

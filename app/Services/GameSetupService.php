@@ -77,7 +77,7 @@ class GameSetupService
      *
      * @return array<string, mixed>
      */
-    public function page(Business $business, string $game, int $page = 1): array
+    public function page(Business $business, string $game, int $page = 1, bool $sizes = false): array
     {
         $winners = $this->won($business, $game)->with('customer:id,name')->latest('won_at')->latest('id')
             ->paginate(self::WINNERS_PER_PAGE, ['*'], 'page', max(1, $page));
@@ -95,7 +95,7 @@ class GameSetupService
                 // Till when a prize won right now works.
                 'prizeUntil' => $this->terms->until($business, now((string) config('app.business_timezone'))->addHours((int) config('games.prize_hours')))->toIso8601String(),
             ],
-            'menu' => $game === self::SPIN ? [] : $this->menu($business),
+            'menu' => $game === self::SPIN ? [] : $this->menu($business, $sizes),
             // The last run's prizes, to start again with.
             'last' => $game === self::SPIN ? null : $this->lastRun($business, $game),
             'message' => $game === self::SPIN ? null : $this->message->state($business),
@@ -277,7 +277,7 @@ class GameSetupService
             'perDay' => $p->perDay(),
             'leftToday' => $p->leftToday(),
             'items' => array_values(array_filter(array_map(fn (array $i) => isset($products[$i['product_id']])
-                ? ['productId' => $products[$i['product_id']], 'quantity' => (int) $i['quantity']] : null, $p->items))),
+                ? ['productId' => $products[$i['product_id']], 'variant' => $i['variant_id'] ?? null, 'quantity' => (int) $i['quantity']] : null, $p->items))),
             'won' => (int) ($won[$p->id]->n ?? 0),
             'used' => (int) ($won[$p->id]->used ?? 0),
         ];
@@ -316,32 +316,38 @@ class GameSetupService
     }
 
     /**
-     * The dishes a prize can be made of, at today's price.
+     * The dishes a prize can be made of, at today's price. With $sizes every
+     * size is a line of its own; older apps get each dish once, in its
+     * cheapest size.
      *
      * @return list<array<string, mixed>>
      */
-    private function menu(Business $business): array
+    private function menu(Business $business, bool $sizes): array
     {
         return $business->products()->with(['promotions', 'category'])->where('is_visible', true)->where('in_stock', true)
             ->orderBy('position')->latest('id')->get()
-            ->map(function (Product $p): array {
+            ->flatMap(function (Product $p) use ($sizes): array {
+                $variants = $sizes ? $p->variants() : [];
                 [$name, $price] = $p->menuPrice();
-
-                return [
+                $line = fn (?array $variant): array => [
                     'productId' => $p->uuid,
-                    'name' => $name,
+                    'variant' => $variant['id'] ?? null,
+                    'size' => $variant !== null ? Product::variantLabel($variant) : null,
+                    'name' => $variant !== null ? $p->name : $name,
                     'category' => $p->category?->name,
                     'imageUrl' => $p->image_path ? Storage::disk('public')->url($p->image_path) : null,
                     'mrp' => $p->mrp !== null && $p->variants() === [] && (float) $p->mrp > $price ? (float) $p->mrp : null,
-                    'price' => $price,
+                    'price' => $variant !== null ? $p->priceFor($variant['id']) : $price,
                 ];
+
+                return $variants === [] ? [$line(null)] : array_map($line, $variants);
             })->filter(fn (array $d) => $d['price'] > 1)->values()->all();
     }
 
     /**
      * One prize checked against the menu: its price can only go down.
      *
-     * @param  array{kind: string, price: float|int|string, at?: int|null, from?: string|null, to?: string|null, perDay?: int|null, items: list<array{productId: string, quantity?: int}>}  $input
+     * @param  array{kind: string, price: float|int|string, at?: int|null, from?: string|null, to?: string|null, perDay?: int|null, items: list<array{productId: string, variant?: string|null, quantity?: int}>}  $input
      * @return array{kind: string, items: list<array<string, mixed>>, name: string, normal_price: float, price: float, at_layer: int|null, daily_from: string|null, daily_to: string|null, daily_limit: int|null}
      */
     private function prize(Business $business, array $input, string $field): array
@@ -353,7 +359,8 @@ class GameSetupService
             $fail($input['kind'] === GamePrize::PRODUCT ? 'Choose one dish.' : "A combo needs {$limits['min']} to {$limits['max']} dishes.");
         }
 
-        if (count(array_unique(array_column($input['items'], 'productId'))) !== $count) {
+        $picks = array_map(fn (array $i) => $i['productId'].'|'.($i['variant'] ?? ''), $input['items']);
+        if (count(array_unique($picks)) !== $count) {
             $fail('The same dish is there twice. Raise its quantity instead.');
         }
 
@@ -367,9 +374,18 @@ class GameSetupService
                 $fail('One of the dishes is not in your menu.');
             }
             $quantity = $input['kind'] === GamePrize::PRODUCT ? 1 : max(1, (int) ($item['quantity'] ?? 1));
-            [$label, $price] = $product->menuPrice();
+            $variantId = $item['variant'] ?? null;
+            if ($variantId === null) {
+                [$label, $price] = $product->menuPrice();
+            } else {
+                $variant = collect($product->variants())->firstWhere('id', $variantId);
+                if ($variant === null) {
+                    $fail("{$product->name}: this size is no longer on your menu.");
+                }
+                [$label, $price] = [$product->name.' ('.Product::variantLabel($variant).')', $product->priceFor($variantId)];
+            }
             $normal += $price * $quantity;
-            $items[] = ['product_id' => $product->id, 'name' => $label, 'quantity' => $quantity];
+            $items[] = ['product_id' => $product->id, 'variant_id' => $variantId, 'name' => $label, 'quantity' => $quantity];
         }
 
         $normal = round($normal, 2);

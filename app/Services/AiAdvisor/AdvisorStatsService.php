@@ -273,13 +273,14 @@ class AdvisorStatsService
     private function activeOffers(Business $business): array
     {
         return [
-            'promotions' => $business->promotions()->with('product:id,name')
+            'promotions' => $business->promotions()->with('product:id,name,options')
                 ->whereIn('status', [PromotionStatus::Running->value, PromotionStatus::Scheduled->value])
                 ->limit(20)->get()
                 ->map(fn ($p) => [
                     'name' => $p->name,
                     'type' => $p->promotion_type?->value,
                     'product' => $p->product?->name,
+                    'sizes' => $p->product?->offerSizes($p) ?: null,
                     'value' => $p->config['value'] ?? null,
                     'endsAt' => $p->ends_at?->toDateString(),
                 ])->all(),

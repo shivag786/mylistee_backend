@@ -43,7 +43,7 @@ class DealResource extends JsonResource
                 'name' => $promotion->name,
                 'type' => $promotion->promotion_type->value,
                 'typeLabel' => $promotion->promotion_type->label(),
-                'label' => $promotion->displayLabel(),
+                'label' => $this->offerLabel($promotion),
                 'endsAt' => $promotion->ends_at?->toIso8601String(),
             ],
             'business' => [

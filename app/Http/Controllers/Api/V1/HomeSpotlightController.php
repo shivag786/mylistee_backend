@@ -177,7 +177,7 @@ class HomeSpotlightController extends Controller
 
         return match (true) {
             $pct >= 1 => round($pct).'% off',
-            $p->activeDisplayPromotion() !== null => $p->activeDisplayPromotion()->displayLabel(),
+            $p->activeDisplayPromotion() !== null => $p->offerLabel($p->activeDisplayPromotion()),
             (bool) $p->is_todays_special => "Today's special",
             (bool) $p->is_bestseller => 'Bestseller',
             default => null,

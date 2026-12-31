@@ -62,7 +62,7 @@ class ProductResource extends JsonResource
                     'name' => $promotion->name,
                     'type' => $promotion->promotion_type->value,
                     'typeLabel' => $promotion->promotion_type->label(),
-                    'label' => $promotion->displayLabel(),
+                    'label' => $this->offerLabel($promotion),
                     // Drives the menu countdown; only when it switches itself off.
                     'endsAt' => $promotion->countdownEnd()?->toIso8601String(),
                     'window' => $promotion->dailyWindowLabel(),
@@ -78,6 +78,8 @@ class ProductResource extends JsonResource
                 'label' => Product::variantLabel($v),
                 'price' => (float) $v['price'],
                 'sellingPrice' => $this->applyDiscount((float) $v['price']),
+                // After today's offer, as the dish's own effectivePrice.
+                'effectivePrice' => $this->whenLoaded('promotions', fn () => $this->priceFor($v['id'])),
             ], $this->variants()),
             'addons' => array_map(fn (array $a): array => [
                 'id' => $a['id'],

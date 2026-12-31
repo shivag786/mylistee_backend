@@ -43,20 +43,23 @@ class PayoutAccountController extends Controller
             return ApiResponse::error('No business found for this account.', status: 404);
         }
         $created = filled($this->route->account($business)?->account_id);
-        // Once the account exists only the bank account can change.
-        $details = $created ? 'nullable' : 'required';
+        // Once the account exists the bank account can change on its own; the
+        // other details come along only to correct them, and then all together.
+        $details = $created ? 'required_with:legalName' : 'required';
+        $personal = in_array($created ? $this->route->account($business)->business_type : $request->input('businessType'), ['individual', 'proprietorship'], true);
         $v = $request->validate([
-            'legalName' => [$details, 'string', 'min:4', 'max:200'],
-            'businessType' => [$details, Rule::in(BusinessPayoutAccount::BUSINESS_TYPES)],
+            'legalName' => [$created ? 'nullable' : 'required', 'string', 'min:4', 'max:200'],
+            'businessType' => [$created ? 'nullable' : 'required', Rule::in(BusinessPayoutAccount::BUSINESS_TYPES)],
             'subcategory' => ['nullable', Rule::in(BusinessPayoutAccount::SUBCATEGORIES)],
-            'contactName' => [$details, 'string', 'max:120'],
-            'email' => [$details, 'email', 'max:150'],
-            'phone' => [$details, 'string', 'regex:/^[0-9+\-\s]{10,15}$/'],
-            'street' => [$details, 'string', 'min:5', 'max:200'],
-            'city' => [$details, 'string', 'min:2', 'max:100'],
-            'state' => [$details, 'string', 'min:2', 'max:32'],
-            'postalCode' => [$details, 'digits:6'],
-            'pan' => ['nullable', 'string', 'regex:/^[A-Za-z]{5}[0-9]{4}[A-Za-z]$/'],
+            'contactName' => [$details, 'nullable', 'string', 'min:4', 'max:120'],
+            'email' => [$created ? 'nullable' : 'required', 'email', 'max:150'],
+            'phone' => [$details, 'nullable', 'string', 'regex:/^[0-9+\-\s]{10,15}$/'],
+            'street' => [$details, 'nullable', 'string', 'min:5', 'max:200'],
+            'city' => [$details, 'nullable', 'string', 'min:2', 'max:100'],
+            'state' => [$details, 'nullable', 'string', 'min:2', 'max:32'],
+            'postalCode' => [$details, 'nullable', 'digits:6'],
+            // One owner: the owner's own PAN, whose 4th letter is P.
+            'pan' => [$details, 'nullable', 'string', $personal ? 'regex:/^[A-Za-z]{3}[Pp][A-Za-z][0-9]{4}[A-Za-z]$/' : 'regex:/^[A-Za-z]{5}[0-9]{4}[A-Za-z]$/'],
             'gst' => ['nullable', 'string', 'size:15'],
             'accountNumber' => ['required', 'string', 'regex:/^[0-9]{6,20}$/', 'confirmed'],
             'ifsc' => ['required', 'string', 'regex:/^[A-Za-z]{4}0[A-Za-z0-9]{6}$/'],
@@ -65,7 +68,9 @@ class PayoutAccountController extends Controller
             'accountNumber.regex' => 'Enter the bank account number (digits only).',
             'accountNumber.confirmed' => 'The two account numbers don’t match.',
             'ifsc.regex' => 'Enter a valid IFSC code, like SBIN0001234.',
-            'pan.regex' => 'Enter a valid PAN, like ABCDE1234F.',
+            'pan.regex' => $personal ? 'Enter the owner’s own PAN, like ABCPE1234F.' : 'Enter a valid PAN, like ABCDE1234F.',
+            'pan.required' => 'Razorpay needs the PAN to verify the shop.',
+            'contactName.min' => 'Enter the owner’s full name, as on the PAN card.',
             'postalCode.digits' => 'Enter the 6-digit PIN code.',
         ]);
 
@@ -73,7 +78,7 @@ class PayoutAccountController extends Controller
 
         return ApiResponse::success(
             $this->route->state($business),
-            $account->active() ? 'Bank account saved. Payments go straight to it.' : 'Sent to Razorpay. They check it, usually within a day or two.',
+            $account->active() ? 'Bank account saved. Payments go straight to it.' : 'Sent to Razorpay. They put a small test amount in the account to check it.',
         );
     }
 

@@ -37,3 +37,7 @@ Schedule::command('pos:alerts')->everyFiveMinutes()->withoutOverlapping();
 // growth campaigns go out at their send time.
 Schedule::command('ai:advisor-nightly')->dailyAt(config('ai_advisor.nightly.at', '02:30'))->timezone(config('app.business_timezone'))->withoutOverlapping(180)->runInBackground();
 Schedule::command('ai:campaigns-send')->everyFiveMinutes()->withoutOverlapping();
+
+// Shop payouts (Razorpay Route): money reaching banks and accounts being checked,
+// where a webhook was missed. Also called by run-queue.sh.
+Schedule::command('payouts:sync')->everyTenMinutes()->withoutOverlapping();

@@ -41,6 +41,8 @@ class Payment extends Model
         'transfer_on_hold',
         'transfer_error',
         'transferred_at',
+        'transfer_settlement_id',
+        'transfer_checked_at',
         'settlement_status',
         'settled_at',
         'settlement_ref',
@@ -49,6 +51,8 @@ class Payment extends Model
         'status',
         'amount',
         'fee_amount',
+        'gateway_charge',
+        'transfer_charge',
         'amount_paise',
         'currency',
         'method',
@@ -77,6 +81,9 @@ class Payment extends Model
             'transfer_amount' => 'decimal:2',
             'transfer_on_hold' => 'boolean',
             'transferred_at' => 'datetime',
+            'transfer_checked_at' => 'datetime',
+            'gateway_charge' => 'decimal:2',
+            'transfer_charge' => 'decimal:2',
         ];
     }
 
@@ -138,6 +145,57 @@ class Payment extends Model
     public function isPaid(): bool
     {
         return $this->status->isPaid();
+    }
+
+    /** The shop's money in plain words, by {@see self::payoutStage()}. */
+    public const PAYOUT_LABELS = [
+        'coming' => 'Coming to bank',
+        'bank_needed' => 'Waiting for your bank details',
+        'held' => 'On hold until the order is done',
+        'sending' => 'Being sent',
+        'on_way' => 'On the way to your bank',
+        'retrying' => 'Delayed, trying again',
+        'in_bank' => 'In your bank',
+        'refunded' => 'Refunded',
+    ];
+
+    /** Where the shop's share of this payment is. */
+    public function payoutStage(): string
+    {
+        $refunded = (float) $this->refunded_amount;
+
+        return match (true) {
+            $this->status === PaymentStatus::Refunded, $refunded > 0 && $refunded >= (float) $this->amount - 0.01 => 'refunded',
+            $this->settlement_status === 'settled' => 'in_bank',
+            $this->transfer_status === 'waiting' => 'bank_needed',
+            $this->transfer_status === 'failed' => 'retrying',
+            $this->transfer_on_hold && in_array($this->transfer_status, ['pending', 'processed'], true) => 'held',
+            $this->transfer_status === 'pending' => 'sending',
+            $this->transfer_status === 'processed' => 'on_way',
+            default => 'coming',
+        };
+    }
+
+    /**
+     * What the shop sees about its share of this payment.
+     *
+     * @return array{stage: string, label: string, amount: float|null, expectedOn: string|null, settledAt: string|null, utr: string|null}
+     */
+    public function payout(): array
+    {
+        $stage = $this->payoutStage();
+
+        return [
+            'stage' => $stage,
+            'label' => self::PAYOUT_LABELS[$stage],
+            'amount' => $this->transfer_amount !== null ? (float) $this->transfer_amount : null,
+            // Razorpay settles a shop's account in two working days.
+            'expectedOn' => in_array($stage, ['sending', 'on_way'], true) && $this->transferred_at
+                ? $this->transferred_at->copy()->timezone((string) config('app.business_timezone', 'Asia/Kolkata'))->addWeekdays(2)->toDateString()
+                : null,
+            'settledAt' => $this->settled_at?->toIso8601String(),
+            'utr' => $this->settlement_ref,
+        ];
     }
 
     /** How much of a captured payment is still refundable. */

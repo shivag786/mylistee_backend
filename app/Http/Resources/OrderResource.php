@@ -107,6 +107,9 @@ class OrderResource extends JsonResource
                 'platformFee' => (float) $this->platform_fee,
                 'gatewayFee' => (float) $this->gateway_fee,
                 'vendorEarning' => $this->vendor_earning !== null ? (float) $this->vendor_earning : null,
+                // Listee Pay money sent with Route: on its way, or in the shop's bank.
+                'payout' => (float) $this->online_amount > 0 && $this->isPaidOnline() && $this->latestPayment?->transfer_status !== null
+                    ? $this->latestPayment->payout() : null,
             ]),
             'total' => (float) $this->total,
             // How the bill splits. `paymentChoice` is null on orders from before

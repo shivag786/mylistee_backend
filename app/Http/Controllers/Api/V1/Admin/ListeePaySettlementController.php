@@ -12,8 +12,8 @@ use Illuminate\Validation\Rule;
 
 /**
  * Admin: Listee Pay settlements. Every shop's online payments and whether
- * they have reached the shop's bank. Marked by hand until Razorpay Route
- * sets it on its own.
+ * they have reached the shop's bank. Those sent with Razorpay Route are set
+ * by Razorpay; only the rest are marked by hand.
  */
 class ListeePaySettlementController extends Controller
 {
@@ -35,7 +35,7 @@ class ListeePaySettlementController extends Controller
         $perPage = 50;
 
         // Per shop: what is still to send to the bank.
-        $byShop = $rows->where('status', 'pending')->groupBy('shopId')->map(fn ($g) => [
+        $byShop = $rows->where('status', 'pending')->where('auto', false)->groupBy('shopId')->map(fn ($g) => [
             'shopId' => $g->first()['shopId'],
             'shop' => $g->first()['shop'],
             'count' => $g->count(),
@@ -45,7 +45,9 @@ class ListeePaySettlementController extends Controller
         return ApiResponse::success([
             'rows' => $rows->slice(($page - 1) * $perPage, $perPage)->values(),
             'byShop' => $byShop,
-            'totals' => ['count' => $rows->count(), 'youGet' => round((float) $rows->sum('youGet'), 2), 'paid' => round((float) $rows->sum('paid'), 2)],
+            'totals' => ['count' => $rows->count(), 'youGet' => round((float) $rows->sum('youGet'), 2), 'paid' => round((float) $rows->sum('paid'), 2),
+                'fee' => round((float) $rows->sum('fee'), 2), 'gateway' => round((float) $rows->sum('costs.gateway'), 2),
+                'settlement' => round((float) $rows->sum('costs.settlement'), 2), 'listee' => round((float) $rows->sum('costs.listee'), 2)],
             'meta' => ['page' => $page, 'perPage' => $perPage, 'total' => $rows->count(), 'lastPage' => max(1, (int) ceil($rows->count() / $perPage))],
         ], 'Listee Pay settlements.');
     }

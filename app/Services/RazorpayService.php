@@ -185,6 +185,24 @@ class RazorpayService
         return $this->request('post', "accounts/{$accountId}/stakeholders", $payload, 'v2');
     }
 
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public function updateLinkedAccount(string $accountId, array $payload): array
+    {
+        return $this->request('patch', "accounts/{$accountId}", $payload, 'v2');
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public function updateStakeholder(string $accountId, string $stakeholderId, array $payload): array
+    {
+        return $this->request('patch', "accounts/{$accountId}/stakeholders/{$stakeholderId}", $payload, 'v2');
+    }
+
     /** @return array<string, mixed>  Includes id (acc_prd_…), activation_status and requirements. */
     public function requestRouteProduct(string $accountId): array
     {
@@ -217,6 +235,37 @@ class RazorpayService
         $result = $this->request('post', "payments/{$paymentId}/transfers", ['transfers' => [$transfer]]);
 
         return (array) ($result['items'][0] ?? $result);
+    }
+
+    /** @return array<string, mixed>  status, settlement_status and recipient_settlement_id (setl_…). */
+    public function fetchTransfer(string $transferId): array
+    {
+        return $this->request('get', "transfers/{$transferId}");
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function paymentTransfers(string $paymentId): array
+    {
+        return array_values((array) ($this->request('get', "payments/{$paymentId}/transfers")['items'] ?? []));
+    }
+
+    /**
+     * Every transfer that went to a shop's bank in one settlement, each with
+     * its settlement (status, UTR).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function settlementTransfers(string $settlementId): array
+    {
+        $all = [];
+        do {
+            $items = array_values((array) ($this->request('get', 'transfers', [
+                'recipient_settlement_id' => $settlementId, 'expand[]' => 'recipient_settlement', 'count' => 100, 'skip' => count($all),
+            ])['items'] ?? []));
+            $all = array_merge($all, $items);
+        } while (count($items) === 100 && count($all) < 2000);
+
+        return $all;
     }
 
     /**

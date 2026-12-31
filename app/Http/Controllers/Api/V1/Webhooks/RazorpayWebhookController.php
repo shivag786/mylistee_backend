@@ -33,7 +33,7 @@ use Throwable;
  *
  * Configure at Razorpay Dashboard → Settings → Webhooks with the events:
  * payment.captured, payment.failed, refund.created, refund.processed — and for
- * Route: transfer.processed, transfer.failed, product.route.under_review,
+ * Route: transfer.processed, transfer.failed, settlement.processed, product.route.under_review,
  * product.route.needs_clarification, product.route.activated.
  */
 class RazorpayWebhookController extends Controller

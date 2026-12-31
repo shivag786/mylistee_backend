@@ -50,7 +50,7 @@ class RewardController extends Controller
                 'personalIssued' => Coupon::where('business_id', $business->id)->whereNotNull('customer_id')->count(),
                 'personalUsed' => Coupon::where('business_id', $business->id)->whereNotNull('customer_id')->where('used_count', '>', 0)->count(),
             ],
-            'fees' => ['platformPercent' => $this->fees->platformPercent(), 'gatewayPercent' => $this->fees->gatewayPercent()],
+            'fees' => ['platformPercent' => $this->fees->platformPercent(), 'gatewayPercent' => $this->fees->onlinePercent()],
         ], 'Rewards.');
     }
 

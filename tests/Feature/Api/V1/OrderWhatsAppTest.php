@@ -259,24 +259,24 @@ class OrderWhatsAppTest extends TestCase
             ->assertJsonPath('data.pay.feePayer', 'shop')
             ->assertJsonPath('data.pay.advance.amount', 500)
             ->assertJsonPath('data.pay.advance.fee', 15)
-            ->assertJsonPath('data.pay.advance.gst', 2.7)
-            ->assertJsonPath('data.pay.advance.shopGets', 482.3)
+            ->assertJsonPath('data.pay.advance.gst', 0)
+            ->assertJsonPath('data.pay.advance.shopGets', 485)
             ->assertJsonPath('data.pay.advance.customerPays', 500);
         $this->as($owner)->patchJson("/api/v1/business/cake-orders/{$id}", ['action' => 'advance', 'method' => 'cash'])
             ->assertStatus(422)->assertJsonValidationErrors('action');
 
-        // The admin puts the fee on the customer: they pay ₹517.70 online.
+        // The admin puts the fee on the customer: they pay ₹515 online.
         $admin = User::factory()->admin()->create();
         $this->as($admin)->putJson('/api/v1/admin/payouts/settings', ['cakePay' => ['payer' => 'customer']])->assertOk()
             ->assertJsonPath('data.cakePay.payer', 'customer');
         $this->as($customer)->getJson("/api/v1/cake-orders/{$id}")->assertOk()
             ->assertJsonPath('data.payOnline', true)
-            ->assertJsonPath('data.pay.advance.customerPays', 517.7)
+            ->assertJsonPath('data.pay.advance.customerPays', 515)
             ->assertJsonPath('data.pay.advance.shopGets', 500);
-        $this->as($customer)->postJson("/api/v1/cake-orders/{$id}/pay")->assertOk()->assertJsonPath('data.checkout.amount', 51770);
+        $this->as($customer)->postJson("/api/v1/cake-orders/{$id}/pay")->assertOk()->assertJsonPath('data.checkout.amount', 51500);
         $payment = Payment::where('purpose', 'cake_order')->first();
-        $this->assertEquals(517.70, (float) $payment->amount);
-        $this->assertEquals(17.70, (float) $payment->fee_amount);
+        $this->assertEquals(515.00, (float) $payment->amount);
+        $this->assertEquals(15.00, (float) $payment->fee_amount);
         $this->assertSame('customer', app(CakePaySettings::class)->all()['payer']);
     }
 

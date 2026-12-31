@@ -5,8 +5,11 @@ namespace App\Services\Payouts;
 use App\Enums\PaymentStatus;
 use App\Models\Business;
 use App\Models\BusinessPayoutAccount;
+use App\Models\Order;
 use App\Models\Payment;
+use App\Services\OwnerAlertService;
 use App\Services\RazorpayService;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -25,20 +28,42 @@ use Throwable;
  *   active (see {@see self::onlineAllowed()}).
  * - Cake money is sent "on hold" and let go when the cake is handed over; a
  *   refund takes the shop's share back first (reverse_all).
+ * - When Razorpay settles a shop's account, the payments in it turn to "In
+ *   your bank" with the UTR, and the owner is told. The webhook does this at
+ *   once; {@see self::sync()} catches whatever a webhook missed.
  */
 class RouteService
 {
     /** Statuses Razorpay reports for the Route product. */
     private const STATUSES = ['requested', 'needs_clarification', 'under_review', 'activated', 'suspended'];
 
+    /** Razorpay's field names in the words of our form. */
+    private const FIELD_LABELS = [
+        'settlements.account_number' => 'Account number',
+        'settlements.ifsc_code' => 'IFSC code',
+        'settlements.beneficiary_name' => 'Account holder name',
+        'legal_business_name' => 'Business name',
+        'legal_info.pan' => 'Business PAN',
+        'legal_info.gst' => 'GSTIN',
+        'kyc.pan' => 'Owner’s PAN',
+        'name' => 'Owner name',
+    ];
+
     public function __construct(
         private readonly RazorpayService $razorpay,
         private readonly RouteSettings $settings,
+        private readonly PaymentCosts $costs,
     ) {}
 
     public function on(): bool
     {
         return $this->settings->enabled() && $this->razorpay->isConfigured();
+    }
+
+    /** May shops add their bank account now? True before transfers are switched on, if the admin opened it. */
+    public function open(): bool
+    {
+        return $this->settings->collecting() && $this->razorpay->isConfigured();
     }
 
     public function account(Business $business): ?BusinessPayoutAccount
@@ -52,10 +77,24 @@ class RouteService
         return ! $this->on() || (bool) $this->account($business)?->active();
     }
 
-    /** Listee's share kept from an amount; the rest goes to the shop. */
+    /** What the shop gets from an amount: all but the payment aggregator fee. */
     public function shopShare(float $amount): float
     {
         return round(max(0, $amount) * (100 - $this->settings->keepPercent()) / 100, 2);
+    }
+
+    /** The shop's bank account in short, for the Listee Pay page. @return array<string, mixed> */
+    public function brief(Business $business): array
+    {
+        $acc = $this->account($business);
+
+        return [
+            'open' => $this->open(),
+            'direct' => $this->on(),
+            'status' => $acc?->status,
+            'active' => (bool) $acc?->active(),
+            'bankLast4' => $acc?->bank_last4,
+        ];
     }
 
     /* ------------------------------------------------------------ */
@@ -68,7 +107,10 @@ class RouteService
         $acc = $this->account($business);
 
         return [
-            'routeOn' => $this->on(),
+            // Whether the bank form is open. Apps up to 1.7.0 read only this one.
+            'routeOn' => $this->open(),
+            // Whether payments already go straight to the shop.
+            'direct' => $this->on(),
             'keepPercent' => $this->settings->keepPercent(),
             'holdCakes' => $this->settings->holdCakes(),
             'account' => $acc ? $this->presentAccount($acc) : null,
@@ -84,6 +126,10 @@ class RouteService
             ],
             'paidOut' => [
                 'total' => (float) Payment::where('business_id', $business->id)->where('transfer_status', 'processed')->sum('transfer_amount'),
+                'inBank' => (float) Payment::where('business_id', $business->id)->whereNotNull('transfer_id')->where('status', PaymentStatus::Captured)
+                    ->where('settlement_status', 'settled')->sum('transfer_amount'),
+                'onWay' => (float) Payment::where('business_id', $business->id)->where('status', PaymentStatus::Captured)->where('transfer_on_hold', false)
+                    ->whereIn('transfer_status', ['pending', 'processed'])->whereNull('settlement_status')->sum('transfer_amount'),
                 'onHold' => (float) Payment::where('business_id', $business->id)->where('transfer_on_hold', true)
                     ->whereIn('transfer_status', ['pending', 'processed'])->sum('transfer_amount'),
                 'waiting' => (float) Payment::where('business_id', $business->id)->whereIn('transfer_status', ['waiting', 'failed'])->sum('transfer_amount'),
@@ -122,7 +168,8 @@ class RouteService
     /**
      * The owner sends the shop's details and bank account. First time: create
      * the linked account, its stakeholder and the Route product, then add the
-     * bank. Later: only the bank account can change. Each step is saved as it
+     * bank. Later: the bank account can change, and the other details too when
+     * they are sent (Razorpay asked for a correction). Each step is saved as it
      * succeeds, so a retry picks up where a failure stopped.
      *
      * @param  array<string, mixed>  $data  validated
@@ -131,25 +178,28 @@ class RouteService
      */
     public function submit(Business $business, array $data): BusinessPayoutAccount
     {
-        if (! $this->on()) {
+        if (! $this->open()) {
             throw ValidationException::withMessages(['account' => ['Direct bank payouts are not open yet. Please try again later.']]);
         }
 
         $acc = $this->account($business) ?? new BusinessPayoutAccount(['business_id' => $business->id]);
-        if (! filled($acc->account_id)) {
+        $created = filled($acc->account_id);
+        $details = ! $created || filled($data['legalName'] ?? null);
+        if ($details) {
             $pan = strtoupper(trim((string) ($data['pan'] ?? '')));
             $acc->fill([
                 'legal_name' => trim((string) $data['legalName']),
-                'business_type' => (string) $data['businessType'],
-                'subcategory' => (string) ($data['subcategory'] ?? 'restaurant'),
+                // Razorpay does not let these two change once the account exists.
+                'business_type' => $created ? $acc->business_type : (string) $data['businessType'],
+                'email' => $created ? $acc->email : strtolower(trim((string) $data['email'])),
+                'subcategory' => (string) ($data['subcategory'] ?? $acc->subcategory ?? 'restaurant'),
                 'contact_name' => trim((string) $data['contactName']),
-                'email' => strtolower(trim((string) $data['email'])),
                 'phone' => $this->digits((string) $data['phone']),
                 'street' => trim((string) $data['street']),
                 'city' => trim((string) $data['city']),
                 'state' => strtoupper(trim((string) $data['state'])),
                 'postal_code' => (string) $data['postalCode'],
-                'pan_last4' => $pan !== '' ? substr($pan, -4) : null,
+                'pan_last4' => $pan !== '' ? substr($pan, -4) : $acc->pan_last4,
             ]);
         }
         $acc->forceFill(['status' => $acc->status ?: 'draft', 'error' => null])->save();
@@ -158,10 +208,17 @@ class RouteService
             if (! filled($acc->account_id)) {
                 $res = $this->razorpay->createLinkedAccount($this->accountPayload($business, $acc, $data));
                 $acc->forceFill(['account_id' => (string) $res['id']])->save();
+            } elseif ($details) {
+                $this->razorpay->updateLinkedAccount($acc->account_id, Arr::only(
+                    $this->accountPayload($business, $acc, $data),
+                    ['phone', 'legal_business_name', 'customer_facing_business_name', 'profile', 'legal_info'],
+                ));
             }
             if (! filled($acc->stakeholder_id)) {
                 $res = $this->razorpay->createStakeholder($acc->account_id, $this->stakeholderPayload($acc, $data));
                 $acc->forceFill(['stakeholder_id' => (string) ($res['id'] ?? '')])->save();
+            } elseif ($created && $details) {
+                $this->razorpay->updateStakeholder($acc->account_id, $acc->stakeholder_id, $this->stakeholderPayload($acc, $data));
             }
             if (! filled($acc->product_id)) {
                 $res = $this->razorpay->requestRouteProduct($acc->account_id);
@@ -218,14 +275,16 @@ class RouteService
     /** @param  list<array<string, mixed>>  $requirements */
     private function setStatus(BusinessPayoutAccount $acc, string $status, array $requirements): void
     {
+        $before = $acc->status;
         $wasActive = $acc->active();
         $acc->forceFill([
             'status' => $status,
             'requirements' => array_values(array_map(fn ($r) => array_filter([
                 'field' => (string) ($r['field_reference'] ?? ''),
                 'reason' => (string) ($r['reason_code'] ?? ''),
-                'description' => isset($r['description']) ? (string) $r['description'] : null,
-                'url' => isset($r['resolution_url']) ? (string) $r['resolution_url'] : null,
+                'description' => $this->requirementText($r),
+                // Razorpay usually gives an API path here, which no one can open.
+                'url' => preg_match('#^https?://#', (string) ($r['resolution_url'] ?? '')) ? (string) $r['resolution_url'] : null,
             ], fn ($v) => $v !== null && $v !== ''), array_filter($requirements, 'is_array'))) ?: null,
             'activated_at' => $status === 'activated' ? ($acc->activated_at ?? now()) : $acc->activated_at,
             'error' => $status === 'activated' ? null : $acc->error,
@@ -235,6 +294,27 @@ class RouteService
             // Money that came in while the account was being checked.
             $this->sendWaiting($acc->business);
         }
+        if ($acc->business !== null && $before !== $status) {
+            $alert = match ($status) {
+                'activated' => ['Your bank account is verified', 'Razorpay approved it'.($acc->bank_last4 ? " (••••{$acc->bank_last4})" : '').'. Listee Pay money goes straight to this account.', 'info'],
+                'needs_clarification' => ['Your bank details need a correction', 'Razorpay could not verify them. Open Bank & payouts, correct them and send again.', 'danger'],
+                'suspended' => ['Razorpay stopped your payout account', 'Please contact Listee.', 'danger'],
+                default => null,
+            };
+            if ($alert !== null) {
+                app(OwnerAlertService::class)->raise($acc->business, 'payout_account', $alert[0], $alert[1], $alert[2], ['link' => '/business/payouts']);
+            }
+        }
+    }
+
+    /** @param  array<string, mixed>  $r  one of Razorpay's requirements */
+    private function requirementText(array $r): string
+    {
+        $field = (string) ($r['field_reference'] ?? '');
+        $label = self::FIELD_LABELS[$field] ?? ucfirst(trim(str_replace(['.', '_'], ' ', $field)));
+        $why = (string) ($r['description'] ?? '') ?: ucfirst(str_replace('_', ' ', (string) ($r['reason_code'] ?? 'needed')));
+
+        return $label !== '' ? "{$label}: {$why}" : $why;
     }
 
     /**
@@ -246,14 +326,17 @@ class RouteService
         $pan = strtoupper(trim((string) ($data['pan'] ?? '')));
         $gst = strtoupper(trim((string) ($data['gst'] ?? '')));
         $street = mb_substr($acc->street, 0, 100);
+        // Razorpay takes only letters, digits and spaces in a name.
+        $shown = trim((string) preg_replace('/[^A-Za-z0-9 ]+/', ' ', Str::ascii((string) $business->name)));
 
         return array_filter([
             'email' => $acc->email,
             'phone' => $acc->phone,
             'type' => 'route',
-            'reference_id' => 'shop_'.$business->id,
+            // No reference_id: Razorpay refuses it unless a separate feature is on.
+            'notes' => ['shop' => (string) $business->id],
             'legal_business_name' => $acc->legal_name,
-            'customer_facing_business_name' => mb_substr((string) $business->name, 0, 200),
+            'customer_facing_business_name' => $shown !== '' ? mb_substr($shown, 0, 200) : null,
             'business_type' => $acc->business_type,
             'contact_name' => $acc->contact_name,
             'profile' => [
@@ -324,15 +407,50 @@ class RouteService
             return;
         }
         $id = $payment->id;
-        // A cake payment already worked out the shop's part (less the Listee Pay fee).
-        $share = $share !== null ? max(0, round($share, 2)) : $this->shopShare($base);
-        DB::afterCommit(function () use ($id, $share, $hold): void {
+        DB::afterCommit(function () use ($id, $base, $share, $hold): void {
             $payment = Payment::find($id);
-            if ($payment !== null && $payment->transfer_status === null) {
-                $payment->forceFill(['transfer_amount' => $share, 'transfer_on_hold' => $hold])->save();
-                $this->transfer($payment);
+            if ($payment === null || $payment->transfer_status !== null) {
+                return;
             }
+            $charge = $this->gatewayCharge($payment);
+            // A cake payment already worked out the shop's part (less the Listee Pay fee).
+            $share = $share !== null ? max(0.0, round($share, 2)) : $this->shopShare($base);
+            // Razorpay sends no more than what is left after its charge.
+            $share = min($share, round(max(0.0, (float) $payment->amount - ($charge ?? $this->costs->gatewayEstimate((float) $payment->amount))), 2));
+            $payment->forceFill(['transfer_amount' => $share, 'transfer_on_hold' => $hold, 'gateway_charge' => $charge])->save();
+            $this->recordOnOrder($payment);
+            $this->transfer($payment);
         });
+    }
+
+    /** Razorpay's charge on a payment, GST included, or null while it does not say. */
+    private function gatewayCharge(Payment $payment): ?float
+    {
+        $fee = $payment->meta['payment']['fee'] ?? null;
+        if ($fee === null && filled($payment->gateway_payment_id)) {
+            try {
+                $fee = $this->razorpay->fetchPayment((string) $payment->gateway_payment_id)['fee'] ?? null;
+            } catch (Throwable) {
+                // sync() asks again.
+            }
+        }
+
+        return $fee !== null ? $this->razorpay->toRupees((int) $fee) : null;
+    }
+
+    /** The order shows the same fee and earning as the money really sent. */
+    private function recordOnOrder(Payment $payment): void
+    {
+        $order = $payment->order_id ? Order::find($payment->order_id) : null;
+        if ($order === null) {
+            return;
+        }
+        $taken = round(max(0.0, (float) $order->online_amount - (float) $payment->transfer_amount), 2);
+        $order->forceFill([
+            'gateway_fee' => $taken,
+            'platform_fee' => 0,
+            'vendor_earning' => round(max(0.0, (float) $order->total - $taken), 2),
+        ])->save();
     }
 
     /** Send (or re-send) a payment's transfer. Never throws. */
@@ -356,7 +474,10 @@ class RouteService
         }
 
         try {
-            $res = $this->razorpay->transferPayment((string) $payment->gateway_payment_id, [
+            // A send that failed on our side may still have reached Razorpay.
+            $sent = $payment->transfer_status === 'failed' ? collect($this->razorpay->paymentTransfers((string) $payment->gateway_payment_id))
+                ->first(fn ($t) => ($t['recipient'] ?? null) === $acc->account_id && ! in_array($t['status'] ?? null, ['failed', 'reversed'], true)) : null;
+            $res = $sent ?? $this->razorpay->transferPayment((string) $payment->gateway_payment_id, [
                 'account' => $acc->account_id,
                 'amount' => $paise,
                 'currency' => 'INR',
@@ -391,7 +512,8 @@ class RouteService
         }
         try {
             $this->razorpay->setTransferHold((string) $payment->transfer_id, false);
-            $payment->forceFill(['transfer_on_hold' => false, 'transfer_error' => null])->save();
+            // The two working days to the bank count from now.
+            $payment->forceFill(['transfer_on_hold' => false, 'transfer_error' => null, 'transferred_at' => now()])->save();
         } catch (Throwable $e) {
             $payment->forceFill(['transfer_error' => Str::limit('Release failed: '.$e->getMessage(), 280, '')])->save();
             Log::error('Route release failed', ['payment' => $payment->id, 'error' => $e->getMessage()]);
@@ -434,12 +556,175 @@ class RouteService
     }
 
     /* ------------------------------------------------------------ */
+    /* Reaching the bank */
+    /* ------------------------------------------------------------ */
+
+    /**
+     * Take in how a transfer stands at Razorpay.
+     *
+     * @param  array<string, mixed>  $t  a transfer entity
+     */
+    private function applyTransfer(Payment $payment, array $t): void
+    {
+        if (in_array($payment->transfer_status, ['reversed', 'cancelled'], true)) {
+            return;
+        }
+        $status = match ($t['status'] ?? null) {
+            'processed', 'partially_reversed' => 'processed',
+            'failed' => 'failed',
+            'reversed' => 'reversed',
+            default => $payment->transfer_status,
+        };
+        $failed = $status === 'failed';
+        $payment->forceFill([
+            'transfer_status' => $status,
+            // A failed transfer is finished: let go of its id, so it can be sent again.
+            'transfer_id' => $failed ? null : $payment->transfer_id,
+            'transfer_error' => $failed ? Str::limit((string) ($t['error']['description'] ?? 'Transfer failed'), 280, '') : null,
+            'transfer_checked_at' => now(),
+            // Razorpay's charge for the transfer, as it reports it.
+            'transfer_charge' => (int) ($t['fees'] ?? 0) > 0 ? $this->razorpay->toRupees((int) $t['fees']) : $payment->transfer_charge,
+        ])->save();
+
+        $settlement = (string) ($t['recipient_settlement_id'] ?? '');
+        if ($settlement !== '') {
+            $this->settle($settlement, null, $payment);
+        } elseif (($t['settlement_status'] ?? null) === 'settled') {
+            $this->markSettled($payment, null, null);
+        }
+    }
+
+    /**
+     * A settlement reached a shop's bank: every payment in it is "In your
+     * bank" with the UTR, and the owner hears of it once.
+     *
+     * @return int payments of ours in it
+     */
+    private function settle(string $settlementId, ?string $utr, ?Payment $known = null): int
+    {
+        $transfers = $this->razorpay->settlementTransfers($settlementId);
+        $payments = Payment::whereIn('transfer_id', array_filter(array_column($transfers, 'id')))->get()->keyBy('transfer_id');
+        if ($known !== null && filled($known->transfer_id) && ! $payments->has($known->transfer_id)) {
+            $payments->put($known->transfer_id, $known);
+        }
+        $details = collect($transfers)->pluck('recipient_settlement')->first(fn ($s) => is_array($s) && $s !== []);
+        if (! in_array($details['status'] ?? null, [null, 'processed'], true)) {
+            return $payments->count(); // not out yet, or the bank sent it back and Razorpay tries again
+        }
+        $utr = $utr ?: (filled($details['utr'] ?? null) ? (string) $details['utr'] : null);
+        $new = $payments->filter(fn (Payment $p) => $this->markSettled($p, $settlementId, $utr));
+
+        foreach ($new->groupBy('business_id') as $group) {
+            $business = $group->first()->business;
+            if ($business === null) {
+                continue;
+            }
+            $amount = OwnerAlertService::money((float) $group->sum('transfer_amount'));
+            $count = $group->count();
+            app(OwnerAlertService::class)->raise(
+                $business, 'payout_settled', "{$amount} sent to your bank",
+                "Listee Pay money from {$count} ".($count === 1 ? 'payment' : 'payments').($utr ? " · UTR {$utr}" : '').'. It can take up to 3 hours to show in your account.',
+                'info', ['link' => '/business/listee-pay'], dedupeKey: "payout:{$settlementId}",
+            );
+        }
+
+        return $payments->count();
+    }
+
+    /** @return bool true when it was not settled before */
+    private function markSettled(Payment $payment, ?string $settlementId, ?string $utr): bool
+    {
+        if ($payment->status !== PaymentStatus::Captured) {
+            return false;
+        }
+        $new = $payment->settlement_status !== 'settled';
+        $payment->forceFill([
+            'transfer_status' => 'processed',
+            'transfer_on_hold' => false,
+            'settlement_status' => 'settled',
+            'settled_at' => $payment->settled_at ?? now(),
+            'settlement_ref' => $utr ?? $payment->settlement_ref,
+            'transfer_settlement_id' => $settlementId ?? $payment->transfer_settlement_id,
+        ])->save();
+
+        return $new;
+    }
+
+    /** Ask Razorpay about these payments' transfers. One failing never stops the rest. */
+    private function check(iterable $payments): int
+    {
+        $n = 0;
+        foreach ($payments as $payment) {
+            $payment->refresh(); // an earlier one's settlement may have covered it
+            if ($payment->settlement_status === 'settled' || ! filled($payment->transfer_id)) {
+                continue;
+            }
+            try {
+                $this->applyTransfer($payment, $this->razorpay->fetchTransfer((string) $payment->transfer_id));
+                $n++;
+            } catch (Throwable $e) {
+                $payment->forceFill(['transfer_checked_at' => now()])->save();
+                Log::warning('Route transfer check failed', ['payment' => $payment->id, 'error' => $e->getMessage()]);
+            }
+        }
+
+        return $n;
+    }
+
+    /**
+     * Catch up with Razorpay where a webhook never came: shops being checked,
+     * transfers on their way to a bank, and sends that failed.
+     *
+     * @return array{accounts: int, transfers: int, retried: int}
+     */
+    public function sync(): array
+    {
+        $out = ['accounts' => 0, 'transfers' => 0, 'retried' => 0];
+        if (! $this->razorpay->isConfigured()) {
+            return $out;
+        }
+        BusinessPayoutAccount::with('business')->whereNotNull('product_id')->whereIn('status', ['requested', 'under_review', 'needs_clarification'])
+            ->orderBy('id')->limit(100)->get()
+            ->each(function (BusinessPayoutAccount $acc) use (&$out): void {
+                if ($acc->business !== null) {
+                    $this->refresh($acc->business);
+                    $out['accounts']++;
+                }
+            });
+
+        $out['transfers'] = $this->check(Payment::whereNotNull('transfer_id')->where('status', PaymentStatus::Captured)
+            ->whereIn('transfer_status', ['pending', 'processed'])->whereNull('settlement_status')->where('transfer_on_hold', false)
+            ->where(fn ($q) => $q->whereNull('transfer_checked_at')->orWhere('transfer_checked_at', '<', now()->subMinutes(30)))
+            ->orderBy('transfer_checked_at')->limit(100)->get());
+
+        Payment::where('transfer_status', 'failed')->whereNull('transfer_id')->where('status', PaymentStatus::Captured)
+            ->where('updated_at', '<', now()->subHour())->where('created_at', '>', now()->subDays(7))->orderBy('id')->limit(50)->get()
+            ->each(function (Payment $p) use (&$out): void {
+                $out['retried'] += filled($this->transfer($p)->transfer_id) ? 1 : 0;
+                $p->touch(); // the next try is an hour away, whatever happened
+            });
+
+        // What Razorpay charged on recent payments (Route or not), for the admin's costs.
+        Payment::where('status', PaymentStatus::Captured)->whereNull('gateway_charge')->whereNotNull('gateway_payment_id')
+            ->where('created_at', '>', now()->subDays(2))
+            ->where(fn ($q) => $q->whereNotNull('order_id')->orWhereNotNull('cake_order_id')->orWhereNotNull('table_booking_id'))
+            ->latest('id')->limit(30)->get()
+            ->each(function (Payment $p): void {
+                if (($charge = $this->gatewayCharge($p)) !== null) {
+                    $p->forceFill(['gateway_charge' => $charge])->save();
+                }
+            });
+
+        return $out;
+    }
+
+    /* ------------------------------------------------------------ */
     /* Webhook */
     /* ------------------------------------------------------------ */
 
     /**
-     * Route's own events: transfers settling or failing, and a shop's account
-     * being checked. Everything else is 'not_ours'.
+     * Route's own events: transfers going out or failing, a settlement reaching
+     * a shop's bank, and a shop's account being checked. Everything else is 'not_ours'.
      *
      * @param  array<string, mixed>  $payload
      */
@@ -450,15 +735,25 @@ class RouteService
         if (in_array($event, ['transfer.processed', 'transfer.failed'], true)) {
             $entity = (array) ($payload['payload']['transfer']['entity'] ?? []);
             $payment = filled($entity['id'] ?? null) ? Payment::where('transfer_id', (string) $entity['id'])->first() : null;
-            if ($payment !== null && $payment->transfer_status !== 'reversed') {
-                $failed = $event === 'transfer.failed';
-                $payment->forceFill([
-                    'transfer_status' => $failed ? 'failed' : 'processed',
-                    'transfer_error' => $failed ? Str::limit((string) ($entity['error']['description'] ?? 'Transfer failed'), 280, '') : null,
-                ])->save();
+            if ($payment !== null) {
+                $this->applyTransfer($payment, ['status' => $event === 'transfer.failed' ? 'failed' : 'processed'] + $entity);
             }
 
             return 'route_transfer';
+        }
+
+        if ($event === 'settlement.processed') {
+            $entity = (array) ($payload['payload']['settlement']['entity'] ?? []);
+            $id = (string) ($entity['id'] ?? '');
+            // Listee's own settlements come here too; no shop's payment is in those.
+            $found = $id !== '' ? $this->settle($id, filled($entity['utr'] ?? null) ? (string) $entity['utr'] : null) : 0;
+            $shop = $found === 0 ? BusinessPayoutAccount::where('account_id', (string) ($payload['account_id'] ?? ''))->value('business_id') : null;
+            if ($shop !== null) {
+                $this->check(Payment::where('business_id', $shop)->whereNotNull('transfer_id')->where('status', PaymentStatus::Captured)
+                    ->whereNull('settlement_status')->where('transfer_on_hold', false)->orderBy('id')->limit(50)->get());
+            }
+
+            return 'route_settlement';
         }
 
         if (str_starts_with($event, 'product.route.')) {
@@ -482,21 +777,40 @@ class RouteService
     /* Admin */
     /* ------------------------------------------------------------ */
 
+    /** The shop's money in a payment, less what was refunded. */
+    private function shopNet(Payment $p): float
+    {
+        return max(0.0, (float) $p->transfer_amount - (float) $p->refunded_amount);
+    }
+
     /** @return array<string, mixed> */
     public function adminState(): array
     {
         $accounts = BusinessPayoutAccount::with('business:id,name,slug')->latest('updated_at')->limit(200)->get();
         $transfers = Payment::with('business:id,name')->whereNotNull('transfer_status')->latest('id')->limit(100)->get();
+        $costs = ['gateway' => 0.0, 'settlement' => 0.0, 'listee' => 0.0];
+        foreach (Payment::where('status', PaymentStatus::Captured)->where('transfer_status', 'processed')->lazyById(500) as $p) {
+            $c = $this->costs->of($p, $this->shopNet($p));
+            foreach ($costs as $k => $v) {
+                $costs[$k] = round($v + $c[$k], 2);
+            }
+        }
         $sum = fn (array $statuses) => (float) Payment::whereIn('transfer_status', $statuses)->sum('transfer_amount');
 
         return [
             'settings' => $this->settings->all(),
             'razorpayConfigured' => $this->razorpay->isConfigured(),
-            'webhookEvents' => ['transfer.processed', 'transfer.failed', 'product.route.under_review', 'product.route.needs_clarification', 'product.route.activated'],
+            'webhookEvents' => ['transfer.processed', 'transfer.failed', 'settlement.processed', 'product.route.under_review', 'product.route.needs_clarification', 'product.route.activated'],
             'totals' => [
                 'sent' => $sum(['processed']),
                 'onHold' => (float) Payment::where('transfer_on_hold', true)->whereIn('transfer_status', ['pending', 'processed'])->sum('transfer_amount'),
                 'waiting' => $sum(['waiting', 'failed']),
+                'inBank' => (float) Payment::whereNotNull('transfer_id')->where('settlement_status', 'settled')->sum('transfer_amount'),
+                // The fee taken, and what it went on: Razorpay's two charges, the rest Listee's.
+                'kept' => round((float) Payment::where('status', PaymentStatus::Captured)->where('transfer_status', 'processed')->sum(DB::raw('amount - transfer_amount')), 2),
+                'charges' => $costs['gateway'],
+                'settlementCharges' => $costs['settlement'],
+                'listee' => $costs['listee'],
                 'activeShops' => $accounts->where('status', 'activated')->count(),
             ],
             'accounts' => $accounts->map(fn (BusinessPayoutAccount $a) => [
@@ -511,6 +825,8 @@ class RouteService
                 'status' => $p->transfer_status,
                 'onHold' => (bool) $p->transfer_on_hold,
                 'error' => $p->transfer_error,
+                'costs' => $p->transfer_amount !== null ? $this->costs->of($p, $this->shopNet($p)) : null,
+                'payout' => $p->payout(),
                 'paymentStatus' => $p->status?->value,
                 'createdAt' => $p->created_at?->toIso8601String(),
             ])->values(),

@@ -9,6 +9,7 @@ use App\Models\Business;
 use App\Models\BusinessCategory;
 use App\Models\BusinessPayoutAccount;
 use App\Models\CakeOrder;
+use App\Models\OwnerAlert;
 use App\Models\Payment;
 use App\Models\Product;
 use App\Models\User;
@@ -44,6 +45,12 @@ class RoutePayoutTest extends TestCase
 
     /** @var array<string, int> gateway order id => amount */
     private array $amounts = [];
+
+    /** What Razorpay says of each transfer: trf_… => entity fields. @var array<string, array<string, mixed>> */
+    private array $transfers = [];
+
+    /** Razorpay's charge on a payment, in paise (null: it does not say). */
+    private ?int $charge = null;
 
     /** Razorpay refuses transfers while this is on. */
     private bool $transferFails = false;
@@ -95,10 +102,25 @@ class RoutePayoutTest extends TestCase
             if (preg_match('#/v2/accounts/[^/]+/products(/[^/]+)?$#', $url)) {
                 return Http::response(['id' => 'acc_prd_SHOP1', 'product_name' => 'route', 'activation_status' => $method === 'POST' ? 'needs_clarification' : $activation, 'requirements' => []]);
             }
+            if ($method === 'GET' && str_ends_with($url, '/transfers')) {
+                return Http::response(['items' => collect($this->transfers)->map(fn ($t, $id) => ['id' => $id] + $t)->values()->all()]);
+            }
             if (str_ends_with($url, '/transfers')) {
                 return $this->transferFails
                     ? Http::response(['error' => ['description' => 'Linked account is not active']], 400)
                     : Http::response(['entity' => 'collection', 'count' => 1, 'items' => [['id' => 'trf_'.substr(md5($url), 0, 8), 'status' => 'pending', 'on_hold' => $request['transfers'][0]['on_hold']]]]);
+            }
+            if (str_contains($url, '/v1/transfers?')) {
+                parse_str((string) parse_url($url, PHP_URL_QUERY), $q);
+
+                return Http::response(['items' => collect($this->transfers)->filter(fn ($t) => ($t['recipient_settlement_id'] ?? null) === $q['recipient_settlement_id'])
+                    ->map(fn ($t, $id) => ['id' => $id] + $t)->values()->all()]);
+            }
+            if ($method === 'GET' && str_contains($url, '/v1/transfers/')) {
+                return Http::response(['id' => basename($url)] + ($this->transfers[basename($url)] ?? ['status' => 'processed', 'settlement_status' => 'pending']));
+            }
+            if ($method === 'PATCH' && preg_match('#/v2/accounts/acc_SHOP1(/stakeholders/sth_SHOP1)?$#', $url)) {
+                return Http::response(['id' => basename($url)]);
             }
             if (str_contains($url, '/v1/transfers/')) {
                 return Http::response(['id' => basename($url), 'on_hold' => false]);
@@ -115,7 +137,7 @@ class RoutePayoutTest extends TestCase
             if (preg_match('#/v1/payments/(pay_T(\d+))$#', $url, $m)) {
                 $orderId = 'order_T'.$m[2];
 
-                return Http::response(['id' => $m[1], 'order_id' => $orderId, 'amount' => $this->amounts[$orderId] ?? 0, 'status' => 'captured', 'method' => 'upi']);
+                return Http::response(['id' => $m[1], 'order_id' => $orderId, 'amount' => $this->amounts[$orderId] ?? 0, 'status' => 'captured', 'method' => 'upi', 'fee' => $this->charge]);
             }
 
             return Http::response(['error' => ['description' => 'not faked: '.$url]], 404);
@@ -221,7 +243,7 @@ class RoutePayoutTest extends TestCase
 
         Http::assertSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/v2/accounts')
             && $r['type'] === 'route' && $r['profile']['category'] === 'food' && $r['profile']['subcategory'] === 'bakeries'
-            && $r['reference_id'] === 'shop_'.$business->id && ! isset($r['legal_info']));
+            && ! isset($r['reference_id']) && $r['notes']['shop'] === (string) $business->id && ! isset($r['legal_info']));
         // A personal PAN goes with the owner.
         Http::assertSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/stakeholders') && $r['kyc']['pan'] === 'ABCPV1234K');
         Http::assertSent(fn (HttpRequest $r) => $r->method() === 'PATCH' && str_contains($r->url(), '/products/acc_prd_SHOP1')
@@ -356,6 +378,190 @@ class RoutePayoutTest extends TestCase
         $this->as($business->owner)->getJson('/api/v1/admin/payouts')->assertForbidden();
     }
 
+    // ------------------------------------------------- reaching the bank
+
+    /** A paid online order of ₹200 whose transfer Razorpay has. @return array{0: User, 1: Business, 2: Payment, 3: string} */
+    private function paidOrder(): array
+    {
+        [$owner, $business, $product] = $this->shop();
+        $this->activeAccount($business);
+        $customer = $this->customer();
+        $uuid = $this->placeOrder($customer, $business, $product)->assertCreated()->json('data.id');
+        $this->as($customer)->postJson("/api/v1/orders/{$uuid}/payment")->assertOk();
+        $this->payAndVerify($customer, "/api/v1/orders/{$uuid}/payment/verify", 1);
+
+        return [$owner, $business, Payment::whereNotNull('order_id')->first(), $uuid];
+    }
+
+    private function settlementEvent(string $id, string $utr, string $account = 'acc_SHOP1'): TestResponse
+    {
+        return $this->webhook(['event' => 'settlement.processed', 'account_id' => $account, 'payload' => ['settlement' => ['entity' => [
+            'id' => $id, 'amount' => 19400, 'status' => 'processed', 'utr' => $utr,
+        ]]]]);
+    }
+
+    public function test_the_settlement_webhook_shows_the_money_in_the_bank_with_its_utr(): void
+    {
+        $this->routeOn(3);
+        $this->fakeRazorpay();
+        [$owner, , $payment, $uuid] = $this->paidOrder();
+
+        // On its way: the shop sees the exact amount, on the page and on the order.
+        $this->webhook(['event' => 'transfer.processed', 'payload' => ['transfer' => ['entity' => ['id' => $payment->transfer_id, 'status' => 'processed']]]]);
+        $this->as($owner)->getJson('/api/v1/business/listee-pay')->assertOk()
+            ->assertJsonPath('data.rows.0.youGet', 194)->assertJsonPath('data.rows.0.status', 'pending')
+            ->assertJsonPath('data.rows.0.payout.stage', 'on_way')->assertJsonPath('data.rows.0.payout.expectedOn', '2026-12-03')
+            ->assertJsonPath('data.bank.active', true)->assertJsonPath('data.summary.pending.amount', 194);
+        $this->as($owner)->getJson('/api/v1/business/orders?status=all')->assertOk()
+            ->assertJsonPath('data.0.vendorEarning', 194)->assertJsonPath('data.0.gatewayFee', 6)
+            ->assertJsonPath('data.0.payout.stage', 'on_way');
+
+        // The admin cannot mark it by hand.
+        $admin = User::factory()->admin()->create();
+        $this->as($admin)->postJson('/api/v1/admin/listee-pay/settle', ['ids' => [$payment->uuid], 'settled' => true])->assertJsonPath('data.changed', 0);
+
+        // Listee's own settlement changes nothing.
+        $this->settlementEvent('setl_LISTEE', 'UTR0', 'acc_LISTEE')->assertJsonPath('data.result', 'route_settlement');
+        $this->assertNull($payment->fresh()->settlement_status);
+
+        $this->transfers[$payment->transfer_id] = ['status' => 'processed', 'settlement_status' => 'settled', 'recipient' => 'acc_SHOP1', 'recipient_settlement_id' => 'setl_1'];
+        $this->settlementEvent('setl_1', 'AXISCN115');
+        $this->settlementEvent('setl_1', 'AXISCN115'); // Razorpay may send it twice
+
+        $this->as($owner)->getJson('/api/v1/business/listee-pay?status=settled')->assertOk()
+            ->assertJsonPath('data.rows.0.payout.stage', 'in_bank')->assertJsonPath('data.rows.0.settlementRef', 'AXISCN115')
+            ->assertJsonPath('data.summary.pending.amount', 0);
+        $this->as($owner)->getJson('/api/v1/business/orders?status=all')->assertOk()->assertJsonPath('data.0.id', $uuid)->assertJsonPath('data.0.payout.utr', 'AXISCN115');
+        $this->assertSame(1, OwnerAlert::where('type', 'payout_settled')->count());
+        $this->assertStringContainsString('₹194', OwnerAlert::where('type', 'payout_settled')->value('title'));
+    }
+
+    public function test_the_sync_catches_a_settlement_whose_webhook_never_came(): void
+    {
+        $this->routeOn(3);
+        $this->fakeRazorpay();
+        [, , $payment] = $this->paidOrder();
+
+        $this->artisan('payouts:sync')->assertSuccessful();
+        $this->assertSame('processed', $payment->fresh()->transfer_status);
+        $this->assertNull($payment->fresh()->settlement_status);
+
+        $this->transfers[$payment->transfer_id] = ['status' => 'processed', 'settlement_status' => 'settled', 'recipient' => 'acc_SHOP1',
+            'recipient_settlement_id' => 'setl_9', 'recipient_settlement' => ['id' => 'setl_9', 'status' => 'processed', 'utr' => 'UTR9']];
+        Carbon::setTestNow(now()->addHour());
+        $this->artisan('payouts:sync')->assertSuccessful();
+        $this->assertSame('settled', $payment->fresh()->settlement_status);
+        $this->assertSame('UTR9', $payment->fresh()->settlement_ref);
+    }
+
+    public function test_a_failed_transfer_is_sent_again_but_never_twice(): void
+    {
+        $this->routeOn(3);
+        $this->fakeRazorpay();
+        [, , $payment] = $this->paidOrder();
+        $first = $payment->transfer_id;
+        $this->webhook(['event' => 'transfer.failed', 'payload' => ['transfer' => ['entity' => ['id' => $first, 'status' => 'failed', 'error' => ['description' => 'Low balance']]]]]);
+        $this->assertSame('failed', $payment->fresh()->transfer_status);
+        $this->assertNull($payment->fresh()->transfer_id);
+
+        // Razorpay turns out to have a good transfer already: that one is taken.
+        $this->transfers['trf_REAL'] = ['status' => 'processed', 'recipient' => 'acc_SHOP1'];
+        $sends = fn () => collect(Http::recorded())->filter(fn ($r) => $r[0]->method() === 'POST' && str_ends_with($r[0]->url(), '/transfers'))->count();
+        $before = $sends();
+        Carbon::setTestNow(now()->addHours(2));
+        $this->artisan('payouts:sync')->assertSuccessful();
+        $this->assertSame('trf_REAL', $payment->fresh()->transfer_id);
+        $this->assertSame($before, $sends());
+
+        // Failed again with nothing at Razorpay: sent once more.
+        $payment->fresh()->forceFill(['transfer_id' => null, 'transfer_status' => 'failed'])->save();
+        $this->transfers = [];
+        Carbon::setTestNow(now()->addHours(2));
+        $this->artisan('payouts:sync')->assertSuccessful();
+        $this->assertSame($before + 1, $sends());
+    }
+
+    public function test_the_shop_gets_97_percent_and_only_the_admin_sees_where_the_3_percent_went(): void
+    {
+        $this->routeOn(3);
+        app(SettingService::class)->set(['customerFeePercent' => 0]);
+        $this->charge = 472; // 2% + GST on ₹200
+        $this->fakeRazorpay();
+        [$owner, , $payment] = $this->paidOrder();
+        $admin = User::factory()->admin()->create();
+
+        $this->assertEquals(194, (float) $payment->transfer_amount);
+        $this->assertEquals(4.72, (float) $payment->gateway_charge);
+        $this->as($owner)->getJson('/api/v1/business/orders?status=all')->assertOk()
+            ->assertJsonPath('data.0.gatewayFee', 6)->assertJsonPath('data.0.platformFee', 0)->assertJsonPath('data.0.vendorEarning', 194);
+
+        // The transfer's charge is worked out (0.25% + GST of ₹194) until Razorpay reports it.
+        $this->as($admin)->getJson('/api/v1/admin/listee-pay?status=all')->assertOk()
+            ->assertJsonPath('data.rows.0.fee', 6)->assertJsonPath('data.rows.0.youGet', 194)
+            ->assertJsonPath('data.rows.0.costs', ['gateway' => 4.72, 'settlement' => 0.57, 'listee' => 0.71, 'estimated' => true])
+            ->assertJsonPath('data.totals.listee', 0.71);
+
+        $this->webhook(['event' => 'transfer.processed', 'payload' => ['transfer' => ['entity' => ['id' => $payment->transfer_id, 'status' => 'processed', 'fees' => 58, 'tax' => 9]]]]);
+        $this->as($admin)->getJson('/api/v1/admin/payouts')->assertOk()
+            ->assertJsonPath('data.transfers.0.costs', ['gateway' => 4.72, 'settlement' => 0.58, 'listee' => 0.7, 'estimated' => false])
+            ->assertJsonPath('data.totals.kept', 6)->assertJsonPath('data.totals.charges', 4.72)
+            ->assertJsonPath('data.totals.settlementCharges', 0.58)->assertJsonPath('data.totals.listee', 0.7);
+
+        // The shop: one fee and its own money, nothing of Razorpay's or Listee's part.
+        $this->as($owner)->getJson('/api/v1/business/listee-pay')->assertOk()
+            ->assertJsonPath('data.feePercent', 3)->assertJsonPath('data.rows.0.fee', 6)->assertJsonPath('data.rows.0.youGet', 194)
+            ->assertJsonMissingPath('data.rows.0.costs');
+    }
+
+    public function test_costs_are_shown_and_filled_in_before_direct_payouts_are_on(): void
+    {
+        app(SettingService::class)->set(['razorpayFeePercent' => 3, 'customerFeePercent' => 0]);
+        $this->fakeRazorpay();
+        [, $business, $product] = $this->shop();
+        $customer = $this->customer();
+        $uuid = $this->placeOrder($customer, $business, $product)->assertCreated()->json('data.id');
+        $this->as($customer)->postJson("/api/v1/orders/{$uuid}/payment")->assertOk();
+        $this->payAndVerify($customer, "/api/v1/orders/{$uuid}/payment/verify", 1);
+        $admin = User::factory()->admin()->create();
+        $costs = fn () => $this->as($admin)->getJson('/api/v1/admin/listee-pay?status=all')->assertOk()->json('data.rows.0.costs');
+
+        // Sent to the shop by hand: no transfer charge.
+        $this->assertEquals(['gateway' => 4.72, 'settlement' => 0, 'listee' => 1.28, 'estimated' => true], $costs());
+        $this->charge = 400;
+        $this->artisan('payouts:sync')->assertSuccessful();
+        $this->assertEquals(['gateway' => 4, 'settlement' => 0, 'listee' => 2, 'estimated' => false], $costs());
+    }
+
+    public function test_shops_can_verify_their_bank_before_direct_payouts_start_and_correct_it(): void
+    {
+        [$owner, $business, $product] = $this->shop();
+        $admin = User::factory()->admin()->create();
+        $this->as($admin)->putJson('/api/v1/admin/payouts/settings', ['collecting' => true])->assertOk()->assertJsonPath('data.settings.collecting', true);
+        $this->fakeRazorpay('needs_clarification');
+
+        $form = $this->bankForm();
+        $this->as($owner)->postJson('/api/v1/business/payout-account', ['pan' => 'AAACL1234C'] + $form)->assertUnprocessable()->assertJsonValidationErrors('pan');
+        $this->as($owner)->postJson('/api/v1/business/payout-account', ['pan' => ''] + $form)->assertUnprocessable()->assertJsonValidationErrors('pan');
+        $this->as($owner)->postJson('/api/v1/business/payout-account', $form)->assertOk()->assertJsonPath('data.direct', false);
+        // Customers still pay online as before.
+        $this->placeOrder($this->customer(), $business, $product)->assertCreated();
+
+        $this->webhook(['event' => 'product.route.needs_clarification', 'account_id' => 'acc_SHOP1', 'payload' => ['merchant_product' => [
+            'entity' => ['id' => 'acc_prd_SHOP1', 'activation_status' => 'needs_clarification'],
+            'data' => ['requirements' => [['field_reference' => 'settlements.ifsc_code', 'resolution_url' => '/accounts/acc_SHOP1', 'reason_code' => 'needs_clarification', 'description' => 'Max retry exceeded.']]],
+        ]]]);
+        $this->as($owner)->getJson('/api/v1/business/payout-account')
+            ->assertJsonPath('data.account.requirements.0.description', 'IFSC code: Max retry exceeded.')
+            ->assertJsonMissingPath('data.account.requirements.0.url');
+
+        // Corrected: the account and its owner are updated, not made again.
+        $this->as($owner)->postJson('/api/v1/business/payout-account', ['legalName' => 'Asha Verma Bakers', 'contactName' => 'Asha K Verma'] + $form)
+            ->assertOk()->assertJsonPath('data.account.legalName', 'Asha Verma Bakers');
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'PATCH' && str_ends_with($r->url(), '/v2/accounts/acc_SHOP1') && $r['legal_business_name'] === 'Asha Verma Bakers' && ! isset($r['email']));
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'PATCH' && str_ends_with($r->url(), '/stakeholders/sth_SHOP1') && $r['name'] === 'Asha K Verma');
+        $this->assertCount(1, collect(Http::recorded())->filter(fn ($r) => $r[0]->method() === 'POST' && str_ends_with($r[0]->url(), '/v2/accounts')));
+    }
+
     // ---------------------------------------------------------------- cakes
 
     /** A bakery taking cakes with a 50% advance, its bank account active. */
@@ -398,8 +604,8 @@ class RoutePayoutTest extends TestCase
         $this->assertNotNull($advance, 'the cake payment keeps its order');
         $this->assertSame(PaymentStatus::Captured, $advance->status);
         $this->assertTrue($advance->transfer_on_hold);
-        // ₹500 less the Listee Pay fee: 3% (₹15) + 18% GST on it (₹2.70).
-        $this->assertEquals(482.30, (float) $advance->transfer_amount);
+        // ₹500 less the Listee Pay fee: 3% (₹15), no GST on top.
+        $this->assertEquals(485.00, (float) $advance->transfer_amount);
         Http::assertSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/payments/pay_T1/transfers') && $r['transfers'][0]['on_hold'] === true);
 
         // The rest, online too, before pickup.

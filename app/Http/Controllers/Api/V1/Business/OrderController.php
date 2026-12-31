@@ -64,7 +64,7 @@ class OrderController extends Controller
             // below, and an unpaid order must not reach the shop by either road:
             // it is not an order yet, and the customer may never pay for it.
             ->where('status', '!=', OrderStatus::AwaitingPayment->value)
-            ->with(['items', 'customer:id,name,phone', 'diningTable:id,label', 'creator:id,name,role', 'creator.staffProfile:id,user_id,role', 'latestWhatsApp'])
+            ->with(['items', 'customer:id,name,phone', 'diningTable:id,label', 'creator:id,name,role', 'creator.staffProfile:id,user_id,role', 'latestWhatsApp', 'latestPayment'])
             // `all` = every status (today's orders, say, with from/to).
             ->when($request->string('status')->trim()->value(), fn ($q, $s) => $s === 'all' ? $q : $q->where('status', $s))
             ->when(

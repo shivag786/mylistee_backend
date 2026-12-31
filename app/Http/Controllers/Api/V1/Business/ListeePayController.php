@@ -6,6 +6,8 @@ use App\Http\Controllers\Api\V1\Business\Concerns\ResolvesBusiness;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
 use App\Services\ListeePayService;
+use App\Services\Payouts\RouteService;
+use App\Services\PlatformFeeService;
 use App\Support\ApiResponse;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\JsonResponse;
@@ -40,6 +42,9 @@ class ListeePayController extends Controller
 
         return ApiResponse::success([
             'summary' => $this->pay->summary($business),
+            'bank' => app(RouteService::class)->brief($business),
+            // The one fee the shop gives on online payments.
+            'feePercent' => app(PlatformFeeService::class)->onlinePercent(),
             'period' => [
                 'paid' => round((float) $rows->sum('paid'), 2),
                 'fee' => round((float) $rows->sum('fee'), 2),

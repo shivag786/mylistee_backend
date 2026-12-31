@@ -7,5 +7,6 @@ PHP="${LISTEE_PHP:-/opt/alt/php83/usr/bin/php}"
 # Every ten minutes.
 if [ $((10#$(date +%M) % 10)) -eq 0 ]; then
   "$PHP" artisan offers:remind > /dev/null
+  "$PHP" artisan payouts:sync > /dev/null
 fi
 exit 0

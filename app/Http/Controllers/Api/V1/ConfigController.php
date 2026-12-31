@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\FeatureFlag;
 use App\Services\Auth\LoginOtpService;
 use App\Services\LoyaltyService;
+use App\Services\PlatformFeeService;
 use App\Services\RazorpayService;
 use App\Services\SettingService;
 use App\Services\VendorAppThemeService;
@@ -95,11 +96,11 @@ class ConfigController extends Controller
                 // Fee added to the customer's online share, in percent (0 by default).
                 'convenienceFeePercent' => $this->razorpay->isConfigured() ? (float) $this->settings->get('customerFeePercent', 0) : 0,
                 // What comes out of a shop's order: shops are on a subscription,
-                // so no platform fee — only the gateway's on the online part.
+                // so no platform fee — only what comes off the online part.
                 // Shown to shops per product. platformFeePercent stays (0) for
                 // older app builds that still read it.
                 'platformFeePercent' => 0,
-                'gatewayFeePercent' => $this->razorpay->feePercent(),
+                'gatewayFeePercent' => app(PlatformFeeService::class)->onlinePercent(),
             ],
             // Which ways in the customer login page offers. SettingService keeps
             // at least one on, so the page is never left with nothing.

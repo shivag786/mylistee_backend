@@ -17,11 +17,19 @@ class RouteSettings
         // Off until Route is switched on for Listee's Razorpay account. While
         // off, online payments work as before (all of it lands with Listee).
         'enabled' => false,
-        // Of every online payment, what stays with Listee: Razorpay's fees
-        // (about 2% + 0.25% per transfer, plus GST) and Listee's share.
+        // Of every online payment, what the shop gives: the payment aggregator
+        // fee. Razorpay's charges come out of it, the rest is Listee's. The
+        // shop always gets everything else (97%).
         'keepPercent' => 3.0,
         // Cake money waits until the cake is handed over.
         'holdCakes' => true,
+        // Shops may add and verify their bank account before 'enabled' is on,
+        // so switching it on does not stop online payments at every shop.
+        'collecting' => false,
+        // Razorpay's rates before GST, on the payment and on the transfer to the
+        // shop. Only to show costs until Razorpay reports the real ones.
+        'gatewayRate' => 2.0,
+        'transferRate' => 0.25,
     ];
 
     /** Bumped on every save so other instances drop their copy. */
@@ -32,7 +40,7 @@ class RouteSettings
 
     private int $cachedAt = -1;
 
-    /** @return array{enabled: bool, keepPercent: float, holdCakes: bool} */
+    /** @return array{enabled: bool, keepPercent: float, holdCakes: bool, collecting: bool, gatewayRate: float, transferRate: float} */
     public function all(): array
     {
         if ($this->cache !== null && $this->cachedAt === self::$generation) {
@@ -47,12 +55,31 @@ class RouteSettings
             'enabled' => (bool) $out['enabled'],
             'keepPercent' => max(0.0, min(20.0, (float) $out['keepPercent'])),
             'holdCakes' => (bool) $out['holdCakes'],
+            'collecting' => (bool) $out['collecting'],
+            'gatewayRate' => max(0.0, min(10.0, (float) $out['gatewayRate'])),
+            'transferRate' => max(0.0, min(5.0, (float) $out['transferRate'])),
         ];
     }
 
     public function enabled(): bool
     {
         return $this->all()['enabled'];
+    }
+
+    /** May shops add their bank account (before or after transfers are on)? */
+    public function collecting(): bool
+    {
+        return $this->all()['enabled'] || $this->all()['collecting'];
+    }
+
+    public function gatewayRate(): float
+    {
+        return $this->all()['gatewayRate'];
+    }
+
+    public function transferRate(): float
+    {
+        return $this->all()['transferRate'];
     }
 
     public function keepPercent(): float
@@ -67,7 +94,7 @@ class RouteSettings
 
     /**
      * @param  array<string, mixed>  $values
-     * @return array{enabled: bool, keepPercent: float, holdCakes: bool}
+     * @return array{enabled: bool, keepPercent: float, holdCakes: bool, collecting: bool, gatewayRate: float, transferRate: float}
      */
     public function update(array $values): array
     {

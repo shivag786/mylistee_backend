@@ -460,7 +460,7 @@ class CakeOrderService
     }
 
     /**
-     * An online cake payment of $amount: the Listee Pay fee and GST, what the
+     * An online cake payment of $amount: the Listee Pay fee, what the
      * customer pays and what the shop gets (admin → Payouts → cake fee).
      *
      * @return array<string, mixed>
@@ -961,7 +961,7 @@ class CakeOrderService
         } else {
             $this->markAdvancePaid($order);
         }
-        // The shop's share is what was paid less the Listee Pay fee (+ GST).
+        // The shop's share is what was paid less the Listee Pay fee.
         app(RouteService::class)->afterCapture($payment, (float) $payment->amount,
             app(RouteSettings::class)->holdCakes() && $order->status !== 'completed',
             round((float) $payment->amount - (float) $payment->fee_amount, 2));

@@ -9,6 +9,8 @@ use App\Models\Order;
 use App\Models\Payment;
 use App\Models\TableBooking;
 use App\Models\User;
+use App\Services\Payouts\PaymentCosts;
+use App\Services\Payouts\RouteService;
 use App\Support\SimpleXlsx;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
@@ -19,12 +21,15 @@ use Illuminate\Support\Collection;
  * balances, table-booking advances), the fee, what the shop gets, refunds
  * and whether it has reached the shop's bank (settlement).
  *
- * Settlement is marked by the admin for now. Razorpay Route will set it on
- * its own later (a processed transfer = settled).
+ * A payment sent with Razorpay Route turns settled on its own when Razorpay
+ * settles the shop's account ({@see RouteService::settle()}). Only payments
+ * that did not go through Route are marked by the admin.
  */
 class ListeePayService
 {
     public const STATUSES = ['all', 'pending', 'settled', 'refunded'];
+
+    public function __construct(private readonly PaymentCosts $costs) {}
 
     /** Customer payments of a shop (not the shop's own plan / AI / WhatsApp payments). @return Builder<Payment> */
     public function query(?Business $business = null): Builder
@@ -55,7 +60,8 @@ class ListeePayService
     }
 
     /**
-     * One payment as a line.
+     * One payment as a line. The shop sees one fee and its own amount; only the
+     * admin's line ($withShop) says what Razorpay and Listee got out of the fee.
      *
      * @return array<string, mixed>
      */
@@ -77,8 +83,11 @@ class ListeePayService
             $what = $cake ? 'Cake order'.($cake->number ? ' #'.$cake->number : '') : 'Table booking advance';
             $customer = $cake?->name ?? $booking?->name;
         }
-        $gets = round($gets, 2);
-        $fee = round(max(0.0, $paid - $gets), 2);
+        // Sent with Route: exactly what was sent.
+        $gets = round($p->transfer_amount !== null ? (float) $p->transfer_amount : $gets, 2);
+        // A convenience fee the customer paid on top is not the shop's business.
+        $onTop = ! $withShop && $order instanceof Order ? (float) $order->convenience_fee : 0.0;
+        $fee = round(max(0.0, $paid - $onTop - $gets), 2);
         $refundedFull = $p->status === PaymentStatus::Refunded || ($refunded > 0 && $refunded >= $paid - 0.01);
         $net = round(max(0.0, $gets - min($refunded, $gets)), 2);
         $zone = (string) config('app.business_timezone', 'Asia/Kolkata');
@@ -92,20 +101,23 @@ class ListeePayService
             'customer' => $customer,
             'method' => $p->method ? ucfirst((string) $p->method) : null,
             'paymentRef' => $p->gateway_payment_id,
-            'paid' => $paid,
+            'paid' => round($paid - $onTop, 2),
             'fee' => $fee,
             'youGet' => $net,
             'refunded' => $refunded,
             'status' => $refundedFull ? 'refunded' : ($p->settlement_status === 'settled' ? 'settled' : 'pending'),
             'settledAt' => $p->settled_at?->toIso8601String(),
             'settlementRef' => $p->settlement_ref,
-        ] + ($withShop ? ['shop' => $p->business?->name, 'shopId' => $p->business?->uuid] : []);
+            'payout' => $p->payout(),
+            // Settled by Razorpay, not by hand.
+            'auto' => $p->transfer_id !== null,
+        ] + ($withShop ? ['shop' => $p->business?->name, 'shopId' => $p->business?->uuid, 'costs' => $this->costs->of($p, $net)] : []);
     }
 
     /** @return Collection<int, Payment> */
     public function load(Builder $q): Collection
     {
-        return $q->with(['order:id,token,customer_id,customer_label,online_amount,platform_fee,gateway_fee', 'order.customer:id,name'])
+        return $q->with(['order:id,token,customer_id,customer_label,online_amount,convenience_fee,platform_fee,gateway_fee', 'order.customer:id,name'])
             ->orderByRaw('COALESCE(paid_at, created_at) DESC')->get();
     }
 
@@ -139,12 +151,13 @@ class ListeePayService
 
     /**
      * Admin: mark payments settled (in the shop's bank) or back to pending.
+     * Not those sent with Route: Razorpay says when they settle.
      *
      * @param  list<string>  $uuids
      */
     public function settle(array $uuids, bool $settled, ?string $reference, User $admin): int
     {
-        $q = $this->query()->whereIn('uuid', $uuids)->where('status', PaymentStatus::Captured->value);
+        $q = $this->query()->whereIn('uuid', $uuids)->where('status', PaymentStatus::Captured->value)->whereNull('transfer_id');
 
         return $settled
             ? $q->update(['settlement_status' => 'settled', 'settled_at' => now(), 'settlement_ref' => $reference ?: null, 'settled_by' => $admin->id])
@@ -155,7 +168,7 @@ class ListeePayService
     public function xlsx(Business $business, array $rows, string $period): string
     {
         $labels = ['pending' => 'Coming to bank', 'settled' => 'In bank', 'refunded' => 'Refunded'];
-        $sheet = [['Date & time', 'For', 'Customer', 'Method', 'Customer paid', 'Fee', 'You get', 'Refunded', 'Status', 'Settled on', 'Bank ref (UTR)', 'Payment ID']];
+        $sheet = [['Date & time', 'For', 'Customer', 'Method', 'Customer paid', 'Payment aggregator fee', 'You get', 'Refunded', 'Status', 'Settled on', 'Bank ref (UTR)', 'Payment ID']];
         foreach ($rows as $r) {
             $sheet[] = [
                 $r['time'], $r['what'], $r['customer'], $r['method'], (float) $r['paid'], (float) $r['fee'], (float) $r['youGet'], (float) $r['refunded'],
@@ -166,7 +179,7 @@ class ListeePayService
 
         $xlsx = new SimpleXlsx;
         $xlsx->sheet('Listee Pay', [['Listee Pay', $business->name], ['Period', $period], ['', '']], [22, 30]);
-        $xlsx->sheet('Payments', $sheet, [16, 22, 20, 10, 13, 10, 12, 11, 15, 12, 20, 22]);
+        $xlsx->sheet('Payments', $sheet, [16, 22, 20, 10, 13, 22, 12, 11, 15, 12, 20, 22]);
 
         return $xlsx->render();
     }

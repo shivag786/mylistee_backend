@@ -25,6 +25,7 @@ class OrderAlertService
         private readonly NotificationService $notifications,
         private readonly WhatsAppEventService $whatsapp,
         private readonly OrderWhatsAppService $orderWhatsApp,
+        private readonly OrderSoundService $sounds,
     ) {}
 
     /** @param  string|null  $paymentLine  e.g. "₹200 paid online in full." */
@@ -93,6 +94,7 @@ class OrderAlertService
                         'link' => '/business/orders',
                         'tag' => "order-add-{$order->uuid}",
                         'urgent' => '1',
+                        'ring' => $this->sounds->ring(),
                         'orderId' => (string) $order->uuid,
                     ],
                 );
@@ -138,7 +140,7 @@ class OrderAlertService
             NotificationType::System,
             '🔔 Order alerts are on',
             'This is how a new order will reach this phone.',
-            ['link' => '/business/orders', 'tag' => 'order-test', 'urgent' => '1'],
+            ['link' => '/business/orders', 'tag' => 'order-test', 'urgent' => '1', 'ring' => $this->sounds->ring()],
         );
     }
 
@@ -167,6 +169,8 @@ class OrderAlertService
                 'tag' => "order-{$order->uuid}",
                 // Stays on screen and vibrates until the owner acts on it.
                 'urgent' => '1',
+                // Which sound a closed vendor app rings with.
+                'ring' => $this->sounds->ring(),
                 'orderId' => (string) $order->uuid,
             ],
         );

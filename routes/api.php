@@ -971,6 +971,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             Route::post('settings/test-email', [SettingController::class, 'testEmail'])
                 ->middleware('throttle:5,1')
                 ->name('settings.test-email');
+            Route::get('settings/order-sounds', [SettingController::class, 'orderSounds'])->name('settings.order-sounds');
+            Route::put('settings/order-sound', [SettingController::class, 'chooseOrderSound'])->name('settings.order-sound.choose');
             Route::post('settings/order-sound', [SettingController::class, 'uploadOrderSound'])->name('settings.order-sound.upload');
             Route::delete('settings/order-sound', [SettingController::class, 'deleteOrderSound'])->name('settings.order-sound.delete');
             Route::post('settings/customer-sound/{kind}', [SettingController::class, 'uploadCustomerSound'])->name('settings.customer-sound.upload');

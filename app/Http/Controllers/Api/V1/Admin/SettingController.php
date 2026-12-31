@@ -7,6 +7,7 @@ use App\Services\AppIconService;
 use App\Services\AuditService;
 use App\Services\GmailMailer;
 use App\Services\ImageStorageService;
+use App\Services\OrderSoundService;
 use App\Services\SettingService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -247,6 +248,8 @@ class SettingController extends Controller
         $path = $this->storage->store($request->file('sound'), 'sounds');
         $this->settings->set([
             'orderSoundPath' => $path,
+            // The file just uploaded is the one to use.
+            'orderSoundKey' => null,
             'orderSoundUrl' => $this->storage->url($path),
         ]);
 
@@ -292,7 +295,37 @@ class SettingController extends Controller
         return ApiResponse::success($this->settings->masked(), 'Sound removed.');
     }
 
-    /** DELETE /admin/settings/order-sound — revert owners to the built-in ding. */
+    /** GET /admin/settings/order-sounds — the loud sounds to pick from, and the one in use. */
+    public function orderSounds(OrderSoundService $sounds): JsonResponse
+    {
+        return ApiResponse::success($this->orderSoundState($sounds), 'Order sounds.');
+    }
+
+    /**
+     * PUT /admin/settings/order-sound { sound } — every shop hears this one from
+     * now on. Null = the uploaded file, or the ding when there is none.
+     */
+    public function chooseOrderSound(Request $request, OrderSoundService $sounds): JsonResponse
+    {
+        $data = $request->validate(['sound' => ['present', 'nullable', 'string', Rule::in($sounds->keys())]]);
+        $sounds->choose($data['sound']);
+        $name = $sounds->current()['name'];
+        $this->audit->log($request->user(), 'settings.order_sound.choose', null, "Order alert sound: {$name}");
+
+        return ApiResponse::success($this->orderSoundState($sounds), "{$name} is now the order sound for every shop.");
+    }
+
+    /** @return array{current: array{key: string|null, name: string, url: string|null}, options: list<array{key: string, name: string, about: string, url: string}>, uploadedUrl: string|null} */
+    private function orderSoundState(OrderSoundService $sounds): array
+    {
+        return [
+            'current' => $sounds->current(),
+            'options' => $sounds->options(),
+            'uploadedUrl' => $this->settings->get('orderSoundUrl'),
+        ];
+    }
+
+    /** DELETE /admin/settings/order-sound — remove the uploaded file. */
     public function deleteOrderSound(Request $request): JsonResponse
     {
         $this->storage->delete($this->settings->get('orderSoundPath'));

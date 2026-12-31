@@ -43,6 +43,9 @@ class SettingService
         // built-in synthesized "ding".
         'orderSoundUrl' => null,
         'orderSoundPath' => null,
+        // One of config/order_sounds.php, picked by an admin. Wins over the
+        // uploaded file, which is kept so it can be picked again.
+        'orderSoundKey' => null,
 
         // Razorpay, set from the admin panel instead of the server's .env so the
         // gateway can be connected (or its keys rotated) without a deploy. Empty

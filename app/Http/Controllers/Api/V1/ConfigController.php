@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\FeatureFlag;
 use App\Services\Auth\LoginOtpService;
 use App\Services\LoyaltyService;
+use App\Services\OrderSoundService;
 use App\Services\RazorpayService;
 use App\Services\SettingService;
 use App\Services\VendorAppThemeService;
@@ -24,6 +25,7 @@ class ConfigController extends Controller
     public function __construct(
         private readonly SettingService $settings,
         private readonly RazorpayService $razorpay,
+        private readonly OrderSoundService $orderSounds,
     ) {}
 
     /** GET /config */
@@ -36,6 +38,8 @@ class ConfigController extends Controller
             $ownerModules[$id] = FeatureFlag::isEnabled("owner_{$id}", true);
         }
 
+        $orderSound = $this->orderSounds->current();
+
         return ApiResponse::success([
             'flags' => [
                 'homeCategoryFilter' => FeatureFlag::isEnabled('home_category_filter', true),
@@ -44,8 +48,10 @@ class ConfigController extends Controller
                 // app stops behaving as an installable PWA everywhere at once.
                 'pwa' => FeatureFlag::isEnabled('pwa', true),
             ],
-            // Admin-configurable new-order alert sound for owners (null = built-in ding).
-            'orderSoundUrl' => $this->settings->get('orderSoundUrl'),
+            // Admin-picked new-order alert sound for owners (null = built-in ding).
+            'orderSoundUrl' => $orderSound['url'],
+            // Its key, for an app that carries the same file, and its name.
+            'orderSound' => ['key' => $orderSound['key'], 'name' => $orderSound['name']],
             'ownerModules' => $ownerModules,
             // How the public reaches the Listee team (website contact page, footer).
             'support' => [

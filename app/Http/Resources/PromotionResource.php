@@ -2,8 +2,8 @@
 
 namespace App\Http\Resources;
 
-use App\Enums\PromotionStatus;
 use App\Enums\PromotionType;
+use App\Models\Product;
 use App\Models\Promotion;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -37,6 +37,15 @@ class PromotionResource extends JsonResource
                     ? Storage::disk('public')->url($this->product->image_path)
                     : null,
             ),
+            // The sizes it is on; empty = the whole dish.
+            'variants' => $this->variantIds(),
+            'sizeNames' => $this->whenLoaded('product', fn () => $this->product?->offerSizes($this->resource) ?? []),
+            // Every size of the dish, to choose from when it is edited.
+            'productSizes' => $this->whenLoaded('product', fn () => array_map(fn (array $v): array => [
+                'id' => $v['id'],
+                'label' => Product::variantLabel($v),
+                'price' => $this->product->applyDiscount((float) $v['price']),
+            ], $this->product?->variants() ?? [])),
             'discountType' => $config['discount_type'] ?? null,
             'value' => isset($config['value']) ? (float) $config['value'] : null,
             'buyQty' => $config['buy_qty'] ?? null,

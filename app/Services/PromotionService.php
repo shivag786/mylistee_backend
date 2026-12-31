@@ -47,9 +47,17 @@ class PromotionService
     /**
      * @param  array<string, mixed>  $data
      */
-    public function update(Promotion $promotion, array $data, User $actor): Promotion
+    public function update(Promotion $promotion, array $data, User $actor, ?Product $product = null): Promotion
     {
-        $promotion->fill($this->attributes($data));
+        $attributes = $this->attributes($data);
+        // What this form did not say stays: an older app knows no sizes, and
+        // must not turn "Full only" into the whole dish. Nor its weekdays.
+        if (isset($attributes['config'])) {
+            $sameDish = $product?->id === $promotion->product_id;
+            $attributes['config'] += array_intersect_key($promotion->config ?? [], ['days' => 1] + ($sameDish ? ['variant_ids' => 1] : []));
+        }
+        $promotion->fill($attributes);
+        $promotion->product_id = $product?->id;
         $promotion->updated_by = $actor->id;
 
         // Re-evaluate an automatic status unless the owner has paused it.
@@ -185,6 +193,11 @@ class PromotionService
         }
         if (array_key_exists('min_qty', $data) && $data['min_qty'] !== null && $data['min_qty'] !== '') {
             $config['min_qty'] = (int) $data['min_qty'];
+        }
+
+        // Sizes it is on; an empty list = the whole dish.
+        if (array_key_exists('variants', $data)) {
+            $config['variant_ids'] = array_values(array_unique($data['variants'] ?? []));
         }
 
         // Percentage / flat types imply their own discount_type.

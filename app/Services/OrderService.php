@@ -1443,7 +1443,7 @@ class OrderService
                         : null,
                     'raw_per_unit' => $countsRaw ? ($this->raw->perUnit($product, $variant ? (string) $variantId : null) ?: null) : null,
                     // The menu offer that priced this line, for the Grow page's "used by" count.
-                    'promotion_id' => $product->activePromotion()?->id,
+                    'promotion_id' => $product->activePromotion($variantId)?->id,
                     'unit_price' => $unit,
                     'tax_rate' => $product->tax_rate !== null ? (float) $product->tax_rate : null,
                     'quantity' => $quantity,

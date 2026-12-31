@@ -52,7 +52,7 @@ class GrowService
         $promos = Promotion::query()->where('business_id', $business->id)
             ->whereIn('status', [PromotionStatus::Running->value, PromotionStatus::Scheduled->value])
             ->where(fn ($q) => $q->whereNull('ends_at')->orWhere('ends_at', '>', $now))
-            ->with('product:id,name')->latest('id')->get();
+            ->with('product:id,name,options')->latest('id')->get();
         $promoUse = $this->lineUse('promotion_id', $promos->pluck('id')->all(), $counted);
 
         // ---- shop-wide coupon codes (not one customer's reward coupon)
@@ -94,7 +94,8 @@ class GrowService
                     'kind' => 'promotion',
                     'id' => $p->uuid,
                     'name' => $p->name,
-                    'item' => $p->product?->name,
+                    'item' => $p->product === null ? null
+                        : $p->product->name.(($sizes = $p->product->offerSizes($p)) !== [] ? ' ('.implode(', ', $sizes).')' : ''),
                     'live' => $p->isActiveNow($now),
                     'endsAt' => $p->ends_at?->toIso8601String(),
                     'orders' => (int) ($promoUse[$p->id]->orders ?? 0),

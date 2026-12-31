@@ -146,6 +146,24 @@ class Promotion extends Model
     }
 
     /**
+     * The sizes it is on ("Full" only); empty = the whole dish.
+     *
+     * @return list<string>
+     */
+    public function variantIds(): array
+    {
+        return array_values($this->config['variant_ids'] ?? []);
+    }
+
+    /** Is it on this size? One for the whole dish is on every size. */
+    public function covers(?string $variantId): bool
+    {
+        $ids = $this->variantIds();
+
+        return $ids === [] || ($variantId !== null && in_array($variantId, $ids, true));
+    }
+
+    /**
      * How much this promotion reduces `$base` (a unit price). Cart-level types
      * (BOGO / quantity discount) don't change unit price and return 0.
      */

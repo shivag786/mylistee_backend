@@ -62,7 +62,7 @@ class ProductResource extends JsonResource
                     'name' => $promotion->name,
                     'type' => $promotion->promotion_type->value,
                     'typeLabel' => $promotion->promotion_type->label(),
-                    'label' => $promotion->displayLabel(),
+                    'label' => $this->offerLabel($promotion),
                     // Drives the menu countdown; only when it switches itself off.
                     'endsAt' => $promotion->countdownEnd()?->toIso8601String(),
                     'window' => $promotion->dailyWindowLabel(),

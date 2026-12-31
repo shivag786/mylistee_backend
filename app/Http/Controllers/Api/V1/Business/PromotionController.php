@@ -13,6 +13,7 @@ use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * "Grow Sales" — the promotion engine surface for the owner (Phase 7.2b, 07A).
@@ -50,6 +51,7 @@ class PromotionController extends Controller
         $data = $this->validateData($request);
 
         $product = $this->resolveProduct($request, $data['product_id'] ?? null);
+        $data = $this->withSizes($data, $product);
 
         $promotion = $this->promotions->create($business, $data, $request->user(), $product);
 
@@ -65,7 +67,9 @@ class PromotionController extends Controller
         }
 
         $data = $this->validateData($request);
-        $promotion = $this->promotions->update($promotion, $data, $request->user());
+        // Moved to another dish, when the form names one.
+        $product = array_key_exists('product_id', $data) ? $this->resolveProduct($request, $data['product_id']) : $promotion->product;
+        $promotion = $this->promotions->update($promotion, $this->withSizes($data, $product), $request->user(), $product);
 
         return ApiResponse::success(new PromotionResource($promotion->load('product')), 'Promotion updated.');
     }
@@ -128,6 +132,9 @@ class PromotionController extends Controller
             'promotion_type' => ['required', Rule::enum(PromotionType::class)],
             'name' => ['required', 'string', 'max:120'],
             'product_id' => ['nullable', 'string'],
+            // Only on these sizes of the dish; none = all of it.
+            'variants' => ['sometimes', 'array', 'max:30'],
+            'variants.*' => ['required', 'string', 'max:16'],
             'discount_type' => ['nullable', Rule::in(['percentage', 'flat'])],
             'value' => ['nullable', 'numeric', 'min:0', 'max:9999999'],
             'buy_qty' => ['nullable', 'integer', 'min:1', 'max:99'],
@@ -141,6 +148,39 @@ class PromotionController extends Controller
             'auto_stop' => ['nullable', 'boolean'],
             'priority' => ['nullable', 'integer', 'min:0', 'max:1000'],
         ]);
+    }
+
+    /**
+     * The sizes must be on the dish, and ₹ off must leave something to pay on
+     * each of them. Every size picked = the whole dish, so sizes added later
+     * get the offer too.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function withSizes(array $data, ?Product $product): array
+    {
+        if (($data['variants'] ?? []) === []) {
+            return $data;
+        }
+
+        $sizes = collect($product?->variants() ?? []);
+        $picked = $sizes->whereIn('id', $data['variants']);
+        if ($picked->count() !== count(array_unique($data['variants']))) {
+            throw ValidationException::withMessages(['variants' => ['That size is no longer on your menu. Pick again.']]);
+        }
+
+        $flat = $data['promotion_type'] === PromotionType::Flat->value
+            || ($data['promotion_type'] !== PromotionType::Percentage->value && ($data['discount_type'] ?? null) === 'flat');
+        if ($flat && $picked->contains(fn (array $v): bool => (float) ($data['value'] ?? 0) >= $product->applyDiscount((float) $v['price']))) {
+            throw ValidationException::withMessages(['value' => ['That is more than the price of the size.']]);
+        }
+
+        if ($picked->count() === $sizes->count()) {
+            $data['variants'] = [];
+        }
+
+        return $data;
     }
 
     private function resolveProduct(Request $request, ?string $uuid): ?Product

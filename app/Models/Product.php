@@ -111,16 +111,23 @@ class Product extends Model
     }
 
     /**
-     * The best currently-active price promotion for this product, or null. Uses
-     * the loaded `promotions` relation when present to avoid extra queries.
+     * The best currently-active price promotion for one size of this product,
+     * or null. Without a size it is the one on the dish's own price, which
+     * stands for its cheapest size. An offer made for the size goes before one
+     * for the whole dish. Uses the loaded `promotions` relation when present
+     * to avoid extra queries.
      */
-    public function activePromotion(): ?Promotion
+    public function activePromotion(?string $variantId = null): ?Promotion
     {
         $base = (float) $this->selling_price;
+        $variantId ??= collect($this->variants())->sortBy('price')->first()['id'] ?? null;
 
         return $this->promotions
-            ->filter(fn (Promotion $p) => $p->isActiveNow() && $p->discountAmount($base) > 0)
-            ->sortByDesc('priority')
+            ->filter(fn (Promotion $p) => $p->covers($variantId) && $p->isActiveNow() && $p->discountAmount($base) > 0)
+            ->sortBy([
+                fn (Promotion $a, Promotion $b) => $b->priority <=> $a->priority,
+                fn (Promotion $a, Promotion $b) => ($b->variantIds() !== []) <=> ($a->variantIds() !== []),
+            ])
             ->first();
     }
 
@@ -141,9 +148,29 @@ class Product extends Model
     public function activeDisplayPromotion(): ?Promotion
     {
         return $this->promotions
-            ->filter(fn (Promotion $p) => $p->isActiveNow())
+            ->filter(fn (Promotion $p) => $p->isActiveNow() && ($p->variantIds() === [] || $this->offerSizes($p) !== []))
             ->sortByDesc('priority')
             ->first();
+    }
+
+    /**
+     * The sizes an offer is on, as people read them; empty when it is on the
+     * whole dish, or on sizes no longer on the menu.
+     *
+     * @return list<string>
+     */
+    public function offerSizes(Promotion $promotion): array
+    {
+        return collect($this->variants())->whereIn('id', $promotion->variantIds())
+            ->map(fn (array $v): string => self::variantLabel($v))->values()->all();
+    }
+
+    /** "20% OFF", or "20% OFF on Full" when it is not on every size. */
+    public function offerLabel(Promotion $promotion): string
+    {
+        $sizes = $this->offerSizes($promotion);
+
+        return $promotion->displayLabel().($sizes === [] ? '' : ' on '.implode(', ', $sizes));
     }
 
     /**
@@ -225,7 +252,7 @@ class Product extends Model
             $base = $this->applyDiscount((float) $variant['price']);
         }
 
-        $promotion = $this->activePromotion();
+        $promotion = $this->activePromotion($variantId);
         $unit = $promotion === null ? $base : round($base - $promotion->discountAmount($base), 2);
 
         $addons = collect($this->addons())->keyBy('id');

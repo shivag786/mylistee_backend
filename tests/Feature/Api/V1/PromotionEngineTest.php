@@ -163,6 +163,118 @@ class PromotionEngineTest extends TestCase
             ->assertJsonPath('data.status', 'running');
     }
 
+    /** Momos: Half 100, Full 180. */
+    private function momos(Business $business): Product
+    {
+        return Product::factory()->create([
+            'business_id' => $business->id,
+            'name' => 'Momos',
+            'selling_price' => 100,
+            'options' => ['variants' => [
+                ['id' => 'h', 'name' => 'Half', 'price' => 100],
+                ['id' => 'f', 'name' => 'Full', 'price' => 180],
+            ]],
+        ]);
+    }
+
+    /** @param  array<string, mixed>  $more */
+    private function offer(Product $product, array $more = []): array
+    {
+        return ['promotion_type' => 'percentage', 'name' => 'Go big', 'product_id' => $product->uuid, 'value' => 10, ...$more];
+    }
+
+    public function test_an_offer_can_be_on_one_size_only(): void
+    {
+        [$owner, $business] = $this->ownerWithBusiness();
+        $momos = $this->momos($business);
+
+        $id = $this->actingAsToken($owner)->postJson('/api/v1/business/promotions', $this->offer($momos, ['variants' => ['f']]))
+            ->assertCreated()
+            ->assertJsonPath('data.variants', ['f'])
+            ->assertJsonPath('data.sizeNames', ['Full'])
+            ->assertJsonPath('data.productSizes.1', ['id' => 'f', 'label' => 'Full', 'price' => 180])
+            ->json('data.id');
+
+        // The menu: Full is cheaper, Half and the dish's own price are not.
+        $this->getJson('/api/v1/business/products')->assertOk()
+            ->assertJsonPath('data.0.effectivePrice', 100)
+            ->assertJsonPath('data.0.activeOffer', null)
+            ->assertJsonPath('data.0.promo.label', '10% OFF on Full')
+            ->assertJsonPath('data.0.variants.0.effectivePrice', 100)
+            ->assertJsonPath('data.0.variants.1.effectivePrice', 162);
+
+        // The bill charges the same, and only Full counts as an offer sold.
+        $this->postJson('/api/v1/business/orders', ['items' => [
+            ['type' => 'product', 'id' => $momos->uuid, 'quantity' => 1, 'variant' => 'h'],
+            ['type' => 'product', 'id' => $momos->uuid, 'quantity' => 1, 'variant' => 'f'],
+        ]])->assertCreated()->assertJsonPath('data.subtotal', 262);
+        $promotion = Promotion::where('uuid', $id)->firstOrFail();
+        $this->assertDatabaseHas('order_items', ['name' => 'Momos (Half)', 'promotion_id' => null]);
+        $this->assertDatabaseHas('order_items', ['name' => 'Momos (Full)', 'promotion_id' => $promotion->id]);
+    }
+
+    public function test_an_offer_for_a_size_goes_before_one_for_the_whole_dish(): void
+    {
+        [$owner, $business] = $this->ownerWithBusiness();
+        $momos = $this->momos($business);
+        $this->actingAsToken($owner)->postJson('/api/v1/business/promotions', $this->offer($momos))->assertCreated();
+        $this->postJson('/api/v1/business/promotions', $this->offer($momos, ['value' => 50, 'variants' => ['f']]))->assertCreated();
+
+        $momos = $momos->fresh();
+        $this->assertSame([90.0, 90.0], [$momos->priceFor('h'), $momos->priceFor('f')]);
+    }
+
+    public function test_every_size_picked_is_the_whole_dish_and_wrong_sizes_are_refused(): void
+    {
+        [$owner, $business] = $this->ownerWithBusiness();
+        $momos = $this->momos($business);
+        $this->actingAsToken($owner)->postJson('/api/v1/business/promotions', $this->offer($momos, ['variants' => ['h', 'f']]))
+            ->assertCreated()->assertJsonPath('data.variants', []);
+        $this->postJson('/api/v1/business/promotions', $this->offer($momos, ['variants' => ['x']]))
+            ->assertUnprocessable()->assertJsonValidationErrors('variants');
+        // ₹150 off is fine on Full, not on Half.
+        $flat = ['promotion_type' => 'flat', 'value' => 150];
+        $this->postJson('/api/v1/business/promotions', $this->offer($momos, [...$flat, 'variants' => ['h']]))
+            ->assertUnprocessable()->assertJsonValidationErrors('value');
+        $this->postJson('/api/v1/business/promotions', $this->offer($momos, [...$flat, 'variants' => ['f']]))->assertCreated();
+    }
+
+    public function test_an_older_app_saving_the_offer_keeps_its_size_and_days(): void
+    {
+        [$owner, $business] = $this->ownerWithBusiness();
+        $momos = $this->momos($business);
+        $promotion = Promotion::factory()->create([
+            'business_id' => $business->id, 'product_id' => $momos->id,
+            'config' => ['discount_type' => 'percentage', 'value' => 20, 'variant_ids' => ['f'], 'days' => ['sat', 'sun']],
+        ]);
+        $url = "/api/v1/business/promotions/{$promotion->uuid}";
+
+        $this->actingAsToken($owner)->putJson($url, $this->offer($momos))->assertOk()->assertJsonPath('data.variants', ['f']);
+        $this->assertSame(['sat', 'sun'], $promotion->fresh()->config['days']);
+        $this->putJson($url, $this->offer($momos, ['variants' => []]))->assertOk()->assertJsonPath('data.variants', []);
+
+        // Moved to another dish: the old dish's sizes do not come along.
+        $promotion->update(['config' => ['variant_ids' => ['f']] + $promotion->fresh()->config]);
+        $tea = Product::factory()->create(['business_id' => $business->id, 'name' => 'Tea', 'selling_price' => 20]);
+        $this->putJson($url, $this->offer($tea))->assertOk()
+            ->assertJsonPath('data.productName', 'Tea')->assertJsonPath('data.variants', []);
+    }
+
+    public function test_an_offer_on_a_size_taken_off_the_menu_does_nothing(): void
+    {
+        [, $business] = $this->ownerWithBusiness();
+        $momos = $this->momos($business);
+        Promotion::factory()->create([
+            'business_id' => $business->id, 'product_id' => $momos->id,
+            'config' => ['discount_type' => 'percentage', 'value' => 20, 'variant_ids' => ['f']],
+        ]);
+        $momos->update(['options' => ['variants' => [['id' => 'h', 'name' => 'Half', 'price' => 100]]]]);
+
+        $momos = $momos->fresh();
+        $this->assertSame(100.0, $momos->priceFor('h'));
+        $this->assertNull($momos->activeDisplayPromotion());
+    }
+
     public function test_promotions_are_scoped_to_the_owning_business(): void
     {
         [, $businessA] = $this->ownerWithBusiness();

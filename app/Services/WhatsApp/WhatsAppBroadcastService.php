@@ -47,6 +47,7 @@ class WhatsAppBroadcastService
         private readonly WhatsAppSettings $settings,
         private readonly WhatsAppTemplateService $templates,
         private readonly WhatsAppWalletService $wallet,
+        private readonly WhatsAppSender $sender,
     ) {}
 
     /** @return array<string, mixed> everything the admin's Greetings screen needs */
@@ -128,6 +129,42 @@ class WhatsAppBroadcastService
         SendWhatsAppBroadcast::dispatchAfterResponse($broadcast->id, $people);
 
         return $broadcast;
+    }
+
+    /**
+     * The greeting to one number, before it goes to everyone. A number of the
+     * group gets its real message (its own name) and is left out of the big send;
+     * any other number gets the template with its sample name.
+     *
+     * @return array{name: ?string, inGroup: bool}
+     */
+    public function sendOne(string $audience, string $templateUuid, ?string $plainUuid, string $phone): array
+    {
+        if (! $this->settings->active()) {
+            $this->fail('WhatsApp is switched off.');
+        }
+        [$template, $plain] = $this->pick($templateUuid, $plainUuid);
+        $digits = ShopCustomer::normalizePhone($phone);
+        if ($digits === null) {
+            $this->fail('Enter a 10-digit mobile number.');
+        }
+        if ($this->stopped()->has($digits)) {
+            $this->fail('This number replied STOP, so it gets no greetings.');
+        }
+
+        $person = $this->people($this->accounts($audience))->firstWhere('phone', $digits);
+        $name = $person['name'] ?? null;
+        if ($person !== null && $name === null && $this->usesName($template)) {
+            $template = $plain ?? $this->fail('We have no name for this number. Pick the template without a name too.');
+        }
+        $sample = $this->blanks($template)->firstWhere('source', 'customer_name')['sample'] ?? WhatsAppTemplateService::SOURCES['customer_name']['sample'];
+
+        $message = $this->sender->send($template, $digits, $person !== null ? self::PURPOSE : 'test', ['customer_name' => $person !== null ? $name : $sample]);
+        if ($message->status === 'failed') {
+            $this->fail($message->error ?: 'Could not send.');
+        }
+
+        return ['name' => $name, 'inGroup' => $person !== null];
     }
 
     /** @return array{0: WhatsAppTemplate, 1: ?WhatsAppTemplate} */

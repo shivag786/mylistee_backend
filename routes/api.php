@@ -954,6 +954,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
                 // Listee's own greeting to all customers or all shops (e.g. Happy New Year).
                 Route::get('broadcasts', [WhatsAppBroadcastController::class, 'index'])->name('broadcasts.index');
                 Route::get('broadcasts/preview', [WhatsAppBroadcastController::class, 'preview'])->name('broadcasts.preview');
+                Route::post('broadcasts/one', [WhatsAppBroadcastController::class, 'one'])->middleware('throttle:10,1')->name('broadcasts.one');
                 Route::post('broadcasts', [WhatsAppBroadcastController::class, 'store'])->middleware('throttle:6,1')->name('broadcasts.store');
                 Route::get('messages', 'messages')->name('messages');
                 Route::get('shop-billing', [WhatsAppShopBillingController::class, 'show'])->name('shop-billing.show');

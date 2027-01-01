@@ -52,6 +52,17 @@ class WhatsAppBroadcastController extends Controller
         );
     }
 
+    /** POST /admin/whatsapp/broadcasts/one — the same greeting to one number first. */
+    public function one(Request $request): JsonResponse
+    {
+        $data = $this->validated($request) + $request->validate(['phone' => ['required', 'string', 'max:20']]);
+
+        $sent = $this->broadcasts->sendOne($data['audience'], $data['template'], $data['plainTemplate'] ?? null, $data['phone']);
+        $this->audit->log($request->user(), 'whatsapp.broadcast_one', null, 'WhatsApp greeting to one number'.($sent['name'] !== null ? " ({$sent['name']})" : ''), ['audience' => $data['audience']]);
+
+        return ApiResponse::success($sent, 'Sent. Check WhatsApp on that phone.');
+    }
+
     /** @return array{audience: string, template: string, plainTemplate?: ?string} */
     private function validated(Request $request): array
     {

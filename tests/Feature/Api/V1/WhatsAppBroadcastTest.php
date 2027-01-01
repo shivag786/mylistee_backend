@@ -128,6 +128,28 @@ class WhatsAppBroadcastTest extends TestCase
         $this->assertStringContainsString('Chai Point', WhatsAppMessage::query()->sole()->body);
     }
 
+    public function test_one_shop_gets_its_real_greeting_first_and_is_left_out_later(): void
+    {
+        foreach (['9876500010' => 'Chai Point', '9876500011' => 'Momo Corner'] as $phone => $name) {
+            Business::factory()->create(['owner_id' => User::factory()->businessOwner()->create(['phone' => (string) $phone])->id, 'name' => $name, 'status' => 'active']);
+        }
+        DB::table('whatsapp_opt_outs')->insert(['phone' => '9876500099', 'created_at' => now()]);
+        $this->wallet(500);
+        $body = ['audience' => 'shops', 'template' => $this->approved('shops')];
+
+        $this->signIn()->postJson(self::URL.'/one', $body + ['phone' => '+91 98765 00010'])->assertOk()
+            ->assertJsonPath('data', ['name' => 'Chai Point', 'inGroup' => true]);
+        $this->assertStringContainsString('Chai Point', WhatsAppMessage::query()->sole()->body);
+        $this->signIn()->postJson(self::URL.'/one', $body + ['phone' => '9876500077'])->assertOk()->assertJsonPath('data.inGroup', false);
+        $this->assertStringContainsString('Sharma Sweets', WhatsAppMessage::query()->where('phone', '9876500077')->sole()->body);
+        $this->signIn()->postJson(self::URL.'/one', $body + ['phone' => '9876500099'])->assertStatus(422);
+        $this->signIn()->postJson(self::URL.'/one', $body + ['phone' => '123'])->assertStatus(422);
+        $this->signIn(User::factory()->create())->postJson(self::URL.'/one', $body + ['phone' => '9876500010'])->assertForbidden();
+
+        $this->signIn()->postJson(self::URL, $body)->assertOk()->assertJsonPath('data.recipients', 1);
+        $this->assertSame(1, WhatsAppMessage::query()->where('phone', '9876500010')->count());
+    }
+
     public function test_nothing_goes_without_money_or_to_a_non_admin_or_with_a_wrong_template(): void
     {
         $this->customers();

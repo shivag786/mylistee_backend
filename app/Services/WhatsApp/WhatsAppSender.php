@@ -150,6 +150,7 @@ class WhatsAppSender
             'game_won' => 'Game prize, play again',
             'shop_test' => 'Test message',
             'otp' => 'Login code',
+            WhatsAppBroadcastService::PURPOSE => 'Greeting from Listee',
             default => str_starts_with($purpose, 'order_') ? 'Order update' : ucfirst(str_replace('_', ' ', $purpose)),
         };
     }

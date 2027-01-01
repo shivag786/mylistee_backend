@@ -72,8 +72,8 @@ class WhatsAppWalletService
         if ($this->balance() - $cost < $this->settings->minBalance()) {
             return 'WhatsApp wallet is low. Add money at Meta and record it in admin → WhatsApp → Wallet.';
         }
-        if ($purpose === 'otp' || $purpose === 'test') {
-            return null; // a login code or the admin's own test is never held back by the daily limits
+        if (in_array($purpose, ['otp', 'test', WhatsAppBroadcastService::PURPOSE], true)) {
+            return null; // a login code, or what the admin sends knowing its cost, is never held back by the daily limits
         }
 
         $today = $this->startOfToday();
@@ -170,13 +170,18 @@ class WhatsAppWalletService
         ];
     }
 
-    /** Paid messages (cost > 0) sent since a moment, for everyone or one shop. */
+    /**
+     * Paid messages (cost > 0) sent since a moment, for everyone or one shop.
+     * The admin's greetings don't count, or one would use up the day's limit
+     * and hold back order updates.
+     */
     public function paidSince(CarbonInterface $since, ?int $businessId = null): int
     {
         return WhatsAppMessage::query()
             ->where('created_at', '>=', $since)
             ->where('cost', '>', 0)
             ->where('status', '!=', 'failed')
+            ->where('purpose', '!=', WhatsAppBroadcastService::PURPOSE)
             ->when($businessId !== null, fn ($q) => $q->where('business_id', $businessId))
             ->count();
     }

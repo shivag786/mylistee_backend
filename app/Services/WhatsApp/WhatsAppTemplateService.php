@@ -61,6 +61,47 @@ class WhatsAppTemplateService
      * messages. Placeholders are numbered as WhatsApp wants: {{1}}, {{2}}…
      */
     public const PRESETS = [
+        // Greetings from Listee itself (admin → WhatsApp → Greetings): customers
+        // with a name, customers without one, and shops (the blank is the shop's name).
+        [
+            'key' => 'new_year_customer',
+            'title' => 'New Year: customers, with name',
+            'name' => 'listee_new_year_customer',
+            'category' => 'MARKETING',
+            'forShops' => false,
+            'greeting' => 'customers',
+            'header' => null,
+            'body' => "Happy New Year, {{1}}! 🎉\n\nThank you for being with Listee. We wish you and your family good health, happiness and success this year.\n\nWith love,\nTeam Listee",
+            'bodyVars' => [['source' => 'customer_name']],
+            'footer' => 'Reply STOP to stop messages',
+            'buttons' => [['type' => 'URL', 'text' => 'Open Listee', 'url' => 'https://listee.org']],
+        ],
+        [
+            'key' => 'new_year_customer_plain',
+            'title' => 'New Year: customers, without name',
+            'name' => 'listee_new_year_customer_plain',
+            'category' => 'MARKETING',
+            'forShops' => false,
+            'greeting' => 'customersPlain',
+            'header' => null,
+            'body' => "Happy New Year! 🎉\n\nThank you for being with Listee. We wish you and your family good health, happiness and success this year.\n\nWith love,\nTeam Listee",
+            'bodyVars' => [],
+            'footer' => 'Reply STOP to stop messages',
+            'buttons' => [['type' => 'URL', 'text' => 'Open Listee', 'url' => 'https://listee.org']],
+        ],
+        [
+            'key' => 'new_year_shop',
+            'title' => 'New Year: shops',
+            'name' => 'listee_new_year_shop',
+            'category' => 'MARKETING',
+            'forShops' => false,
+            'greeting' => 'shops',
+            'header' => null,
+            'body' => "Happy New Year to everyone at {{1}}! 🎉\n\nThank you for growing your shop with Listee. We wish you more customers, more orders and a great year of business.\n\nWith love,\nTeam Listee",
+            'bodyVars' => [['source' => 'customer_name', 'sample' => 'Sharma Sweets']],
+            'footer' => 'Reply STOP to stop messages',
+            'buttons' => [['type' => 'URL', 'text' => 'Open my shop', 'url' => 'https://listee.org/business/dashboard']],
+        ],
         [
             'key' => 'shop_offer',
             'title' => 'Shop offer',

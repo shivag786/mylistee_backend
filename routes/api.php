@@ -28,6 +28,7 @@ use App\Http\Controllers\Api\V1\Admin\RevenueController;
 use App\Http\Controllers\Api\V1\Admin\ReviewController as AdminReviewController;
 use App\Http\Controllers\Api\V1\Admin\SettingController;
 use App\Http\Controllers\Api\V1\Admin\VendorAppThemeController;
+use App\Http\Controllers\Api\V1\Admin\WhatsAppBroadcastController;
 use App\Http\Controllers\Api\V1\Admin\WhatsAppController;
 use App\Http\Controllers\Api\V1\Admin\WhatsAppInboxController;
 use App\Http\Controllers\Api\V1\Admin\WhatsAppShopBillingController;
@@ -950,6 +951,10 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
                 Route::post('subscribe', 'subscribe')->middleware('throttle:10,1')->name('subscribe');
                 Route::post('wallet', 'wallet')->middleware('throttle:20,1')->name('wallet');
                 Route::post('sync', 'sync')->middleware('throttle:10,1')->name('sync');
+                // Listee's own greeting to all customers or all shops (e.g. Happy New Year).
+                Route::get('broadcasts', [WhatsAppBroadcastController::class, 'index'])->name('broadcasts.index');
+                Route::get('broadcasts/preview', [WhatsAppBroadcastController::class, 'preview'])->name('broadcasts.preview');
+                Route::post('broadcasts', [WhatsAppBroadcastController::class, 'store'])->middleware('throttle:6,1')->name('broadcasts.store');
                 Route::get('messages', 'messages')->name('messages');
                 Route::get('shop-billing', [WhatsAppShopBillingController::class, 'show'])->name('shop-billing.show');
                 Route::put('shop-billing', [WhatsAppShopBillingController::class, 'update'])->name('shop-billing.update');

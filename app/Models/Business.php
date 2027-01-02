@@ -84,6 +84,7 @@ class Business extends Model
             'personal_link_reminded_on' => 'date',
             'closed_until' => 'datetime',
             'play_off_day' => 'integer',
+            'loot_enabled' => 'boolean',
             'orders_paused' => 'boolean',
             'table_orders_paused' => 'boolean',
             'setup_completed_at' => 'datetime',

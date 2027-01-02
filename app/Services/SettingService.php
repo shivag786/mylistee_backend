@@ -92,6 +92,9 @@ class SettingService
         // shop ("1,240 played · 860 won"). Social proof; switch off to hide.
         'spinShowCounts' => true,
 
+        // Listee Loot: the language its words open in (hi | en). Voices stay Hindi.
+        'lootLanguage' => 'hi',
+
         // Customer app sounds: one when an order is placed, one when the shop
         // accepts it. Empty URL = the app's built-in tone.
         'customerSoundsEnabled' => true,

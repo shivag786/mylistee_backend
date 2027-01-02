@@ -15,6 +15,7 @@ use App\Http\Controllers\Api\V1\Admin\DashboardController as AdminDashboardContr
 use App\Http\Controllers\Api\V1\Admin\FeatureFlagController;
 use App\Http\Controllers\Api\V1\Admin\InsightsController;
 use App\Http\Controllers\Api\V1\Admin\ListeePaySettlementController;
+use App\Http\Controllers\Api\V1\Admin\LootController as AdminLootController;
 use App\Http\Controllers\Api\V1\Admin\ModuleUsageController;
 use App\Http\Controllers\Api\V1\Admin\OfferController as AdminOfferController;
 use App\Http\Controllers\Api\V1\Admin\OrderController as AdminOrderController;
@@ -108,6 +109,7 @@ use App\Http\Controllers\Api\V1\HomePopularController;
 use App\Http\Controllers\Api\V1\HomeSpotlightController;
 use App\Http\Controllers\Api\V1\LandingStatsController;
 use App\Http\Controllers\Api\V1\LoginOtpController;
+use App\Http\Controllers\Api\V1\LootController;
 use App\Http\Controllers\Api\V1\LoyaltyController as CustomerLoyaltyController;
 use App\Http\Controllers\Api\V1\MyOrderCountsController;
 use App\Http\Controllers\Api\V1\NotificationController;
@@ -208,6 +210,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
     // A full shop plays from one Wi-Fi address, so the limit is high.
     Route::post('games/start', [GameController::class, 'start'])->middleware('throttle:240,1')->name('games.start');
     Route::post('games/finish', [GameController::class, 'finish'])->middleware('throttle:240,1')->name('games.finish');
+    // Listee Loot, at the shops the admin turned it on for.
+    Route::post('loot/plays', [LootController::class, 'store'])->middleware('throttle:60,1')->name('loot.plays.store');
 
     // Shop Reels
     Route::get('reels', [ReelFeedController::class, 'index'])->name('reels.index');
@@ -816,6 +820,10 @@ Route::prefix('v1')->middleware('throttle:api')->group(function (): void {
             // The wheel and the games of all shops, and who won what.
             Route::get('plays', [AdminPlayController::class, 'index'])->name('plays.index');
             Route::get('plays/{uuid}', [AdminPlayController::class, 'show'])->name('plays.show');
+            // Listee Loot: on or off per shop, and its language.
+            Route::get('loot', [AdminLootController::class, 'index'])->name('loot.index');
+            Route::put('loot/shops', [AdminLootController::class, 'shops'])->name('loot.shops');
+            Route::put('loot/language', [AdminLootController::class, 'language'])->name('loot.language');
 
             // The admin's own sign-in mobile and PIN.
             Route::post('account/sign-in', [AdminAccountController::class, 'update'])

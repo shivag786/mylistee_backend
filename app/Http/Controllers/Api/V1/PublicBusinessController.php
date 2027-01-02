@@ -10,6 +10,7 @@ use App\Models\Business;
 use App\Services\BusinessDiscoveryService;
 use App\Services\GameService;
 use App\Services\GameSetupService;
+use App\Services\LootService;
 use App\Services\RewardService;
 use App\Services\ShopSeoService;
 use App\Services\SpinnerService;
@@ -148,6 +149,8 @@ class PublicBusinessController extends Controller
             ],
             // Food Tower games running now; empty where the shop has none.
             'games' => $running,
+            // Listee Loot, where the admin turned it on; null = not offered.
+            'loot' => app(LootService::class)->forShop($business),
             // The page opens with the game zone.
             'gameZone' => GameSetupService::zoneOpenFor($business, $wheel['open'] || $wheel['opensAt'] !== null || $running !== []),
             // What the shop front wears today; null = its everyday look.
